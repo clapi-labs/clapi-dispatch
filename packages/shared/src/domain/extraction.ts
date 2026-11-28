@@ -81,6 +81,9 @@ export type DeliveryDraft = DeliveryFields & {
   /** El mapa no la ubicó, pero el asesor dijo que es válida y cuánto vale:
    *  no se vuelve a buscar mientras no cambie la dirección. */
   validadaPorAsesor?: boolean;
+  /** El wamid del mensaje con los datos de esta entrega (su foto, con varias
+   *  fotos en un turno): es el que cita su viaje. Si falta, el del pedido. */
+  mensajeOrigen?: string | null;
 };
 
 /** De dónde sale un precio: lo de la tabla por km, el ajuste de la zona de la

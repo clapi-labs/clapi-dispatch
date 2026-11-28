@@ -225,7 +225,11 @@ function chat(phone = PHONE) {
       photoAvailable = true;
       modelQueue.push(outcome);
       const images = Array.from({ length: count }, (_, i) => `media-${i + 1}`);
-      return deliver((head) => ({ ...head, kind: "text", text: caption, images }), extra);
+      // Como lo arma `mergeTurns`: cada foto con su wamid, y la primera es la que trae los datos.
+      return deliver((head) => {
+        const imageMessageIds = images.map((_, i) => (i === 0 ? head.waMessageId : `${head.waMessageId}.foto${i + 1}`));
+        return { ...head, kind: "text", text: caption, images, imageMessageIds, dataMessageId: imageMessageIds[0] };
+      }, extra);
     },
     async press(buttonId: string, extra: Extra = {}) {
       return deliver((head) => ({ ...head, kind: "button", buttonId, title: buttonId }), extra);
@@ -415,8 +419,9 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const merged = turns.mergeTurns(rows, { phone: PHONE, profileName: null }, (id) => id.startsWith("pedido:"));
       assert.equal(merged.length, 1);
       assert.equal(merged[0].kind === "text" && merged[0].text, "Calle 48 # 98-20\nMarta Ríos\n3001234567\nen 10");
-      // El turno conserva el wamid y la hora del primero: de ahí se cita y se cuenta el tiempo.
+      // El turno conserva el wamid y la hora del primero, desde donde se cuenta el tiempo; se cita el que trae la dirección.
       assert.equal(merged[0].waMessageId, "wamid.burst.1");
+      assert.equal(merged[0].kind === "text" && merged[0].dataMessageId, "wamid.burst.1");
 
       modelQueue.push(understood([complete({ direccionEntrega: "Calle 48 # 98-20" })]));
       const { upsertConversationOnInbound } = await import("@/db/queries/conversation");
@@ -1525,6 +1530,19 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(first.sent.at(-1)?.replyTo, first.message.waMessageId);
       const second = await c.say("en 10", understood([complete({ telefonoCliente: null })]));
       assert.equal(second.sent.at(-1)?.replyTo, null);
+    });
+
+    it("varias fotos, un pedido por foto: cada viaje cita su propia foto", async () => {
+      await registered();
+      const c = chat();
+      const sent = await c.photo("", understood([complete(), complete({ direccionEntrega: "Carrera 8 # 9-10", nombreCliente: "Luis Paz", telefonoCliente: "3009876543" })]), {}, 2);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const trips = (await allTrips()).sort((a, b) => a.id - b.id);
+      assert.equal(trips.length, 2);
+      assert.deepEqual(
+        trips.map((t) => t.sourceWaMessageId),
+        [sent.message.waMessageId, `${sent.message.waMessageId}.foto2`],
+      );
     });
 
     it("de una foto: primero lo que leyó y después lo que falta", async () => {

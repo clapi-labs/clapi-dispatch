@@ -94,8 +94,20 @@ export type IncomingMessage = {
    *  `images`: fotos (ids de Meta); el texto es su pie de foto o lo que se
    *  escribió junto a ellas. `pins` y `buttons`: ubicaciones y botones que
    *  llegaron en el mismo turno. `unsupported`: también mandó algo que no se
-   *  lee (un audio, un sticker). */
-  | { kind: "text"; text: string; images?: string[]; pins?: TurnPin[]; buttons?: TurnButton[]; unsupported?: boolean }
+   *  lee (un audio, un sticker). `imageMessageIds`: el wamid de cada foto, en
+   *  el orden de `images`. `dataMessageId`: el mensaje del turno que trae los
+   *  datos del pedido (la foto, o el texto con la dirección), que es el que se
+   *  cita: al tocar la cita, el restaurante llega al pedido. */
+  | {
+      kind: "text";
+      text: string;
+      images?: string[];
+      imageMessageIds?: string[];
+      dataMessageId?: string;
+      pins?: TurnPin[];
+      buttons?: TurnButton[];
+      unsupported?: boolean;
+    }
   | { kind: "image"; mediaId: string; caption: string | null }
   | { kind: "location"; lat: number; lng: number; label: string | null }
   | { kind: "button"; buttonId: string; title: string }

@@ -49,7 +49,8 @@ export async function createTrip(
       paymentMethod: draft.metodoPago,
       requiresCashReturn: requiresCashReturn(draft.metodoPago),
       notes: draft.notas ?? null,
-      sourceWaMessageId: order.mensajeOrigen,
+      // La foto o el mensaje con los datos de esta entrega; si no, el del pedido.
+      sourceWaMessageId: draft.mensajeOrigen ?? order.mensajeOrigen,
       readyAt,
       deliveryFee: price,
       // Los km con que se cotizó, para que el portal muestre los mismos.

@@ -57,6 +57,24 @@ describe("mergeTurns", () => {
     assert.equal(turn.pins, undefined);
   });
 
+  it("se cita el mensaje con los datos: la foto, no el «hola» de antes; varias fotos, cada una con su wamid", () => {
+    const rows = [row(text("Hola, un domi porfa")), row({ kind: "image", mediaId: "m-1", caption: null, replyTo: null }), row({ kind: "image", mediaId: "m-2", caption: null, replyTo: null })];
+    const [turn] = mergeTurns(rows, FROM, isPick);
+    if (turn.kind !== "text") return assert.fail("debía ser un texto");
+    assert.equal(turn.waMessageId, rows[0].waMessageId, "la hora y el wamid del turno siguen siendo los del primero");
+    assert.equal(turn.dataMessageId, rows[1].waMessageId);
+    assert.deepEqual(turn.imageMessageIds, [rows[1].waMessageId, rows[2].waMessageId]);
+  });
+
+  it("sin fotos, el primer texto con datos (la dirección), no el saludo; sin datos, el primero", () => {
+    const rows = [row(text("Buenas tardes")), row(text("Calle 48 # 98-20")), row(text("Marta 3001234567"))];
+    const [turn] = mergeTurns(rows, FROM, isPick);
+    assert.equal(turn.kind === "text" && turn.dataMessageId, rows[1].waMessageId);
+    const bare = [row(text("hola")), row(text("necesito un domi"))];
+    const [other] = mergeTurns(bare, FROM, isPick);
+    assert.equal(other.kind === "text" && other.dataMessageId, bare[0].waMessageId);
+  });
+
   it("se cita el primer mensaje que citó algo", () => {
     const [turn] = mergeTurns([row(text("ya está")), row(text("el de la 42", "wamid-pedido"))], FROM, isPick);
     assert.equal(turn.replyTo, "wamid-pedido");

@@ -146,14 +146,21 @@ async function save(ctx: Context, draft: OrderDraft | null, failedAttempts = 0) 
 
 /** Google caído: el borrador se guarda (el asesor lo ve en el portal) y la
  *  conversación pasa a la central. */
+/** El mensaje del turno con los datos del pedido: la foto, o el texto con la
+ *  dirección, no el saludo que llegó antes en la misma ráfaga. */
+function dataMessageId(message: IncomingMessage): string {
+  return (message.kind === "text" && message.dataMessageId) || message.waMessageId;
+}
+
 /**
- * A qué mensaje responde el bot: al que trajo el pedido, solo en la primera
- * respuesta (el pedido llegó en una foto o en varios mensajes y así queda claro
- * de cuál habla). Después la conversación sigue seguida y citar siempre el
- * mismo mensaje cansa.
+ * A qué mensaje responde el bot: al que trae los datos del pedido, solo en la
+ * primera respuesta (la que contesta ese mensaje). Después la conversación
+ * sigue seguida y citar siempre el mismo mensaje cansa.
  */
 function originQuote(ctx: Context, draft: OrderDraft): string | null {
-  return draft.mensajeOrigen && draft.mensajeOrigen === ctx.message.waMessageId ? draft.mensajeOrigen : null;
+  const { message } = ctx;
+  const thisTurn = new Set([message.waMessageId, dataMessageId(message), ...(message.kind === "text" ? (message.imageMessageIds ?? []) : [])]);
+  return draft.mensajeOrigen && thisTurn.has(draft.mensajeOrigen) ? draft.mensajeOrigen : null;
 }
 
 async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
@@ -793,6 +800,13 @@ async function respond(ctx: Context) {
       }
     }
     draft = mergeTripFields(draft, fields);
+    // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
+    // una foto por pedido, la suya; si no, el mensaje del turno con los datos.
+    const photoIds = message.kind === "text" ? (message.imageMessageIds ?? []) : [];
+    const fresh = draft.entregas.filter((d, i) => !d.mensajeOrigen && before.entregas[i]?.direccionEntrega !== d.direccionEntrega);
+    const onePerPhoto = photoIds.length > 1 && photoIds.length === fresh.length && images.length === photoIds.length;
+    fresh.forEach((d, i) => (d.mensajeOrigen = onePerPhoto ? photoIds[i] : dataMessageId(message)));
+    draft.entregas.forEach((d) => (d.mensajeOrigen ??= draft.mensajeOrigen ?? dataMessageId(message)));
     draft.soloPrecio = priceOnly || (extraction.intent !== "pedir" && !!before.soloPrecio && draft.entregas.length > 0);
     if (restaurant) draft.origenRestaurante = restaurant.name;
     fromImage = images.length > 0;
@@ -900,9 +914,10 @@ async function respond(ctx: Context) {
     return;
   }
 
-  // El mensaje que trajo la primera dirección: se cita en la primera respuesta
-  // y en los avisos que llegan después (la central, el cierre).
-  if (!draft.mensajeOrigen) draft.mensajeOrigen = message.waMessageId;
+  // El mensaje con los datos del pedido (la foto, el texto con la dirección):
+  // se cita en la primera respuesta y en los avisos que llegan después (la
+  // central, el cierre), para que al tocarlo el restaurante llegue al pedido.
+  if (!draft.mensajeOrigen) draft.mensajeOrigen = draft.entregas[0]?.mensajeOrigen ?? dataMessageId(message);
   const replyTo = originQuote(ctx, draft);
 
   // Un ticket con dos direcciones para el mismo cliente: antes de ubicar
