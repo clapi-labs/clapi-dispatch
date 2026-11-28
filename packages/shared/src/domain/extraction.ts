@@ -86,8 +86,11 @@ export type DeliveryDraft = DeliveryFields & {
   mensajeOrigen?: string | null;
   /** Por qué se sabe que el punto es de unidades aunque el mensaje no lo diga:
    *  la zona está marcada «solo unidades», o a ese punto ya se llevaron pedidos
-   *  con torre y apartamento o a portería. Entonces se piden la torre y el apto. */
-  pideUnidad?: "zona" | "historial" | null;
+   *  con torre y apartamento o a portería, o Google lo dice al ubicarla.
+   *  Entonces se piden la torre y el apto. */
+  pideUnidad?: "zona" | "historial" | "mapa" | null;
+  /** Google, al ubicarla, dijo que el punto es de unidades (`namesAUnit`). */
+  unidadEnMapa?: boolean;
   /** El restaurante dijo que no es una unidad («es una casa»): no se pide. */
   noEsUnidad?: boolean;
 };
@@ -568,6 +571,7 @@ function mergeDelivery(known: DeliveryDraft, incoming: DeliveryFields): Delivery
   if (incoming.direccionEntrega != null && !sameWords(incoming.direccionEntrega, known.direccionEntrega)) {
     merged.pideUnidad = null;
     merged.noEsUnidad = false;
+    merged.unidadEnMapa = false;
   }
   // Eligió la otra: el modelo a veces las intercambia en vez de soltar la que no va.
   if (known.direccionAlterna && incoming.direccionEntrega && !sameAddress(incoming.direccionEntrega, known.direccionEntrega) && sameAddress(merged.direccionAlterna ?? null, known.direccionEntrega)) {

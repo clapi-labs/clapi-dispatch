@@ -283,6 +283,7 @@ Las horas se guardan en `service_zones.opens_at` / `closes_at` (con su versión 
 Una dirección como «Cra 98B # 42-40» no dice que es un conjunto, así que el mensaje no basta para saber si hay que pedir la torre y el apartamento. Con la entrega ubicada, el bot también los pide si:
 
 - **La zona es «solo unidades»:** una casilla al editar la zona en el mapa, para barrios de puros conjuntos. La lista la marca con 🏢.
+- **Google lo dice al ubicarla:** el resultado es una unidad dentro de un predio (`subpremise`), o su dirección o el nombre del predio nombran un conjunto, unidad o edificio (`namesAUnit` en `apps/bot/src/services/google/geocode.ts`). Se lee de la misma respuesta, sin otra llamada. `premise` solo no cuenta: Google también se lo pone a una casa, y en la prueba del 28/11 con un conjunto real de Villa Fátima no trajo ninguna señal, así que esto cubre pocos casos.
 - **A ese punto ya se llevaron pedidos a una unidad:** algún viaje a 30 m o menos que trajo torre o apto, nombró el conjunto o que la moto entregó en portería (`knownUnitNear` en `apps/bot/src/db/queries/trips.ts`). Aprende solo: el primer pedido a un conjunto nuevo puede pasar, el siguiente ya no.
 
 En ese caso el bot agrega «🏢 Esa dirección es de unidades. Si es una casa, dímelo.». Si el restaurante dice «es una casa» o «no es unidad» (`saysNotAUnit`), no los vuelve a pedir para esa dirección; si cambia la dirección, se vuelve a revisar. La regla está en `missingFields` (`packages/shared/src/domain/extraction.ts`).

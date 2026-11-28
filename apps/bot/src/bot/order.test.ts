@@ -1132,6 +1132,15 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal((await c.draft())?.entregas[0].pideUnidad, "historial");
       });
 
+      it("si Google dice que el punto es de unidades, los pide", async () => {
+        await registered();
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "El Ingenio", unit: true });
+        const c = chat();
+        await c.say("pedido", understood([complete()]));
+        assert.match(c.reply, /la torre y el apartamento/);
+        assert.equal((await c.draft())?.entregas[0].pideUnidad, "mapa");
+      });
+
       it("sin zona de unidades ni pedidos anteriores, una casa pasa sin pedirlos", async () => {
         await registered();
         const c = chat();

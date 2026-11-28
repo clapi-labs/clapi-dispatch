@@ -1,4 +1,4 @@
-import { haversineKm, splitDoor } from "@dispatch/shared";
+import { haversineKm, looksLikeMultiUnit, splitDoor } from "@dispatch/shared";
 
 import { env } from "../../env";
 
@@ -12,8 +12,10 @@ export type LatLng = { lat: number; lng: number };
  * - `disabled`: no hay `GOOGLE_MAPS_API_KEY` configurada.
  */
 export type GeocodeOutcome =
-  /** `neighborhood`: el barrio según Google, para nombrar la entrega. */
-  | { kind: "found"; location: LatLng; neighborhood?: string | null }
+  /** `neighborhood`: el barrio según Google, para nombrar la entrega.
+   *  `unit`: Google dice que ahí hay unidades (nombra un conjunto o edificio, o
+   *  el punto es una unidad dentro de un predio): se piden torre y apto. */
+  | { kind: "found"; location: LatLng; neighborhood?: string | null; unit?: boolean }
   | { kind: "not_found" }
   | { kind: "failed" }
   | { kind: "disabled" };
@@ -320,7 +322,19 @@ export function interpretGeocode(data: GoogleGeocodeResponse, address = ""): Geo
   if (otherPlace) return { kind: "not_found" };
   const sub = best.address_components?.find((c) => c.types.includes("neighborhood") || c.types.includes("sublocality"))?.long_name ?? null;
   const neighborhood = expected ? (sub ? `${sub}, ${expected.label}` : expected.label) : sub;
-  return { kind: "found", location: best.geometry.location, neighborhood };
+  return { kind: "found", location: best.geometry.location, neighborhood, ...(namesAUnit(best) ? { unit: true } : {}) };
+}
+
+/**
+ * ¿La respuesta de Google dice que el punto es de unidades? Si el resultado es
+ * una unidad dentro de un predio (`subpremise`), o su dirección o el nombre del
+ * predio nombran un conjunto, unidad o edificio. `premise` solo no cuenta:
+ * Google también se lo pone a una casa.
+ */
+export function namesAUnit(r: GoogleGeocodeResult): boolean {
+  if (r.types?.includes("subpremise")) return true;
+  const names = [r.formatted_address, ...(r.address_components ?? []).filter((c) => c.types.some((t) => ["premise", "subpremise", "establishment", "point_of_interest"].includes(t))).map((c) => c.long_name)];
+  return names.some((n) => looksLikeMultiUnit(n));
 }
 
 /**

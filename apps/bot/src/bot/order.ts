@@ -996,6 +996,7 @@ async function respond(ctx: Context) {
       continue;
     }
     d.ubicacionEntrega = geocoded.location;
+    d.unidadEnMapa = !!geocoded.unit;
     if (geocoded.neighborhood) d.barrio = geocoded.neighborhood;
     d.direccionUbicada = d.direccionEntrega;
     d.validadaPorAsesor = false;
@@ -1014,11 +1015,11 @@ async function respond(ctx: Context) {
   // tenía precio (cotizado a las 8:55 en una zona que cierra a las 9).
   const zones = await listServiceZones();
   // Torre y apto aunque el mensaje no diga que es un conjunto: la zona es de
-  // puras unidades, o a ese punto ya se llevaron pedidos a una unidad. Si el
-  // restaurante dijo que es una casa, no.
+  // puras unidades, Google lo dice, o a ese punto ya se llevaron pedidos a una
+  // unidad. Si el restaurante dijo que es una casa, no.
   for (const d of deliveries) {
     if (!d.ubicacionEntrega || d.detalleDireccion || d.noEsUnidad) continue;
-    d.pideUnidad = unitZoneAt(d.ubicacionEntrega, zones) ? "zona" : (await knownUnitNear(d.ubicacionEntrega)) ? "historial" : null;
+    d.pideUnidad = unitZoneAt(d.ubicacionEntrega, zones) ? "zona" : d.unidadEnMapa ? "mapa" : (await knownUnitNear(d.ubicacionEntrega)) ? "historial" : null;
   }
   const noService: DeliveryDraft[] = [];
   const zoneClosed: { delivery: DeliveryDraft; zone: { name: string; opensAt: string; closesAt: string } }[] = [];
