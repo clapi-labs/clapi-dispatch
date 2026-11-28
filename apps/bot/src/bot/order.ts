@@ -630,8 +630,10 @@ async function respond(ctx: Context) {
     }
     const extraction = await interpretMessage(text, draft, images);
     // Una foto de un ticket es un pedido de un cliente: los trozos de dirección
-    // que el modelo haya partido vuelven a esa entrega (`foldTicket`).
-    if (images.length && !before.entregas.length) extraction.fields.entregas = foldTicket(extraction.fields.entregas);
+    // que el modelo haya partido vuelven a esa entrega (`foldTicket`). Con
+    // varias fotos seguidas son varios pedidos, y uno sin nombre ni teléfono
+    // no es un trozo del otro.
+    if (images.length === 1 && !before.entregas.length) extraction.fields.entregas = foldTicket(extraction.fields.entregas);
     query = extraction.query;
     intent = extraction.intent;
     const claim = extraction.claim ?? parseDebtClaim(text);

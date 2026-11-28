@@ -221,10 +221,11 @@ function chat(phone = PHONE) {
       return deliver(build, extra);
     },
     /** Una foto (con o sin texto) y lo que el modelo leyó de ella. */
-    async photo(caption: string, outcome: Outcome, extra: Extra = {}) {
+    async photo(caption: string, outcome: Outcome, extra: Extra = {}, count = 1) {
       photoAvailable = true;
       modelQueue.push(outcome);
-      return deliver((head) => ({ ...head, kind: "text", text: caption, images: ["media-1"] }), extra);
+      const images = Array.from({ length: count }, (_, i) => `media-${i + 1}`);
+      return deliver((head) => ({ ...head, kind: "text", text: caption, images }), extra);
     },
     async press(buttonId: string, extra: Extra = {}) {
       return deliver((head) => ({ ...head, kind: "button", buttonId, title: buttonId }), extra);
@@ -1522,6 +1523,16 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(d?.direccionAlterna, null);
       assert.deepEqual(geocodeCalls, ["Cra 12 # 8-30, Unidad Las Palmas"]);
       assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+    });
+
+    it("varias fotos seguidas son varios pedidos: uno sin nombre ni teléfono no se pega al otro como segunda dirección", async () => {
+      await registered();
+      const c = chat();
+      await c.photo("", understood([complete(), complete({ direccionEntrega: "Cra 80 # 12-45, El Ingenio", nombreCliente: null, telefonoCliente: null })]), {}, 2);
+      const entregas = (await c.draft())?.entregas ?? [];
+      assert.equal(entregas.length, 2);
+      assert.ok(entregas.every((e) => !e.direccionAlterna));
+      assert.ok(!/dos direcciones/.test(c.reply), c.reply);
     });
 
     it("a «¿A cuál va?» responde escrito («la de Las Palmas»): sigue con esa sin volver a preguntar", async () => {

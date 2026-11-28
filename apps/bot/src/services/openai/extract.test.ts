@@ -12,6 +12,16 @@ import { interpretMessage, parseDelivery } from "./extract";
  * El modelo se reemplaza por una respuesta fija: no se llama a OpenAI.
  */
 
+describe("parseDelivery: el valor a cobrar", () => {
+  it("«34.000» leído como 34 vuelve a pesos; un valor normal no cambia", () => {
+    assert.equal(parseDelivery({ valorACobrar: 34 }).valorACobrar, 34000);
+    assert.equal(parseDelivery({ valorACobrar: 34.5 }).valorACobrar, 34500);
+    assert.equal(parseDelivery({ valorACobrar: 34000 }).valorACobrar, 34000);
+    assert.equal(parseDelivery({ valorACobrar: "$34.000" }).valorACobrar, 34000);
+    assert.equal(parseDelivery({ valorACobrar: 0 }).valorACobrar, null);
+  });
+});
+
 describe("parseDelivery: la puerta no se queda en la dirección", () => {
   it("el caso real de staging", () => {
     const d = parseDelivery({
