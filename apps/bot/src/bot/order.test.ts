@@ -990,8 +990,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         { lat: 3.47, lng: -76.51 },
         { lat: 3.47, lng: -76.55 },
       ];
-      /** 100 m al norte del borde: fuera, pero a menos de 300 m. */
-      const EDGE = { lat: 3.4709, lng: -76.53 };
+      /** 50 m al norte del borde: fuera, pero a menos de 100 m. */
+      const EDGE = { lat: 3.47045, lng: -76.53 };
       /** Lejos de toda zona. */
       const OUTSIDE = { lat: 3.6, lng: -76.53 };
 
@@ -1007,7 +1007,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal(draft?.consultaAsesor?.motivo, "cobertura");
         assert.deepEqual(draft?.consultaAsesor?.entregas, [0]);
         assert.equal(draft?.consultaAsesor?.cobertura?.[0].zona, "Ciudad Jardín");
-        assert.ok((draft?.consultaAsesor?.cobertura?.[0].metros ?? 999) <= 300);
+        assert.ok((draft?.consultaAsesor?.cobertura?.[0].metros ?? 999) <= 100);
         assert.ok((draft?.consultaAsesor?.cobertura?.[0].precio ?? 0) > 0);
         assert.equal(draft?.entregas[0].cotizacion, null, "no se cotiza hasta que la central decida");
       });
@@ -1097,6 +1097,46 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         assert.match(c.reply, /A Cali llegamos de 6:00 a\. m\. a 2:00 p\. m\./);
+      });
+    });
+
+    describe("torre y apto por el punto", () => {
+      const ring = [
+        { lat: 3.43, lng: -76.55 },
+        { lat: 3.43, lng: -76.51 },
+        { lat: 3.47, lng: -76.51 },
+        { lat: 3.47, lng: -76.55 },
+      ];
+      const INSIDE = { lat: 3.45, lng: -76.53 };
+
+      it("zona «solo unidades»: los pide aunque el mensaje no diga conjunto, y con «es una casa» sigue sin ellos", async () => {
+        await registered();
+        await createServiceZone({ name: "Villa Fátima", ring, barrioCode: null, fareAdjustment: 0, onlyUnits: true });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Villa Fátima" });
+        const c = chat();
+        await c.say("pedido", understood([complete()]));
+        assert.match(c.reply, /¿me pasas la torre y el apartamento\?/);
+        assert.match(c.reply, /🏢 Esa dirección es de unidades\. Si es una casa, dímelo\./);
+        assert.equal(c.replyButtons.length, 0);
+        await c.say("no es unidad, es una casa", understood([complete()]));
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+        assert.equal((await c.draft())?.entregas[0].noEsUnidad, true);
+      });
+
+      it("a un punto donde ya se entregó con torre y apto, los pide aunque no esté en una zona de unidades", async () => {
+        await registered();
+        const c = chat();
+        await placeOrder(c, { detalleDireccion: "Torre 2 apto 301", esConjunto: true });
+        await c.say("otro pedido", understood([complete({ nombreCliente: "Luis Paz", telefonoCliente: "3009876543" })]));
+        assert.match(c.reply, /la torre y el apartamento/);
+        assert.equal((await c.draft())?.entregas[0].pideUnidad, "historial");
+      });
+
+      it("sin zona de unidades ni pedidos anteriores, una casa pasa sin pedirlos", async () => {
+        await registered();
+        const c = chat();
+        await c.say("pedido", understood([complete()]));
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
       });
     });
 

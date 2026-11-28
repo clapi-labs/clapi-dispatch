@@ -5,7 +5,7 @@ import { hasZoneHours, serviceVerdictAt, zoneOpen, type LatLngPoint, type Servic
  * «Zonas de servicio en el bot»). Cuenta dónde se entrega:
  *
  * - dentro de una zona, o sin ninguna zona marcada → el pedido sigue normal;
- * - cerca del borde (300 m o menos) → no decide el bot: lo pregunta a la central;
+ * - cerca del borde (100 m o menos) → no decide el bot: lo pregunta a la central;
  * - fuera y lejos → no hay servicio y esa entrega no se pide.
  *
  * Aquí están la decisión y los textos, sin base ni WhatsApp, para probarlos
@@ -48,6 +48,14 @@ export const COVERAGE_QUERY_REASON = "Consulta de cobertura:";
 export function coverageQueryReason(items: { address: string; zone: string; meters: number }[]): string {
   const list = items.map((i) => `«${i.address}» (a ${i.meters} m de «${i.zone}»)`).join(" y ");
   return `${COVERAGE_QUERY_REASON} ${list} ${items.length === 1 ? "queda" : "quedan"} fuera de las zonas de servicio, cerca del borde. ¿Se hace?`;
+}
+
+/** ¿El punto cae en una zona marcada «solo unidades»? Ahí se piden siempre la
+ *  torre y el apartamento. */
+export function unitZoneAt(point: LatLngPoint | null | undefined, zones: (ServiceZoneShape & { onlyUnits?: boolean })[]): boolean {
+  if (!point) return false;
+  const verdict = serviceVerdictAt(point, zones);
+  return verdict.kind === "dentro" && verdict.zones.some((z) => z.onlyUnits);
 }
 
 /**

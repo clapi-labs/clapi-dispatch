@@ -73,6 +73,8 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
 .hours { display: flex; align-items: center; gap: 8px; }
 .hours input { flex: 1; min-width: 0; font-family: var(--font-mono); }
 .hours span { color: var(--muted); font-size: 13px; }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; flex: none; }
 .fare { width: 100%; max-width: 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 12px; margin: 4px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--panel); color: var(--fg); font-size: 13px; }
 .fare dt { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .fare dd { margin: 0; min-width: 0; text-align: right; font-family: var(--font-mono); white-space: normal; overflow-wrap: anywhere; }
@@ -208,6 +210,8 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
           <label class="label" for="zOpen">Horario de la zona</label>
           <div class="hours"><input id="zOpen" type="time" aria-label="Desde"><span>a</span><input id="zClose" type="time" aria-label="Hasta"></div>
           <p class="status">Vacío: la zona sigue el horario general. Con horario, a esta zona solo se toman entregas a esas horas, dentro del horario de cada restaurante; fuera de ellas el bot le dice al restaurante a qué horas llegamos. Puede pasar la medianoche (de 6:00 p. m. a 1:00 a. m.).</p>
+          <label class="check"><input id="zUnits" type="checkbox"> Solo unidades (conjuntos y edificios)</label>
+          <p class="status">Marcada, a una entrega en esta zona el bot siempre le pide torre y apartamento, aunque el mensaje no diga que es un conjunto. Si el restaurante dice que es una casa, no insiste.</p>
           <p class="status" id="vertexInfo"></p>
           <ul class="howto">
             <li>Arrastra una esquina para moverla.</li>
@@ -407,6 +411,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
         el("span", { className: "dot zone" }), el("span", { className: "name", textContent: z.name }),
         ...(z.fareAdjustment ? [el("span", { className: "tag adj", title: "Ajuste de precio", textContent: signed(z.fareAdjustment) })] : []),
         ...(z.opensAt && z.closesAt ? [el("span", { className: "tag", title: "Horario de la zona", textContent: `${z.opensAt}–${z.closesAt}` })] : []),
+        ...(z.onlyUnits ? [el("span", { className: "tag", title: "Solo unidades: pide torre y apto", textContent: "🏢" })] : []),
         el("span", { className: "tag", textContent: `${z.ring.length} esq.` }));
       li.setAttribute("aria-current", ed && ed.zoneId === z.id ? "true" : "false");
       li.onclick = () => editZone(z.id);
@@ -481,6 +486,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
     $("zName").value = opts.name;
     $("zAdj").value = opts.fareAdjustment ? formatAdj(String(opts.fareAdjustment)) : "";
     $("zOpen").value = opts.opensAt ?? ""; $("zClose").value = opts.closesAt ?? "";
+    $("zUnits").checked = !!opts.onlyUnits;
     $("formStatus").textContent = ""; $("formStatus").className = "status";
     resetDelete();
     undoBtn.hidden = false; removeBtn.hidden = false; mapSaveBtn.hidden = false;
@@ -499,7 +505,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
   function editZone(id) {
     const z = zones.find((x) => x.id === id); if (!z) return;
     resetAll();
-    openEditor({ zoneId: z.id, name: z.name, barrioCode: z.barrioCode ?? null, fareAdjustment: z.fareAdjustment ?? 0, opensAt: z.opensAt ?? null, closesAt: z.closesAt ?? null, ring: z.ring.map((p) => [...p]), drawing: false });
+    openEditor({ zoneId: z.id, name: z.name, barrioCode: z.barrioCode ?? null, fareAdjustment: z.fareAdjustment ?? 0, opensAt: z.opensAt ?? null, closesAt: z.closesAt ?? null, onlyUnits: !!z.onlyUnits, ring: z.ring.map((p) => [...p]), drawing: false });
   }
 
   /** Guarda el borde de ahora para poder deshacer el próximo cambio. */
@@ -643,7 +649,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
     const opensAt = $("zOpen").value || null, closesAt = $("zClose").value || null;
     if (!opensAt !== !closesAt) { status("El horario necesita las dos horas (desde y hasta), o ninguna.", true); $(opensAt ? "zClose" : "zOpen").focus(); return; }
     if (opensAt && opensAt === closesAt) { status("La hora de inicio y la de cierre no pueden ser la misma.", true); $("zClose").focus(); return; }
-    const body = { name, barrioCode: ed.barrioCode, fareAdjustment, opensAt, closesAt, ring: ed.ring.map(([lat, lng]) => ({ lat: +lat.toFixed(6), lng: +lng.toFixed(6) })) };
+    const body = { name, barrioCode: ed.barrioCode, fareAdjustment, opensAt, closesAt, onlyUnits: $("zUnits").checked, ring: ed.ring.map(([lat, lng]) => ({ lat: +lat.toFixed(6), lng: +lng.toFixed(6) })) };
     $("saveBtn").disabled = true; mapSaveBtn.disabled = true; status("Guardando…");
     try {
       if (ed.zoneId) await api("/api/zonas/" + ed.zoneId, { method: "PUT", body: JSON.stringify(body) });
@@ -656,7 +662,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
   $("saveBtn").onclick = save;
   mapSaveBtn.onclick = save;
   $("zName").addEventListener("input", () => { if (ed) ed.dirty = true; });
-  for (const id of ["zOpen", "zClose"]) $(id).addEventListener("input", () => { if (ed) ed.dirty = true; });
+  for (const id of ["zOpen", "zClose", "zUnits"]) $(id).addEventListener("input", () => { if (ed) ed.dirty = true; });
   $("zName").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
   $("zAdj").addEventListener("input", () => { $("zAdj").value = formatAdj($("zAdj").value); if (ed) ed.dirty = true; });
   $("zAdj").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });

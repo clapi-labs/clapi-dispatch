@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { db, nextTripCode, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
 import { fullAddress, requiresCashReturn, type DeliveryDraft } from "@dispatch/shared";
@@ -137,4 +137,34 @@ export async function updateTrip(tripId: number, patch: Partial<Trip>) {
     .where(eq(schema.trips.id, tripId))
     .returning();
   return trip;
+}
+
+/** Unos 30 m en grados, en Cali (cerca del ecuador, igual en latitud y longitud). */
+const NEAR_DEG = 0.00027;
+
+/**
+ * ¿A este punto ya se llevaron pedidos a una unidad? Algún viaje a 30 m o
+ * menos que trajo torre o apartamento (la puerta va después de « · » en la
+ * dirección, o la dirección nombra el conjunto) o que la moto entregó en
+ * portería. Es la memoria con que el bot pide torre y apto aunque el mensaje
+ * no diga que es un conjunto.
+ */
+export async function knownUnitNear(point: { lat: number; lng: number }): Promise<boolean> {
+  const lat = sql`(${schema.trips.deliveryLocation}->>'lat')::float8`;
+  const lng = sql`(${schema.trips.deliveryLocation}->>'lng')::float8`;
+  const [row] = await db
+    .select({ id: schema.trips.id })
+    .from(schema.trips)
+    .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .where(
+      and(
+        sql`${lat} between ${point.lat - NEAR_DEG} and ${point.lat + NEAR_DEG}`,
+        sql`${lng} between ${point.lng - NEAR_DEG} and ${point.lng + NEAR_DEG}`,
+        sql`(${schema.trips.deliveryAddress} like '% · %'
+          or ${schema.trips.deliveryAddress} ~* '\m(conjunto|unidad|edificio|torre|apto|apartamento|bloque)\M'
+          or ${schema.assignments.deliveryPlace} = 'gate')`,
+      ),
+    )
+    .limit(1);
+  return !!row;
 }

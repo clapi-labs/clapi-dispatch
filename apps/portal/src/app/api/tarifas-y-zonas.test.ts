@@ -326,14 +326,14 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
       const inside = await json(await test({ lat: 3.45, lng: -76.53 }));
       assert.equal(inside.kind, "dentro");
       assert.deepEqual((inside.zones as { name: string }[]).map((z) => z.name), ["Ciudad Jardín"]);
-      const near = await json(await test({ lat: 3.4609, lng: -76.53 }));
+      const near = await json(await test({ lat: 3.4604, lng: -76.53 }));
       assert.equal(near.kind, "cerca");
       assert.equal((near.nearest as { name: string }).name, "Ciudad Jardín");
-      assert.ok((near.nearest as { distanceM: number }).distanceM <= 300);
+      assert.ok((near.nearest as { distanceM: number }).distanceM <= 100);
       const far = await json(await test({ lat: 3.6, lng: -76.53 }));
       assert.equal(far.kind, "fuera");
-      assert.ok((far.nearest as { distanceM: number }).distanceM > 300);
-      assert.equal(far.nearM, 300);
+      assert.ok((far.nearest as { distanceM: number }).distanceM > 100);
+      assert.equal(far.nearM, 100);
     });
 
     it("con una dirección escrita la ubica el bot, igual que una entrega", async () => {

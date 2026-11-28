@@ -232,6 +232,13 @@
       "when": 1795888757981,
       "tag": "0032_horario_por_zona",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795890438426,
+      "tag": "0033_unidades_por_zona",
+      "breakpoints": true
     }
   ]
 }

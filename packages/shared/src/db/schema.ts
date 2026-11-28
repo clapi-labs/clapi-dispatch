@@ -609,6 +609,9 @@ export const serviceZones = pgTable("service_zones", {
    *  nulas: la zona sigue el horario general. */
   opensAt: text("opens_at"),
   closesAt: text("closes_at"),
+  /** Zona de puras unidades (conjuntos, edificios): a una entrega aquí sin
+   *  torre ni apartamento, el bot se los pide siempre. */
+  onlyUnits: boolean("only_units").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -633,6 +636,7 @@ export const serviceZoneVersions = pgTable(
     /** El horario de esa versión (nulo: sin horario propio, o de antes de este dato). */
     opensAt: text("opens_at"),
     closesAt: text("closes_at"),
+    onlyUnits: boolean("only_units"),
     /** Quién lo hizo en el portal, si se sabe. */
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),

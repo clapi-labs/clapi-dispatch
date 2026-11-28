@@ -84,6 +84,12 @@ export type DeliveryDraft = DeliveryFields & {
   /** El wamid del mensaje con los datos de esta entrega (su foto, con varias
    *  fotos en un turno): es el que cita su viaje. Si falta, el del pedido. */
   mensajeOrigen?: string | null;
+  /** Por qué se sabe que el punto es de unidades aunque el mensaje no lo diga:
+   *  la zona está marcada «solo unidades», o a ese punto ya se llevaron pedidos
+   *  con torre y apartamento o a portería. Entonces se piden la torre y el apto. */
+  pideUnidad?: "zona" | "historial" | null;
+  /** El restaurante dijo que no es una unidad («es una casa»): no se pide. */
+  noEsUnidad?: boolean;
 };
 
 /** De dónde sale un precio: lo de la tabla por km, el ajuste de la zona de la
@@ -281,7 +287,9 @@ export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]
   // toda agencia: sin ellos el motorizado llega a la portería y no sabe a quién.
   // Además de lo que diga el modelo, se revisa la dirección: si nombra un
   // conjunto, edificio o torre y no trae el detalle, se pide igual.
-  const multiUnit = delivery.esConjunto || looksLikeMultiUnit(delivery.direccionEntrega);
+  // También si el punto es de unidades (`pideUnidad`), salvo que el restaurante
+  // haya dicho que es una casa.
+  const multiUnit = !delivery.noEsUnidad && (delivery.esConjunto || looksLikeMultiUnit(delivery.direccionEntrega) || !!delivery.pideUnidad);
   if (multiUnit && !delivery.detalleDireccion && !missing.includes("detalleDireccion")) missing.push("detalleDireccion");
   return missing;
 }
@@ -290,6 +298,15 @@ export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]
  *  hace falta la torre, el apartamento o la casa para llegar a la puerta. */
 const MULTI_UNIT_WORDS =
   /\b(conjunto|conj|unidad(?!\s+(deportiva|m[eé]dica|de\s+(cuidados?|urgencias?|salud|servicios?|rehabilitaci[oó]n|di[aá]lisis|oncolog[ií]a|maternidad|quemados|trasplantes?|hospitalizaci[oó]n)\b))|edificio|edif|edf|torres?|bloques?|apto|apartamentos?|condominio|multifamiliar(es)?|residencias)\b/iu;
+
+/** «es una casa», «no es unidad», «no es conjunto», «casa sola»: el restaurante
+ *  dice que la entrega no es en una unidad, así que no hay torre ni apto. */
+const NOT_A_UNIT =
+  /\b(?:no\s+(?:es|queda)\s+(?:en\s+)?(?:una?\s+)?(?:unidad|conjunto|edificio|apartamento|apto|torre)|es\s+(?:una\s+)?casa(?!\s*\d)|casa\s+(?:sola|independiente|de\s+familia|propia)|no\s+(?:tiene|hay)\s+(?:torre|apto|apartamento|unidad))\b/iu;
+
+export function saysNotAUnit(text: string | null | undefined): boolean {
+  return !!text && NOT_A_UNIT.test(text);
+}
 
 /** «apto 302», «torre 2», «casa 14», «bloque C»: la puerta ya viene en el texto. */
 const UNIT_NUMBER = /\b(apto|apartamento|torre|bloque|casa|interior|int)\b\.?\s*(n[°º.o]?\s*)?#?\s*([a-z]?\d+|[a-z]\b)/iu;
@@ -547,6 +564,11 @@ function mergeDelivery(known: DeliveryDraft, incoming: DeliveryFields): Delivery
   // restaurante dice cuál es (la dirección cambia sin otra alterna).
   if (incoming.direccionAlterna) merged.direccionAlterna = incoming.direccionAlterna;
   else if (incoming.direccionEntrega != null && incoming.direccionEntrega !== known.direccionEntrega) merged.direccionAlterna = null;
+  // Otra dirección: lo que se sabía de unidades en el punto anterior ya no vale.
+  if (incoming.direccionEntrega != null && !sameWords(incoming.direccionEntrega, known.direccionEntrega)) {
+    merged.pideUnidad = null;
+    merged.noEsUnidad = false;
+  }
   // Eligió la otra: el modelo a veces las intercambia en vez de soltar la que no va.
   if (known.direccionAlterna && incoming.direccionEntrega && !sameAddress(incoming.direccionEntrega, known.direccionEntrega) && sameAddress(merged.direccionAlterna ?? null, known.direccionEntrega)) {
     merged.direccionAlterna = null;
