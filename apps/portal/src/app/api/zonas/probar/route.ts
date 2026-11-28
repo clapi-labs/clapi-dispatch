@@ -1,4 +1,4 @@
-import { NEAR_ZONE_M, serviceVerdictAt } from "@dispatch/shared";
+import { NEAR_ZONE_M, hasZoneHours, serviceVerdictAt, zoneOpen } from "@dispatch/shared";
 import { db, listServiceZones, quoteByDistance, schema, type Quote } from "@dispatch/shared/db";
 import { eq } from "drizzle-orm";
 
@@ -82,8 +82,12 @@ export async function POST(request: Request) {
       total: q.price,
     };
   }
+  // El horario que manda ahí (la zona más pequeña con horario) y si a esta hora se toma.
+  const ruling = verdict.kind === "dentro" ? verdict.zones.find((z) => hasZoneHours(z)) : undefined;
+  const hours = ruling && hasZoneHours(ruling) ? { zone: ruling.name, opensAt: ruling.opensAt, closesAt: ruling.closesAt, openNow: zoneOpen(new Date(), ruling) } : null;
   return Response.json({
     quote,
+    hours,
     point,
     neighborhood,
     nearM: NEAR_ZONE_M,

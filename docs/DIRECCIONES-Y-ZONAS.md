@@ -266,6 +266,18 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 - **Sin coordenadas no hay revisión:** una dirección que el mapa no ubicó y la central validó a mano no tiene punto.
 - Si cambia la dirección de una entrega, se vuelve a revisar. Si cambia la recogida, también: todo se vuelve a cotizar.
 
+### Horario por zona
+
+Cada zona puede tener su horario, **desde** y **hasta** (hora de Cali, igual todos los días; puede pasar la medianoche). Se pone en el mapa de zonas, al editar la zona; vacío, la zona sigue el horario general. Son dos capas: el restaurante pide dentro de su horario ([BOT.md](BOT.md), «Horario»), y dentro de ese, la entrega solo se toma si su zona está abierta.
+
+- **Qué zona manda:** la de la **entrega**. Si el punto cae en varias zonas, la más pequeña que tenga horario (`closedZoneAt` en `apps/bot/src/bot/coverage.ts`).
+- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». No escala. Las demás entregas del pedido siguen.
+- **Se revisa en cada mensaje**, también en lo que ya tenía precio: un precio dado a las 8:55 en una zona que cierra a las 9:00 ya no se confirma a las 9:05.
+- **Lo ya creado sigue igual:** los pedidos confirmados no se tocan cuando la zona cierra.
+- «Probar» del mapa muestra el horario que manda en ese punto y si a esta hora se toma.
+
+Las horas se guardan en `service_zones.opens_at` / `closes_at` (con su versión en `service_zone_versions`) y la regla está en `packages/shared/src/domain/service-hours.ts` (`zoneOpen`, `validateZoneHours`, `zoneClosedText`).
+
 ### Las herramientas del mapa anterior
 
 `tools/mapa-zonas/` tiene la primera versión del mapa (`index.html`, con su propio fondo de calles de OpenStreetMap en `cali.json`, y los scripts `descargar.sh` y `empaquetar.py` que lo regeneran). El portal ya no la usa.

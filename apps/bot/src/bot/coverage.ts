@@ -1,4 +1,4 @@
-import { serviceVerdictAt, type LatLngPoint, type ServiceZoneShape } from "@dispatch/shared";
+import { hasZoneHours, serviceVerdictAt, zoneOpen, type LatLngPoint, type ServiceZoneShape, type ZoneHours } from "@dispatch/shared";
 
 /**
  * Las zonas de servicio en la conversación (docs/DIRECCIONES-Y-ZONAS.md,
@@ -48,4 +48,22 @@ export const COVERAGE_QUERY_REASON = "Consulta de cobertura:";
 export function coverageQueryReason(items: { address: string; zone: string; meters: number }[]): string {
   const list = items.map((i) => `«${i.address}» (a ${i.meters} m de «${i.zone}»)`).join(" y ");
   return `${COVERAGE_QUERY_REASON} ${list} ${items.length === 1 ? "queda" : "quedan"} fuera de las zonas de servicio, cerca del borde. ¿Se hace?`;
+}
+
+/**
+ * Horario por zona (docs/DIRECCIONES-Y-ZONAS.md, «Horario por zona»): la zona
+ * que manda es la más pequeña de las que contienen la entrega y tienen horario.
+ * Si a esa hora está cerrada, la devuelve; si no (o ninguna tiene horario), null.
+ */
+export function closedZoneAt<Z extends ServiceZoneShape & ZoneHours>(
+  point: LatLngPoint | null | undefined,
+  zones: Z[],
+  now: Date,
+): { name: string; opensAt: string; closesAt: string } | null {
+  if (!point) return null;
+  const verdict = serviceVerdictAt(point, zones);
+  if (verdict.kind !== "dentro") return null;
+  const ruling = verdict.zones.find((z) => hasZoneHours(z));
+  if (!ruling || !hasZoneHours(ruling) || zoneOpen(now, ruling)) return null;
+  return { name: ruling.name, opensAt: ruling.opensAt, closesAt: ruling.closesAt };
 }

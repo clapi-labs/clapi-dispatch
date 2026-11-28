@@ -117,3 +117,41 @@ export function closedMessage(now: Date, opensAt: string) {
 export function closingReminderMessage(deadline: string) {
   return `⏰ Recibimos servicios hasta las ${formatClock(deadline)} Confirma tu pedido antes de esa hora o ya no lo podremos recibir 🙏`;
 }
+
+/**
+ * El horario propio de una zona de servicio (docs/DIRECCIONES-Y-ZONAS.md,
+ * «Horario por zona»). Va dentro del horario del restaurante: el restaurante
+ * puede pedir, pero una entrega en esta zona solo se toma de `opensAt` a
+ * `closesAt` (puede pasar la medianoche). Sin las dos horas, la zona no tiene
+ * horario propio y siempre está abierta.
+ */
+export type ZoneHours = { opensAt: string | null; closesAt: string | null };
+
+export function hasZoneHours(zone: ZoneHours): zone is { opensAt: string; closesAt: string } {
+  return parseClock(zone.opensAt) !== null && parseClock(zone.closesAt) !== null;
+}
+
+/** Si una entrega en esta zona se toma ahora. */
+export function zoneOpen(now: Date, zone: ZoneHours): boolean {
+  return !hasZoneHours(zone) || isOpen(now, { opensAt: zone.opensAt, deadline: zone.closesAt });
+}
+
+/** Las dos horas de una zona tal como llegan del portal: las dos o ninguna. */
+export function validateZoneHours(opensAt: unknown, closesAt: unknown): ZoneHours | { error: string } {
+  const blank = (v: unknown) => v == null || (typeof v === "string" && !v.trim());
+  if (blank(opensAt) && blank(closesAt)) return { opensAt: null, closesAt: null };
+  const open = normalizeClock(opensAt);
+  const close = normalizeClock(closesAt);
+  if (!open || !close) return { error: "El horario de la zona necesita las dos horas (desde y hasta), o ninguna" };
+  if (open === close) return { error: "La hora de inicio y la de cierre de la zona no pueden ser la misma" };
+  return { opensAt: open, closesAt: close };
+}
+
+/** Al restaurante, por las entregas en zonas que a esta hora no se atienden. */
+export function zoneClosedText(zones: { name: string; opensAt: string; closesAt: string }[]): string | null {
+  if (!zones.length) return null;
+  const lines = zones.map((z) => `a ${z.name} llegamos de ${formatClock(z.opensAt)} a ${formatClock(z.closesAt)}`);
+  const list = lines.length === 1 ? lines[0] : `${lines.slice(0, -1).join(", ")} y ${lines.at(-1)}`;
+  // La hora ya termina en punto («p. m.»): no se le pone otro.
+  return `Qué pena, a esta hora no puedo tomar ese domicilio 🙏 ${list[0].toUpperCase()}${list.slice(1)}`;
+}

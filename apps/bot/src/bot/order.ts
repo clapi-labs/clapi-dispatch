@@ -16,6 +16,7 @@ import {
   errandReason,
   fullAddress,
   isOpen,
+  zoneClosedText,
   isStaleDraft,
   looksLikeDropDraft,
   mergeTripFields,
@@ -59,7 +60,7 @@ import {
 
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-import { coverageAt, coverageQueryReason, nearEdgeText, noServiceText } from "@/bot/coverage";
+import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText } from "@/bot/coverage";
 import { ASK_DESTINATION, IDENTITY_QUESTION, IDENTITY_TEXT, asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm } from "@/bot/greeting";
 import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip } from "@/dispatch/engine";
@@ -997,12 +998,20 @@ async function respond(ctx: Context) {
   // confirma, aunque el restaurante ya hubiera confirmado lo anterior. Antes,
   // las zonas de servicio: fuera y lejos no se pide; cerca del borde lo
   // decide la central. Sin zonas cargadas no se restringe nada.
-  const zones = deliveries.some((d) => !d.cotizacion) ? await listServiceZones() : [];
+  // Las zonas siempre: el horario de la zona se revisa también en lo que ya
+  // tenía precio (cotizado a las 8:55 en una zona que cierra a las 9).
+  const zones = await listServiceZones();
   const noService: DeliveryDraft[] = [];
+  const zoneClosed: { delivery: DeliveryDraft; zone: { name: string; opensAt: string; closesAt: string } }[] = [];
   const noRoute: DeliveryDraft[] = [];
   const nearEdge: NearEdge[] = [];
   let newQuote = false;
   for (const d of deliveries) {
+    const closed = closedZoneAt(d.ubicacionEntrega, zones, message.timestamp);
+    if (closed) {
+      zoneClosed.push({ delivery: d, zone: closed });
+      continue;
+    }
     if (d.cotizacion) continue;
     const coverage = coverageAt(d.ubicacionEntrega, zones);
     if (coverage.kind === "fuera") {
@@ -1029,9 +1038,10 @@ async function respond(ctx: Context) {
     await askAdvisor(ctx, draft, noRoute, "no_route");
     return;
   }
-  const dropped = noService;
+  const dropped = [...noService, ...zoneClosed.map((c) => c.delivery)];
   if (dropped.length) draft.entregas = draft.entregas.filter((d) => !dropped.includes(d));
-  const coverageNote = noServiceText(noService.map(deliveryLabel)) ?? "";
+  const closedZones = [...new Map(zoneClosed.map((c) => [c.zone.name, c.zone])).values()];
+  const coverageNote = [noServiceText(noService.map(deliveryLabel)), zoneClosedText(closedZones)].filter(Boolean).join("\n\n");
   if (nearEdge.length) {
     await askCoverage(ctx, draft, nearEdge, coverageNote);
     return;

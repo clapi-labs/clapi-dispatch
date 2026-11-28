@@ -1054,6 +1054,52 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       });
     });
 
+    describe("horario por zona", () => {
+      const ring = [
+        { lat: 3.43, lng: -76.55 },
+        { lat: 3.43, lng: -76.51 },
+        { lat: 3.47, lng: -76.51 },
+        { lat: 3.47, lng: -76.55 },
+      ];
+      const INSIDE = { lat: 3.45, lng: -76.53 };
+      /** Las 3:00 p. m. en Cali, como el reloj de estas pruebas. */
+      const at = (h: number, m: number) => new Date(Date.UTC(2026, 10, 10, h + 5, m));
+
+      it("la zona está cerrada a esa hora: le dice el horario, no la toma y no escala", async () => {
+        await registered();
+        await createServiceZone({ name: "Pance", ring, barrioCode: null, fareAdjustment: 0, opensAt: "06:00", closesAt: "14:00" });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Pance" });
+        const c = chat();
+        await c.say("pedido", understood([complete()]), { at: at(15, 0) });
+        await assertNotEscalated(c);
+        assert.equal(c.reply, "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 6:00 a. m. a 2:00 p. m.");
+        assert.equal(await c.draft(), null);
+        assert.equal((await allTrips()).length, 0);
+      });
+
+      it("abierta: sigue normal; si cierra antes de confirmar, ya no se pide", async () => {
+        await registered();
+        await createServiceZone({ name: "Pance", ring, barrioCode: null, fareAdjustment: 0, opensAt: "06:00", closesAt: "15:05" });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Pance" });
+        const c = chat();
+        await c.say("pedido", understood([complete()]), { at: at(15, 0) });
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+        await c.press(order.CONFIRM_BUTTON_ID, { at: at(15, 10) });
+        assert.match(c.reply, /A Pance llegamos de 6:00 a\. m\. a 3:05 p\. m\./);
+        assert.equal((await allTrips()).length, 0);
+      });
+
+      it("una zona sin horario dentro de otra con horario: manda la más pequeña que tenga horario", async () => {
+        await registered();
+        await createServiceZone({ name: "Cali", ring: ring.map((p) => ({ lat: p.lat + (p.lat > 3.45 ? 0.05 : -0.05), lng: p.lng + (p.lng > -76.53 ? 0.05 : -0.05) })), barrioCode: null, fareAdjustment: 0, opensAt: "06:00", closesAt: "14:00" });
+        await createServiceZone({ name: "Pance", ring, barrioCode: null, fareAdjustment: 0 });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Pance" });
+        const c = chat();
+        await c.say("pedido", understood([complete()]), { at: at(15, 0) });
+        assert.match(c.reply, /A Cali llegamos de 6:00 a\. m\. a 2:00 p\. m\./);
+      });
+    });
+
     describe("falla de ubicación de la recogida (escalateLocationDown)", () => {
       it("Google no responde al ubicar la recogida: pasa a la central con el borrador", async () => {
         const c = chat();

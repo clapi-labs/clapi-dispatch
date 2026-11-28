@@ -225,6 +225,13 @@
       "when": 1795745219808,
       "tag": "0031_cancelar_viaje",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795888757981,
+      "tag": "0032_horario_por_zona",
+      "breakpoints": true
     }
   ]
 }

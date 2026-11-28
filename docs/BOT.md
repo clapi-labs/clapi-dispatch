@@ -98,6 +98,7 @@ Express recibe servicios desde una **hora de inicio** igual para todos (por defe
 - **Pasada la hora límite, lo que no se confirmó ya no se recibe**, aunque haya empezado antes: el tick descarta el pedido a medio armar y, si el restaurante confirma, recibe el aviso de fuera de horario.
 - **Lo que ya está creado sigue igual:** las consultas y los cambios sobre pedidos confirmados («¿ya llegó?», «se demora 5 más»), los mensajes y botones de los motorizados y lo que haga la central en el portal.
 - Con la central al frente del chat (bot en pausa) no se envía recordatorio ni se descarta nada.
+- **Horario por zona de entrega.** Dentro del horario del restaurante, una zona de servicio puede tener su propio horario («a Pance, de 11:00 a. m. a 9:00 p. m.»). Una entrega en una zona cerrada a esa hora no se toma: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». Las demás entregas del pedido siguen. Se revisa también al confirmar, así que un precio dado antes del cierre de la zona ya no se pide después. Ver [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Horario por zona».
 
 La regla está en `packages/shared/src/domain/service-hours.ts`, con sus pruebas (`npm test`).
 
