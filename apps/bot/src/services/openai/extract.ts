@@ -94,9 +94,13 @@ export function customerPhone(raw: unknown): { phone: string | null; doubtful: b
 
 /** Una entrega tal como la devolvió el modelo, validada campo por campo. */
 export function parseDelivery(raw: Record<string, unknown>): Interpretation["entregas"][number] {
+  // «34.000» en una factura a veces llega como el número 34: nadie cobra
+  // menos de mil pesos, así que va en miles.
   const valor =
     typeof raw.valorACobrar === "number"
-      ? raw.valorACobrar
+      ? raw.valorACobrar > 0 && raw.valorACobrar < 1000
+        ? Math.round(raw.valorACobrar * 1000)
+        : raw.valorACobrar
       : typeof raw.valorACobrar === "string" && /\d/.test(raw.valorACobrar)
         ? Number(raw.valorACobrar.replace(/\D/g, ""))
         : null;
