@@ -185,16 +185,31 @@ export type CancelledTrip = {
  * lo cobre). La moto queda libre y, si no lo había recogido, ese viaje no le
  * cuenta en el turno. Si el restaurante había pedido cancelarlo por el chat, el
  * chat vuelve al bot. `null` si ya no estaba abierto (otro lo entregó o lo
- * canceló antes).
+ * canceló antes). Con `onlyBeforePickup` (lo usa el bot cuando el restaurante
+ * pide cancelar), también `null` si la moto ya lo recogió.
  */
-export async function cancelTrip(tripId: number, { reason, charge }: { reason: string; charge: boolean }): Promise<CancelledTrip | null> {
+export async function cancelTrip(
+  tripId: number,
+  { reason, charge, onlyBeforePickup = false }: { reason: string; charge: boolean; onlyBeforePickup?: boolean },
+): Promise<CancelledTrip | null> {
   const now = new Date();
   const [assignment] = await db.select().from(assignments).where(eq(assignments.tripId, tripId)).limit(1);
   const fee = charge && assignment?.courierId ? sql`nullif(${trips.deliveryFee}, 0)` : null;
   const [trip] = await db
     .update(trips)
     .set({ status: "cancelled", cancelledAt: now, cancelReason: reason.trim() || null, cancelFee: fee, updatedAt: now })
-    .where(and(eq(trips.id, tripId), inArray(trips.status, ["pending", "assigned", "en_route"])))
+    .where(
+      and(
+        eq(trips.id, tripId),
+        inArray(trips.status, ["pending", "assigned", "en_route"]),
+        // El bot cancela solo lo que la moto todavía no recogió; un encargo, solo
+        // si nadie salió a hacerlo. Va en el mismo UPDATE: si la moto marca
+        // «recogido» al mismo tiempo, no se cancela y pasa a la central.
+        onlyBeforePickup
+          ? sql`not exists (select 1 from ${assignments} where ${assignments.tripId} = ${trips.id} and (${assignments.pickedUpAt} is not null or ${trips.kind} = 'errand'))`
+          : undefined,
+      ),
+    )
     .returning({ code: trips.code, kind: trips.kind, cancelFee: trips.cancelFee, conversationId: trips.conversationId });
   if (!trip) return null;
 

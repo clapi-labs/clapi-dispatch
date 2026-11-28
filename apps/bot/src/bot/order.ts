@@ -1,4 +1,5 @@
 import {
+  CANCEL_REASONS,
   cancelReason,
   cancelReceivedText,
   ERRAND_RECEIVED_MESSAGE,
@@ -40,6 +41,7 @@ import {
   type RoadSource,
 } from "@dispatch/shared";
 import {
+  cancelTrip,
   db,
   getBotConfig,
   getEngineConfig,
@@ -61,7 +63,7 @@ import { coverageAt, coverageQueryReason, nearEdgeText, noServiceText } from "@/
 import { ASK_DESTINATION, IDENTITY_QUESTION, IDENTITY_TEXT, asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm } from "@/bot/greeting";
 import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip } from "@/dispatch/engine";
-import { handleRestaurantDebtClaim, notifyAssigned } from "@/bot/notify";
+import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { pinAddress } from "@/bot/turns";
 import { answerStatus, confirmedText, estimatePickup, looksLikeDelayComplaint } from "@/bot/status";
@@ -144,6 +146,23 @@ async function save(ctx: Context, draft: OrderDraft | null, failedAttempts = 0) 
 
 /** Google caído: el borrador se guarda (el asesor lo ve en el portal) y la
  *  conversación pasa a la central. */
+/** El mensaje del turno con los datos del pedido: la foto, o el texto con la
+ *  dirección, no el saludo que llegó antes en la misma ráfaga. */
+function dataMessageId(message: IncomingMessage): string {
+  return (message.kind === "text" && message.dataMessageId) || message.waMessageId;
+}
+
+/**
+ * A qué mensaje responde el bot: al que trae los datos del pedido, solo en la
+ * primera respuesta (la que contesta ese mensaje). Después la conversación
+ * sigue seguida y citar siempre el mismo mensaje cansa.
+ */
+function originQuote(ctx: Context, draft: OrderDraft): string | null {
+  const { message } = ctx;
+  const thisTurn = new Set([message.waMessageId, dataMessageId(message), ...(message.kind === "text" ? (message.imageMessageIds ?? []) : [])]);
+  return draft.mensajeOrigen && thisTurn.has(draft.mensajeOrigen) ? draft.mensajeOrigen : null;
+}
+
 async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
   await updateConversation(ctx.conversation.id, {
     botPaused: true,
@@ -151,7 +170,7 @@ async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
     draft,
     failedAttempts: 0,
   });
-  await say(ctx.conversation.id, ctx.message.phone, LOCATION_DOWN_MESSAGE, { replyTo: draft.mensajeOrigen });
+  await say(ctx.conversation.id, ctx.message.phone, LOCATION_DOWN_MESSAGE, { replyTo: originQuote(ctx, draft) });
 }
 
 /** Algo no cuadra con quién escribe: lo resuelve la central. El borrador se
@@ -173,12 +192,14 @@ async function closedForOrders(ctx: Context, opensAt: string, now: Date) {
 }
 
 /**
- * Pide cancelar un pedido ya creado. El bot no cancela: el chat pasa a la
- * central con el pedido en el motivo, y se le confirma al restaurante. El
- * borrador que hubiera se conserva. Sin decir cuál y con varios abiertos, la
- * central ve todos en el motivo.
+ * Pide cancelar un pedido ya creado. Si la moto todavía no lo recogió, el bot lo
+ * cancela de una vez (sin cobro, la regla de la agencia), le avisa a la moto que
+ * no vaya y se lo confirma al restaurante. Si ya lo recogió, hay que coordinar
+ * la devolución y el cobro: el chat pasa a la central con el pedido en el
+ * motivo. Sin decir cuál y con varios abiertos, también la central, que ve todos
+ * en el motivo. El borrador que hubiera se conserva.
  */
-async function askCentralToCancel(ctx: Context, quoted: Trip | null) {
+async function cancelRequested(ctx: Context, quoted: Trip | null) {
   const { conversation, message } = ctx;
   if (quoted && (quoted.status === "delivered" || quoted.status === "cancelled")) {
     await say(conversation.id, message.phone, `El pedido ${quoted.code} ya estaba ${quoted.status === "delivered" ? "entregado" : "cancelado"} ✅`, {
@@ -191,6 +212,13 @@ async function askCentralToCancel(ctx: Context, quoted: Trip | null) {
   if (!trips.length) {
     await say(conversation.id, message.phone, "No tienes pedidos en curso para cancelar 🤔");
     return;
+  }
+  if (trips.length === 1) {
+    const cancelled = await cancelTrip(trips[0].id, { reason: CANCEL_REASONS[0], charge: false, onlyBeforePickup: true });
+    if (cancelled) {
+      await notifyCancelled(trips[0].id, cancelled.courierId);
+      return;
+    }
   }
   const codes = trips.map((t) => t.code);
   await updateConversation(conversation.id, { botPaused: true, escalationReason: cancelReason(codes), failedAttempts: 0 });
@@ -399,7 +427,7 @@ async function askAdvisor(ctx: Context, draft: OrderDraft, pending: DeliveryDraf
       : why === "no_route"
         ? `No puedo medir el domicilio a ${list} por calle 🙏 Ya le pregunto a la central cuánto vale. Te aviso en un momento.`
         : `No logro ubicar ${list} en el mapa 🗺️ Ya le pregunto a la central si la dirección está bien y cuánto vale el domicilio. Te aviso en un momento 🙏`;
-  await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: draft.mensajeOrigen });
+  await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
 
 type NearEdge = { delivery: DeliveryDraft; zone: string; meters: number; precio: number; km: number; fuente: RoadSource; desglose: FareSplit | null };
@@ -426,7 +454,7 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
     failedAttempts: 0,
   });
   const text = [note, nearEdgeText(near.map((n) => deliveryLabel(n.delivery)))].filter(Boolean).join("\n\n");
-  await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: draft.mensajeOrigen });
+  await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
 
 /**
@@ -673,7 +701,7 @@ async function respond(ctx: Context) {
     // Cancelar un pedido ya creado: lo cancela la central. Si se está armando
     // uno y no nombra un pedido creado, sigue abajo (quitar una entrega).
     if (extraction.cancel && !claim && (quoted || before.entregas.length === 0)) {
-      await askCentralToCancel(ctx, quoted);
+      await cancelRequested(ctx, quoted);
       return;
     }
 
@@ -772,6 +800,13 @@ async function respond(ctx: Context) {
       }
     }
     draft = mergeTripFields(draft, fields);
+    // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
+    // una foto por pedido, la suya; si no, el mensaje del turno con los datos.
+    const photoIds = message.kind === "text" ? (message.imageMessageIds ?? []) : [];
+    const fresh = draft.entregas.filter((d, i) => !d.mensajeOrigen && before.entregas[i]?.direccionEntrega !== d.direccionEntrega);
+    const onePerPhoto = photoIds.length > 1 && photoIds.length === fresh.length && images.length === photoIds.length;
+    fresh.forEach((d, i) => (d.mensajeOrigen = onePerPhoto ? photoIds[i] : dataMessageId(message)));
+    draft.entregas.forEach((d) => (d.mensajeOrigen ??= draft.mensajeOrigen ?? dataMessageId(message)));
     draft.soloPrecio = priceOnly || (extraction.intent !== "pedir" && !!before.soloPrecio && draft.entregas.length > 0);
     if (restaurant) draft.origenRestaurante = restaurant.name;
     fromImage = images.length > 0;
@@ -879,9 +914,11 @@ async function respond(ctx: Context) {
     return;
   }
 
-  // El mensaje que trajo la primera dirección es el que se cita en los avisos.
-  if (!draft.mensajeOrigen) draft.mensajeOrigen = message.waMessageId;
-  const replyTo = draft.mensajeOrigen;
+  // El mensaje con los datos del pedido (la foto, el texto con la dirección):
+  // se cita en la primera respuesta y en los avisos que llegan después (la
+  // central, el cierre), para que al tocarlo el restaurante llegue al pedido.
+  if (!draft.mensajeOrigen) draft.mensajeOrigen = draft.entregas[0]?.mensajeOrigen ?? dataMessageId(message);
+  const replyTo = originQuote(ctx, draft);
 
   // Un ticket con dos direcciones para el mismo cliente: antes de ubicar
   // nada, a cuál va. Nunca se mezclan.
@@ -926,7 +963,7 @@ async function respond(ctx: Context) {
       ? `No encuentro «${draft.origenRestaurante}» en el mapa 🗺️ ¿Me escribes la dirección de recogida con el número completo y el barrio?`
       : "¿Desde qué dirección se recoge? (con el número completo y el barrio)";
     if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de recogida que se pueda ubicar.`)) {
-      await say(conversation.id, message.phone, asked, { replyTo: draft.mensajeOrigen });
+      await say(conversation.id, message.phone, asked, { replyTo: originQuote(ctx, draft) });
     }
     return;
   }
