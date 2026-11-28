@@ -175,7 +175,7 @@ Orden sugerido (cada ola puede repartirse entre varias personas):
 
 **Parte 1, el portal (hecha):** un solo apartado **Zonas** con las zonas de servicio; se crean desde un barrio o a mano, se editan, se renombran y se borran; meter una esquina en cualquier tramo del borde, quitarla y deshacer, con mouse y en el celular; zoom hasta la cuadra y sin límite para moverse; 21 barrios urbanos más (Cachipay, Bochalema, Pacífico y el resto del suelo de expansión del sur). El precio queda solo por km. Detalle en [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Zonas de servicio».
 
-**Parte 2, el bot (hecha, falta probarla en staging):** dentro → normal; a 300 m o menos del borde → la central decide en el portal con «Sí, se hace» o «No se hace»; más lejos → «Qué pena, pero hasta … no manejamos domicilio» y no se crea el pedido; sin zonas → como antes. Con pruebas de dentro, cerca, lejos y sin zonas.
+**Parte 2, el bot (hecha, falta probarla en staging):** dentro → normal; a 100 m o menos del borde → la central decide en el portal con «Sí, se hace» o «No se hace»; más lejos → «Qué pena, pero hasta … no manejamos domicilio» y no se crea el pedido; sin zonas → como antes. Con pruebas de dentro, cerca, lejos y sin zonas.
 
 **Falta, en staging:**
 - Con zonas cargadas, por el chat de prueba: una entrega adentro → pedido normal; cerca del borde → pasa a la central; lejos → el bot dice que no hay servicio y no se crea el pedido.
@@ -185,6 +185,8 @@ Orden sugerido (cada ola puede repartirse entre varias personas):
 **Dónde mirar:** [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md) («Zonas de servicio en el bot»), `packages/shared/src/domain/service-zones.ts` (`serviceVerdictAt`), `apps/bot/src/bot/coverage.ts`, `order.ts` y `advisor.ts`, `apps/portal/src/components/AdvisorQueryPanel.tsx`.
 
 ### B-5 · Pedir torre y apartamento cuando hace falta · Bot · M
+
+**Hecho en parte (28/11):** se piden también por el punto: zona «solo unidades» y pedidos anteriores a 30 m con torre, apto o portería. Falta la medición.
 
 **Objetivo:** que el motorizado no llegue a un conjunto sin saber a quién buscar, sin pedirle la puerta a una casa.
 

@@ -604,6 +604,14 @@ export const serviceZones = pgTable("service_zones", {
   /** Pesos que se suman (o restan, si es negativo) al precio de la tabla por
    *  km cuando la entrega queda en esta zona. El total nunca baja de 0. */
   fareAdjustment: integer("fare_adjustment").notNull().default(0),
+  /** Horario de la zona ("HH:MM", hora de Cali): una entrega aquí solo se toma
+   *  de `opensAt` a `closesAt`, dentro del horario del restaurante. Ambas
+   *  nulas: la zona sigue el horario general. */
+  opensAt: text("opens_at"),
+  closesAt: text("closes_at"),
+  /** Zona de puras unidades (conjuntos, edificios): a una entrega aquí sin
+   *  torre ni apartamento, el bot se los pide siempre. */
+  onlyUnits: boolean("only_units").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -625,6 +633,10 @@ export const serviceZoneVersions = pgTable(
     barrioCode: text("barrio_code"),
     /** El ajuste de precio de esa versión (nulo en las de antes de este dato). */
     fareAdjustment: integer("fare_adjustment"),
+    /** El horario de esa versión (nulo: sin horario propio, o de antes de este dato). */
+    opensAt: text("opens_at"),
+    closesAt: text("closes_at"),
+    onlyUnits: boolean("only_units"),
     /** Quién lo hizo en el portal, si se sabe. */
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),

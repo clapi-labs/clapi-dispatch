@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildGeocodeQuery, interpretGeocode, requestedMunicipality } from "./geocode";
+import { buildGeocodeQuery, interpretGeocode, namesAUnit, requestedMunicipality } from "./geocode";
 
 describe("requestedMunicipality y buildGeocodeQuery", () => {
   it("para una dirección de Cali agrega «, Cali, Valle del Cauca» y separa el #", () => {
@@ -442,5 +442,33 @@ describe("interpretGeocode: lo que destapó la medición contra Google", () => {
     for (const addr of ["Conjunto residencial", "Unidad residencial", "Edificio"]) {
       assert.deepEqual(interpretGeocode(fakeRooftop, addr), { kind: "not_found" }, addr);
     }
+  });
+});
+
+describe("namesAUnit: Google dice que el punto es de unidades", () => {
+  const result = (over: Record<string, unknown>) => ({
+    formatted_address: "Carrera 50 #10 - 25, El Ingenio, Cali, Valle del Cauca, Colombia",
+    geometry: { location: { lat: 3.38, lng: -76.53 }, location_type: "ROOFTOP" },
+    types: ["premise", "street_address"],
+    address_components: [
+      { long_name: "10 - 25", types: ["street_number"] },
+      { long_name: "Carrera 50", types: ["route"] },
+    ],
+    ...over,
+  });
+
+  it("una casa (premise y street_address, sin nombre de conjunto) no", () => {
+    assert.equal(namesAUnit(result({})), false);
+  });
+
+  it("una unidad dentro de un predio, o el predio con nombre de conjunto o edificio, sí", () => {
+    assert.equal(namesAUnit(result({ types: ["street_address", "subpremise"] })), true);
+    assert.equal(namesAUnit(result({ address_components: [{ long_name: "Conjunto Residencial Los Almendros", types: ["premise"] }] })), true);
+    assert.equal(namesAUnit(result({ formatted_address: "Edificio Torre Alta, Carrera 50 #10 - 25, Cali, Colombia" })), true);
+  });
+
+  it("llega en lo que devuelve interpretGeocode, sin otra llamada", () => {
+    const outcome = interpretGeocode({ status: "OK", results: [result({ types: ["street_address", "subpremise"] })] }, "Carrera 50 # 10-25");
+    assert.equal(outcome.kind === "found" && outcome.unit, true);
   });
 });

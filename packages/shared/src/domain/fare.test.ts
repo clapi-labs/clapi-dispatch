@@ -137,7 +137,7 @@ describe("adjustmentZoneAt: el ajuste es de la zona de la entrega", () => {
   });
 
   it("cerca del borde, la zona más cercana; lejos o sin zonas, ninguna", () => {
-    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.001, lng: -76.58 }, ZONES)?.name, "Pance");
+    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.0005, lng: -76.58 }, ZONES)?.name, "Pance");
     assert.equal(adjustmentZoneAt({ lat: 3.6, lng: -76.58 }, ZONES), null);
     assert.equal(adjustmentZoneAt({ lat: 3.32, lng: -76.58 }, []), null);
   });

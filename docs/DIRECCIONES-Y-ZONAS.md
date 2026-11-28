@@ -69,7 +69,7 @@ Cada caso dice qué se espera (`ubicar`, `escalar`: no debe inventar un punto, o
 
 **El acierto** es el porcentaje de exactos y aceptables entre los casos que el bot debía ubicar y tienen punto verificado (si no la ubicó, cuenta como no acertado). El informe da además el error en metros (mediana, 90 % y máximo).
 
-**La cobertura:** con las zonas de la base, compara dónde cae el punto del bot y dónde el real. Avisa cuando decidirían distinto: por ejemplo, el real queda a menos de 300 m del borde (decide la central) y el del bot adentro (pasa sin preguntar). Los casos al borde salen solos de las zonas que tenga cada servidor.
+**La cobertura:** con las zonas de la base, compara dónde cae el punto del bot y dónde el real. Avisa cuando decidirían distinto: por ejemplo, el real queda a menos de 100 m del borde (decide la central) y el del bot adentro (pasa sin preguntar). Los casos al borde salen solos de las zonas que tenga cada servidor.
 
 ### Cómo se corre
 
@@ -123,7 +123,7 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 **El ajuste por zona** (`service_zones.fare_adjustment`, en pesos, 0 por defecto):
 
 - Se edita en **Tarifas** (todas las zonas en una lista) o en el mapa de **Zonas** (al editar una zona). Puede ser negativo, para bajar una zona; tope de ±200.000.
-- Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 300 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
+- Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
 - **El total nunca baja de 0.**
 
 **Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla y las zonas y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
@@ -162,7 +162,7 @@ Con qué km se cobra el domicilio (`deliveryDistance` y `quoteByDistance` en `pa
 - **Se guardan con el viaje** los km con que se cotizó (`trips.route_km`) y de dónde salieron (`trips.route_source`: `google`, `calle` —OSRM— o `linea_recta`), congelados como el precio. Las distancias no se guardan aparte: medir con el OSRM local tarda pocos milisegundos.
 - **El portal muestra esos mismos km**, solo el número («7,2 km»), en la tarjeta del viaje y en la consulta de cobertura («Sí, se hace») junto al precio; de dónde salieron se ve en `route_source`. Los viajes anteriores, sin `route_km`, se siguen mostrando en línea recta × 1,3.
 - **El engine** mide los minutos de viaje con la misma fuente ([ALGORITMO](ALGORITMO.md), «Cómo calcula los tiempos»): precio y asignación miden igual.
-- **Siguen en línea recta:** los 300 m de «cerca de una zona» (abajo), el radio del engine y el ETA que se le da al restaurante.
+- **Siguen en línea recta:** los 100 m de «cerca de una zona» (abajo), el radio del engine y el ETA que se le da al restaurante.
 
 **Cuánto cambia** en un servidor, con sus restaurantes y zonas: `compare-distances.sh` ([OPERACION](OPERACION.md), «Mapa de calles (OSRM)»).
 
@@ -180,8 +180,8 @@ La central marca en el mapa **solo las zonas donde sí hay domicilio**. Lo que q
 | Caso | Dónde cae la entrega | Qué hace el bot |
 |---|---|---|
 | **Dentro** | En una zona (o en varias) | El pedido sigue normal |
-| **Cerca** | Fuera de toda zona, a **300 m o menos** del borde de una (`NEAR_ZONE_M`) | No decide solo: pasa el pedido a la central, que dice si se hace |
-| **Fuera** | Fuera y a más de 300 m de toda zona | Le dice al restaurante que no hay servicio en esa dirección y no crea el pedido |
+| **Cerca** | Fuera de toda zona, a **100 m o menos** del borde de una (`NEAR_ZONE_M`) | No decide solo: pasa el pedido a la central, que dice si se hace |
+| **Fuera** | Fuera y a más de 100 m de toda zona | Le dice al restaurante que no hay servicio en esa dirección y no crea el pedido |
 | **Sin zonas** | No hay ninguna zona marcada | Funciona como antes, sin restringir nada |
 
 - Las zonas son un **área del mapa**, no el nombre del barrio que devuelve Google. Por eso sale igual con **pin** o con **dirección escrita**.
@@ -257,7 +257,7 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 | Caso | Al restaurante | El pedido |
 |---|---|---|
 | Dentro | Lo de siempre: el precio y el botón | Sigue normal |
-| Cerca (≤ 300 m del borde) | «Déjame confirmar con la central si llegamos hasta … 🙏 Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
+| Cerca (≤ 100 m del borde) | «Déjame confirmar con la central si llegamos hasta … 🙏 Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
 | Fuera | «Qué pena, pero hasta … no manejamos domicilio 🙏» | Esa entrega no se pide; si no queda ninguna, no se crea el pedido |
 | Sin zonas | Lo de siempre | Sigue normal |
 
@@ -265,6 +265,28 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 - Con varias entregas, cada una por su lado: las de fuera se quitan con su aviso, las de cerca van juntas en una consulta y las de dentro esperan con su precio.
 - **Sin coordenadas no hay revisión:** una dirección que el mapa no ubicó y la central validó a mano no tiene punto.
 - Si cambia la dirección de una entrega, se vuelve a revisar. Si cambia la recogida, también: todo se vuelve a cotizar.
+
+### Horario por zona
+
+Cada zona puede tener su horario, **desde** y **hasta** (hora de Cali, igual todos los días; puede pasar la medianoche). Se pone en el mapa de zonas, al editar la zona; vacío, la zona sigue el horario general. Son dos capas: el restaurante pide dentro de su horario ([BOT.md](BOT.md), «Horario»), y dentro de ese, la entrega solo se toma si su zona está abierta.
+
+- **Qué zona manda:** la de la **entrega**. Si el punto cae en varias zonas, la más pequeña que tenga horario (`closedZoneAt` en `apps/bot/src/bot/coverage.ts`).
+- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». No escala. Las demás entregas del pedido siguen.
+- **Se revisa en cada mensaje**, también en lo que ya tenía precio: un precio dado a las 8:55 en una zona que cierra a las 9:00 ya no se confirma a las 9:05.
+- **Lo ya creado sigue igual:** los pedidos confirmados no se tocan cuando la zona cierra.
+- «Probar» del mapa muestra el horario que manda en ese punto y si a esta hora se toma.
+
+Las horas se guardan en `service_zones.opens_at` / `closes_at` (con su versión en `service_zone_versions`) y la regla está en `packages/shared/src/domain/service-hours.ts` (`zoneOpen`, `validateZoneHours`, `zoneClosedText`).
+
+### Torre y apartamento por el punto
+
+Una dirección como «Cra 98B # 42-40» no dice que es un conjunto, así que el mensaje no basta para saber si hay que pedir la torre y el apartamento. Con la entrega ubicada, el bot también los pide si:
+
+- **La zona es «solo unidades»:** una casilla al editar la zona en el mapa, para barrios de puros conjuntos. La lista la marca con 🏢.
+- **Google lo dice al ubicarla:** el resultado es una unidad dentro de un predio (`subpremise`), o su dirección o el nombre del predio nombran un conjunto, unidad o edificio (`namesAUnit` en `apps/bot/src/services/google/geocode.ts`). Se lee de la misma respuesta, sin otra llamada. `premise` solo no cuenta: Google también se lo pone a una casa, y en la prueba del 28/11 con un conjunto real de Villa Fátima no trajo ninguna señal, así que esto cubre pocos casos.
+- **A ese punto ya se llevaron pedidos a una unidad:** algún viaje a 30 m o menos que trajo torre o apto, nombró el conjunto o que la moto entregó en portería (`knownUnitNear` en `apps/bot/src/db/queries/trips.ts`). Aprende solo: el primer pedido a un conjunto nuevo puede pasar, el siguiente ya no.
+
+En ese caso el bot agrega «🏢 Esa dirección es de unidades. Si es una casa, dímelo.». Si el restaurante dice «es una casa» o «no es unidad» (`saysNotAUnit`), no los vuelve a pedir para esa dirección; si cambia la dirección, se vuelve a revisar. La regla está en `missingFields` (`packages/shared/src/domain/extraction.ts`).
 
 ### Las herramientas del mapa anterior
 

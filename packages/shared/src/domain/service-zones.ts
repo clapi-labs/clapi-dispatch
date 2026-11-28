@@ -21,7 +21,7 @@ export type ServiceZoneShape = {
 };
 
 /** A menos de esto del borde de una zona, la central decide si se hace. */
-export const NEAR_ZONE_M = 300;
+export const NEAR_ZONE_M = 100;
 
 export type ServiceVerdict<Z extends ServiceZoneShape> =
   /** No hay zonas marcadas: todo funciona como antes, sin restringir. */

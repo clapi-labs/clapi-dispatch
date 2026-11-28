@@ -16,6 +16,8 @@ import {
   errandReason,
   fullAddress,
   isOpen,
+  saysNotAUnit,
+  zoneClosedText,
   isStaleDraft,
   looksLikeDropDraft,
   mergeTripFields,
@@ -59,7 +61,7 @@ import {
 
 import { and, desc, eq, inArray } from "drizzle-orm";
 
-import { coverageAt, coverageQueryReason, nearEdgeText, noServiceText } from "@/bot/coverage";
+import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText, unitZoneAt } from "@/bot/coverage";
 import { ASK_DESTINATION, IDENTITY_QUESTION, IDENTITY_TEXT, asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm } from "@/bot/greeting";
 import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip } from "@/dispatch/engine";
@@ -69,7 +71,7 @@ import { pinAddress } from "@/bot/turns";
 import { answerStatus, confirmedText, estimatePickup, looksLikeDelayComplaint } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, pickTrip, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { createTrip, openTrips, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
+import { createTrip, knownUnitNear, openTrips, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { interpretMessage } from "@/services/openai/extract";
 import { downloadImage, type DownloadedImage } from "@/services/whatsapp/client";
@@ -340,6 +342,13 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
   return [head, origin ? `• ${origin}` : null, ...lines].filter(Boolean).join("\n");
 }
 
+/** Si la torre y el apto se piden por el punto (no porque el mensaje nombre un
+ *  conjunto), cómo salir si es una casa. */
+function unitHint(quoted: DeliveryDraft[], config: BotConfig): string | null {
+  const byPoint = quoted.some((d) => d.pideUnidad && !d.esConjunto && missingFields(d, config.requiredFields).includes("detalleDireccion"));
+  return byPoint ? "🏢 Esa dirección es de unidades. Si es una casa, dímelo." : null;
+}
+
 /** El pedido completo tal como se le mostró para confirmar: si cambia algo,
  *  se le vuelve a mostrar antes de pedir la moto. */
 function summaryOf(quoted: DeliveryDraft[]) {
@@ -386,7 +395,7 @@ export function quoteMessage(
       : draft.soloPrecio
         ? `Hasta ${deliveryLabel(quoted[0])} el domicilio vale ${cop(total)} 🛵`
         : `Serían ${cop(total)} hasta ${deliveryLabel(quoted[0])} 🛵`;
-    return { text: join([opts.intro, read, opts.withPrice === false ? null : price, request, opts.coverageNote]) };
+    return { text: join([opts.intro, read, opts.withPrice === false ? null : price, request, unitHint(quoted, opts.config), opts.coverageNote]) };
   }
 
   const price = several ? `Serían ${quoted.length} domicilios 🛵\n${list}\nTotal: ${cop(total)}` : `Serían ${cop(total)} 🛵`;
@@ -800,6 +809,10 @@ async function respond(ctx: Context) {
       }
     }
     draft = mergeTripFields(draft, fields);
+    // «Es una casa», «no es unidad»: a la que se le estaba pidiendo la torre y el apto por el punto.
+    if (saysNotAUnit(text)) {
+      for (const d of draft.entregas.filter((e) => e.pideUnidad && !e.detalleDireccion)) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
+    }
     // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
     // una foto por pedido, la suya; si no, el mensaje del turno con los datos.
     const photoIds = message.kind === "text" ? (message.imageMessageIds ?? []) : [];
@@ -983,6 +996,7 @@ async function respond(ctx: Context) {
       continue;
     }
     d.ubicacionEntrega = geocoded.location;
+    d.unidadEnMapa = !!geocoded.unit;
     if (geocoded.neighborhood) d.barrio = geocoded.neighborhood;
     d.direccionUbicada = d.direccionEntrega;
     d.validadaPorAsesor = false;
@@ -997,12 +1011,27 @@ async function respond(ctx: Context) {
   // confirma, aunque el restaurante ya hubiera confirmado lo anterior. Antes,
   // las zonas de servicio: fuera y lejos no se pide; cerca del borde lo
   // decide la central. Sin zonas cargadas no se restringe nada.
-  const zones = deliveries.some((d) => !d.cotizacion) ? await listServiceZones() : [];
+  // Las zonas siempre: el horario de la zona se revisa también en lo que ya
+  // tenía precio (cotizado a las 8:55 en una zona que cierra a las 9).
+  const zones = await listServiceZones();
+  // Torre y apto aunque el mensaje no diga que es un conjunto: la zona es de
+  // puras unidades, Google lo dice, o a ese punto ya se llevaron pedidos a una
+  // unidad. Si el restaurante dijo que es una casa, no.
+  for (const d of deliveries) {
+    if (!d.ubicacionEntrega || d.detalleDireccion || d.noEsUnidad) continue;
+    d.pideUnidad = unitZoneAt(d.ubicacionEntrega, zones) ? "zona" : d.unidadEnMapa ? "mapa" : (await knownUnitNear(d.ubicacionEntrega)) ? "historial" : null;
+  }
   const noService: DeliveryDraft[] = [];
+  const zoneClosed: { delivery: DeliveryDraft; zone: { name: string; opensAt: string; closesAt: string } }[] = [];
   const noRoute: DeliveryDraft[] = [];
   const nearEdge: NearEdge[] = [];
   let newQuote = false;
   for (const d of deliveries) {
+    const closed = closedZoneAt(d.ubicacionEntrega, zones, message.timestamp);
+    if (closed) {
+      zoneClosed.push({ delivery: d, zone: closed });
+      continue;
+    }
     if (d.cotizacion) continue;
     const coverage = coverageAt(d.ubicacionEntrega, zones);
     if (coverage.kind === "fuera") {
@@ -1029,9 +1058,10 @@ async function respond(ctx: Context) {
     await askAdvisor(ctx, draft, noRoute, "no_route");
     return;
   }
-  const dropped = noService;
+  const dropped = [...noService, ...zoneClosed.map((c) => c.delivery)];
   if (dropped.length) draft.entregas = draft.entregas.filter((d) => !dropped.includes(d));
-  const coverageNote = noServiceText(noService.map(deliveryLabel)) ?? "";
+  const closedZones = [...new Map(zoneClosed.map((c) => [c.zone.name, c.zone])).values()];
+  const coverageNote = [noServiceText(noService.map(deliveryLabel)), zoneClosedText(closedZones)].filter(Boolean).join("\n\n");
   if (nearEdge.length) {
     await askCoverage(ctx, draft, nearEdge, coverageNote);
     return;

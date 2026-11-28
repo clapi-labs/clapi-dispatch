@@ -204,6 +204,18 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
         assert.deepEqual([created.action, edited.action, edited.name, edited.fareAdjustment, edited.userId], ["creada", "editada", "Ciudad Jardín Norte", 3_000, user.id]);
       });
 
+      it("el horario de la zona: se guarda con su versión, sin llaves no se toca, vacío lo quita y con una sola hora es 400", async () => {
+        const { id } = (await (await createZone(zoneBody({ opensAt: "11:00", closesAt: "21:00" }))).json()) as { id: number };
+        const row = async () => (await db.select().from(schema.serviceZones).where(eq(schema.serviceZones.id, id)))[0];
+        assert.deepEqual([(await row()).opensAt, (await row()).closesAt], ["11:00", "21:00"]);
+        assert.equal((await updateZone(id, zoneBody({ name: "Pance" }))).status, 200);
+        assert.deepEqual([(await row()).opensAt, (await row()).closesAt], ["11:00", "21:00"], "un portal sin el horario no lo borra");
+        assert.deepEqual((await versions()).map((v) => v.closesAt), ["21:00", "21:00"]);
+        assert.equal((await updateZone(id, zoneBody({ opensAt: "11:00", closesAt: "" }))).status, 400);
+        assert.equal((await updateZone(id, zoneBody({ opensAt: null, closesAt: null }))).status, 200);
+        assert.deepEqual([(await row()).opensAt, (await row()).closesAt], [null, null]);
+      });
+
       it("una zona que ya no existe: 404", async () => {
         const res = await updateZone(99_999, zoneBody());
         assert.equal(res.status, 404);
@@ -314,14 +326,14 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
       const inside = await json(await test({ lat: 3.45, lng: -76.53 }));
       assert.equal(inside.kind, "dentro");
       assert.deepEqual((inside.zones as { name: string }[]).map((z) => z.name), ["Ciudad Jardín"]);
-      const near = await json(await test({ lat: 3.4609, lng: -76.53 }));
+      const near = await json(await test({ lat: 3.4604, lng: -76.53 }));
       assert.equal(near.kind, "cerca");
       assert.equal((near.nearest as { name: string }).name, "Ciudad Jardín");
-      assert.ok((near.nearest as { distanceM: number }).distanceM <= 300);
+      assert.ok((near.nearest as { distanceM: number }).distanceM <= 100);
       const far = await json(await test({ lat: 3.6, lng: -76.53 }));
       assert.equal(far.kind, "fuera");
-      assert.ok((far.nearest as { distanceM: number }).distanceM > 300);
-      assert.equal(far.nearM, 300);
+      assert.ok((far.nearest as { distanceM: number }).distanceM > 100);
+      assert.equal(far.nearM, 100);
     });
 
     it("con una dirección escrita la ubica el bot, igual que una entrega", async () => {

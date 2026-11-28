@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  validateZoneHours,
+  zoneClosedText,
+  zoneOpen,
   closedMessage,
   closedNoticeDue,
   closingReminderMessage,
@@ -140,5 +143,37 @@ describe("closingReminderMessage", () => {
       "⏰ Recibimos servicios hasta las 11:30 p. m. Confirma tu pedido antes de esa hora o ya no lo podremos recibir 🙏",
     );
     assert.doesNotMatch(closingReminderMessage("12:00"), /\.\./);
+  });
+});
+
+describe("horario por zona", () => {
+  it("sin horario propio siempre está abierta; con horario, solo en esas horas, también pasando la medianoche", () => {
+    assert.equal(zoneOpen(cali(3, 0), { opensAt: null, closesAt: null }), true);
+    const day = { opensAt: "11:00", closesAt: "21:00" };
+    assert.equal(zoneOpen(cali(10, 59), day), false);
+    assert.equal(zoneOpen(cali(11, 0), day), true);
+    assert.equal(zoneOpen(cali(20, 59), day), true);
+    assert.equal(zoneOpen(cali(21, 0), day), false);
+    const night = { opensAt: "18:00", closesAt: "01:00" };
+    assert.equal(zoneOpen(cali(23, 30), night), true);
+    assert.equal(zoneOpen(cali(0, 30), night), true);
+    assert.equal(zoneOpen(cali(1, 30), night), false);
+    assert.equal(zoneOpen(cali(12, 0), night), false);
+  });
+
+  it("del portal: las dos horas o ninguna, y no la misma", () => {
+    assert.deepEqual(validateZoneHours("", null), { opensAt: null, closesAt: null });
+    assert.deepEqual(validateZoneHours("9:00", "21:30"), { opensAt: "09:00", closesAt: "21:30" });
+    assert.ok("error" in validateZoneHours("09:00", ""));
+    assert.ok("error" in validateZoneHours("25:00", "21:00"));
+    assert.ok("error" in validateZoneHours("09:00", "09:00"));
+  });
+
+  it("el texto al restaurante dice a qué horas llegamos", () => {
+    assert.equal(
+      zoneClosedText([{ name: "Pance", opensAt: "11:00", closesAt: "21:00" }]),
+      "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.",
+    );
+    assert.equal(zoneClosedText([]), null);
   });
 });

@@ -82,7 +82,7 @@ El cliente quiere sistematizar los datos: que el restaurante se acomode al forma
 **Zonas de servicio.** La central marca en el mapa (menú **Zonas**) solo dónde sí hay domicilio. Con la entrega ubicada (pin o dirección escrita), antes de cotizar:
 
 - **Dentro de una zona:** el pedido sigue normal.
-- **Fuera, pero a 300 m o menos del borde de una:** el bot no decide solo. Al restaurante: «Déjame confirmar con la central si llegamos hasta Bochalema 🙏 Te aviso en un momento.» En el portal, la conversación sale arriba con el panel de la consulta: lo que vale por km, a cuántos metros de qué zona queda y **Sí, se hace** (con el precio de la tabla, que se puede cambiar) o **No se hace**. Si sí, el bot sigue: «Confirmé con la central: sí llegamos ✅» y el pedido con el botón de confirmar. Si no, «Qué pena, pero hasta Bochalema no manejamos domicilio 🙏» y esa entrega no se pide.
+- **Fuera, pero a 100 m o menos del borde de una:** el bot no decide solo. Al restaurante: «Déjame confirmar con la central si llegamos hasta Bochalema 🙏 Te aviso en un momento.» En el portal, la conversación sale arriba con el panel de la consulta: lo que vale por km, a cuántos metros de qué zona queda y **Sí, se hace** (con el precio de la tabla, que se puede cambiar) o **No se hace**. Si sí, el bot sigue: «Confirmé con la central: sí llegamos ✅» y el pedido con el botón de confirmar. Si no, «Qué pena, pero hasta Bochalema no manejamos domicilio 🙏» y esa entrega no se pide.
 - **Fuera y más lejos:** «Qué pena, pero hasta Navarro no manejamos domicilio 🙏». No se crea el pedido; con varias entregas, siguen las demás.
 - **Sin ninguna zona cargada:** como antes, sin restringir nada.
 
@@ -98,6 +98,7 @@ Express recibe servicios desde una **hora de inicio** igual para todos (por defe
 - **Pasada la hora límite, lo que no se confirmó ya no se recibe**, aunque haya empezado antes: el tick descarta el pedido a medio armar y, si el restaurante confirma, recibe el aviso de fuera de horario.
 - **Lo que ya está creado sigue igual:** las consultas y los cambios sobre pedidos confirmados («¿ya llegó?», «se demora 5 más»), los mensajes y botones de los motorizados y lo que haga la central en el portal.
 - Con la central al frente del chat (bot en pausa) no se envía recordatorio ni se descarta nada.
+- **Horario por zona de entrega.** Dentro del horario del restaurante, una zona de servicio puede tener su propio horario («a Pance, de 11:00 a. m. a 9:00 p. m.»). Una entrega en una zona cerrada a esa hora no se toma: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». Las demás entregas del pedido siguen. Se revisa también al confirmar, así que un precio dado antes del cierre de la zona ya no se pide después. Ver [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Horario por zona».
 
 La regla está en `packages/shared/src/domain/service-hours.ts`, con sus pruebas (`npm test`).
 
@@ -178,6 +179,6 @@ Qué hace la central con una novedad: [INTERVENCION-MANUAL.md](INTERVENCION-MANU
 Capas que se agregan una vez el flujo básico funcione. Lo que ya es tarea, con su criterio de éxito, está en [PLAN.md](PLAN.md), objetivo **B** (cancelar o vencer un pedido a medio armar, quitar un pedido creado, recogida de restaurantes nuevos, zonas sin cobertura, torre y apartamento).
 
 - **Sin confirmación para restaurantes que ya saben cómo es.** Reconocer a los que siempre envían el pedido completo, o que conocen los precios y no quieren confirmar, y crear el viaje directo. Habría que definir cómo se gana ese trato (por historial o marcado a mano) y cómo se quita.
-- **Saber mejor cuándo pedir torre y apartamento.** Hoy es obligatorio solo si el modelo marca la dirección como conjunto o edificio, o si la dirección lo nombra («conjunto», «edificio», «torre»…) sin traer la puerta. Un conjunto que el mensaje no nombra («Cra 98B # 42-40») pasa sin pedirlo, y no se mide cuántas veces el motorizado llega a la portería sin saber a quién buscar. Ideas: pedirlo siempre en una dirección que ya tuvo pedidos con torre y apto (sale de los viajes guardados), y leer de Google si el punto es un edificio o conjunto.
+- **Saber mejor cuándo pedir torre y apartamento.** Hecho en parte: además de lo que diga el mensaje, se piden por el punto (ver «Torre y apartamento por el punto» en [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md)). Falta medir cuántas veces la moto llega a la portería sin saber a quién buscar. Google ayuda poco: si su respuesta nombra un conjunto o marca una unidad, se pide, pero casi siempre no distingue un conjunto de una casa (probado el 28/11); Places quizá, con costo por consulta.
 - **Registro de restaurantes nuevos.** Un número desconocido entra a un flujo de registro con botones (nombre, dirección de recogida), con opción de pasar a un asesor.
 - **Escalar a un asesor con botones**, en vez de solo por intentos fallidos.
