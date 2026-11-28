@@ -1074,23 +1074,54 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     describe("cancelar un pedido ya creado", () => {
       const cancel = { byModel: true, byText: true };
 
-      it("«me lo cancelas?» con un pedido abierto: no saluda como si fuera nuevo, pasa a la central con el pedido y le confirma", async () => {
+      it("«me lo cancelas?» y la moto no lo ha recogido: el bot lo cancela, sin cobro y sin pasar a la central", async () => {
         await registered();
         const c = chat();
         const trip = await placeOrder(c);
         await c.say("ahn no se demora mucho me lo cancelas ?", understood([], { cancel }));
-        await assertEscalated(c, `Pidió cancelar el pedido ${trip.code}.`, "cleared");
-        assert.match(c.reply, new RegExp(`Recibido 🙏 Le paso a la central que quieres cancelar el ${trip.code}`));
-        assert.equal((await allTrips())[0].status, trip.status, "el viaje no se toca: lo cancela la central");
+        await assertNotEscalated(c);
+        assert.equal(c.reply, `❌ Tu pedido ${trip.code} quedó cancelado.`);
+        const [after] = await allTrips();
+        assert.equal(after.status, "cancelled");
+        assert.equal(after.cancelReason, "Lo pidió el restaurante");
+        assert.equal(after.cancelFee, null);
       });
 
-      it("nombrándolo por su código, aunque tenga otro abierto", async () => {
+      it("con moto asignada que va a recogerlo: se cancela igual y a la moto le llega que no vaya", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        const courier = await createCourier({ name: "Jhon", status: "available" });
+        assert.ok(await assignTripTo(trip.id, courier.id));
+        await c.say("me lo cancelas porfa", understood([], { cancel }));
+        await assertNotEscalated(c);
+        assert.equal((await allTrips())[0].status, "cancelled");
+        assert.ok(outbox.some((m) => m.phone === courier.phone && /no vayas a recogerlo/.test(m.text)), "avisa a la moto");
+      });
+
+      it("si la moto ya lo recogió: pasa a la central para coordinar la devolución, y el viaje no se toca", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        const courier = await createCourier({ name: "Jhon", status: "available" });
+        assert.ok(await assignTripTo(trip.id, courier.id));
+        await db.update(schema.assignments).set({ pickedUpAt: new Date() }).where(eq(schema.assignments.tripId, trip.id));
+        await c.say("me lo cancelas ?", understood([], { cancel }));
+        await assertEscalated(c, `Pidió cancelar el pedido ${trip.code}.`, "cleared");
+        assert.match(c.reply, new RegExp(`El domiciliario ya recogió el ${trip.code}: le paso a la central para coordinar la devolución`));
+        assert.notEqual((await allTrips())[0].status, "cancelled");
+      });
+
+      it("nombrándolo por su código, aunque tenga otro abierto: cancela ese y el otro sigue", async () => {
         await registered();
         const c = chat();
         const first = await placeOrder(c);
-        await placeOrder(c, { direccionEntrega: "Carrera 8 # 9-10" });
+        const second = await placeOrder(c, { direccionEntrega: "Carrera 8 # 9-10" });
         await c.say(`cancelame el ${first.code}`, understood([], { cancel: { byModel: false, byText: true } }));
-        await assertEscalated(c, `Pidió cancelar el pedido ${first.code}.`, "cleared");
+        await assertNotEscalated(c);
+        const byId = new Map((await allTrips()).map((t) => [t.id, t.status]));
+        assert.equal(byId.get(first.id), "cancelled");
+        assert.notEqual(byId.get(second.id), "cancelled");
       });
 
       it("con varios abiertos y sin decir cuál: la central los ve todos en el motivo", async () => {
@@ -1100,7 +1131,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const b = await placeOrder(c, { direccionEntrega: "Carrera 8 # 9-10" });
         await c.say("cancela el pedido", understood([], { cancel }));
         await assertEscalated(c, `Pidió cancelar un pedido sin decir cuál: tiene abiertos ${b.code} y ${a.code}.`, "cleared");
-        assert.match(c.reply, /quieres cancelar tu pedido/);
+        assert.match(c.reply, new RegExp(`Tienes abiertos ${b.code} y ${a.code}: le paso a la central`));
       });
 
       it("sin pedidos abiertos: se lo dice, no escala", async () => {
@@ -1485,6 +1516,15 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.match(c.reply, /¿En cuánto tiempo está listo el pedido\?$/);
       await c.say("Ahi estan los datos", understood([complete({ listoEnMinutos: null })]));
       assert.equal(c.reply, "No encuentro en cuánto tiempo está listo en lo que me enviaste 🙏 ¿Me lo dices?");
+    });
+
+    it("cita el mensaje del pedido solo en la primera respuesta: después la conversación sigue sin citar", async () => {
+      await registered();
+      const c = chat();
+      const first = await c.photo("", understood([complete({ listoEnMinutos: null, telefonoCliente: null })]));
+      assert.equal(first.sent.at(-1)?.replyTo, first.message.waMessageId);
+      const second = await c.say("en 10", understood([complete({ telefonoCliente: null })]));
+      assert.equal(second.sent.at(-1)?.replyTo, null);
     });
 
     it("de una foto: primero lo que leyó y después lo que falta", async () => {

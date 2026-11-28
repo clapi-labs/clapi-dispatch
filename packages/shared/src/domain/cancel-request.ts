@@ -1,8 +1,8 @@
 /**
  * El restaurante pide cancelar un pedido ya creado («me lo cancelas?»,
- * «cancélame el A-57», «el cliente canceló»). El bot no cancela solo: le pasa
- * el pedido a la central, que lo cancela o lo devuelve, y le confirma al
- * restaurante que ya le avisó.
+ * «cancélame el A-57», «el cliente canceló»). Si la moto no lo ha recogido, el
+ * bot lo cancela; si ya lo recogió, le pasa el pedido a la central para
+ * coordinar la devolución, y le confirma al restaurante que ya le avisó.
  *
  * Esto es la red de seguridad en código, como `errand.ts`: el modelo marca el
  * resto (`cancelar` en el prompt de extracción). Ojo: en Colombia «cancelar»
@@ -53,10 +53,11 @@ export function cancelReason(codes: string[]): string {
   return `Pidió cancelar un pedido sin decir cuál: tiene abiertos ${codesText(codes)}.`;
 }
 
-/** Lo que se le responde al restaurante: la central lo cancela. */
+/** Lo que se le responde al restaurante cuando pasa a la central: la moto ya
+ *  lo recogió (hay que coordinar la devolución), o no dijo cuál. */
 export function cancelReceivedText(codes: string[]): string {
-  const which = codes.length === 1 ? `el ${codes[0]}` : "tu pedido";
-  return `Recibido 🙏 Le paso a la central que quieres cancelar ${which}. Ya te confirmamos.`;
+  if (codes.length === 1) return `Recibido 🙏 El domiciliario ya recogió el ${codes[0]}: le paso a la central para coordinar la devolución. Ya te confirmamos.`;
+  return `Recibido 🙏 Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
 }
 
 /**

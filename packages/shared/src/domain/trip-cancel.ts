@@ -19,12 +19,13 @@ export function chargesOnCancel(trip: { kind?: "delivery" | "errand"; pickedUpAt
 
 const cop = (n: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
 
-/** Al domiciliario que lo llevaba. Con el pedido en la mano, que no lo deje
- *  botado: la central le dice qué hacer con él. */
-export function courierCancelledText({ code, errand, pickedUp }: { code: string; errand: boolean; pickedUp: boolean }): string {
-  if (errand) return `❌ La central canceló el encargo ${code}: ya no lo hagas 🙏`;
-  if (pickedUp) return `❌ La central canceló el ${code}. Si tienes el pedido contigo, la central te dice qué hacer con él 🙏`;
-  return `❌ La central canceló el ${code}: ya no lo llevas, no vayas a recogerlo 🙏`;
+/** Al domiciliario que lo llevaba. Con el pedido en la mano, que lo devuelva
+ *  al restaurante, y si se cobra, que le cobre el domicilio ahí. */
+export function courierCancelledText({ code, errand, pickedUp, charged = null }: { code: string; errand: boolean; pickedUp: boolean; charged?: number | null }): string {
+  if (errand) return `❌ Cancelaron el encargo ${code}: ya no lo hagas 🙏`;
+  if (!pickedUp) return `❌ Cancelaron el ${code}: ya no lo llevas, no vayas a recogerlo 🙏`;
+  if (charged) return `❌ Cancelaron el ${code}. Devuélvele el pedido al restaurante y cóbrale el domicilio: ${cop(charged)} 🙏`;
+  return `❌ Cancelaron el ${code}. Devuélvele el pedido al restaurante 🙏 Este domicilio no se cobra.`;
 }
 
 /** Al restaurante, si la central deja la casilla marcada. Si se cobra, le dice

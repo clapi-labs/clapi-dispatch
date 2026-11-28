@@ -498,7 +498,7 @@ export async function notifyCancelled(tripId: number, courierId: number | null, 
   const errand = row.trip.kind === "errand";
   const courier = courierId ? (row.courier?.id === courierId ? row.courier : null) : null;
   if (courier) {
-    await courierSay(courier.id, courier.phone, courierCancelledText({ code: row.trip.code, errand, pickedUp: !!row.assignment?.pickedUpAt }), {
+    await courierSay(courier.id, courier.phone, courierCancelledText({ code: row.trip.code, errand, pickedUp: !!row.assignment?.pickedUpAt, charged: row.trip.cancelFee }), {
       replyTo: await lastBotMessageAbout(tripId, courier.phone),
       tripId,
     });

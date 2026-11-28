@@ -49,8 +49,8 @@ describe("textos de la cancelación", () => {
   it("con un pedido nombra el código; con varios abiertos, la central decide cuál", () => {
     assert.equal(cancelReason(["A-57"]), "Pidió cancelar el pedido A-57.");
     assert.equal(cancelReason(["A-56", "A-57", "A-58"]), "Pidió cancelar un pedido sin decir cuál: tiene abiertos A-56, A-57 y A-58.");
-    assert.match(cancelReceivedText(["A-57"]), /quieres cancelar el A-57/);
-    assert.match(cancelReceivedText(["A-56", "A-57"]), /quieres cancelar tu pedido/);
+    assert.match(cancelReceivedText(["A-57"]), /ya recogió el A-57: le paso a la central para coordinar la devolución/);
+    assert.match(cancelReceivedText(["A-56", "A-57"]), /Tienes abiertos A-56 y A-57: le paso a la central/);
   });
 });
 

@@ -1193,18 +1193,18 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const ticket = (await db.select().from(schema.messages).where(eq(schema.messages.tripId, t.id))).find((m) => m.role === "bot");
       await cancelTrip(t.id, { reason: "Lo pidió el restaurante", charge: false });
       await notify.notifyCancelled(t.id, w.courier.id);
-      assert.equal(toCourier(w)[0].text, `❌ La central canceló el ${t.code}: ya no lo llevas, no vayas a recogerlo 🙏`);
+      assert.equal(toCourier(w)[0].text, `❌ Cancelaron el ${t.code}: ya no lo llevas, no vayas a recogerlo 🙏`);
       assert.equal(toCourier(w)[0].replyTo, ticket?.waMessageId ?? null);
       assert.deepEqual(toRestaurant(w).map((m) => m.text), [`❌ Tu pedido ${t.code} quedó cancelado.`]);
     });
 
-    it("ya recogido y cobrado: a la moto, que la central le dice qué hacer; al restaurante, cuánto se cobra", async () => {
+    it("ya recogido y cobrado: a la moto, que lo devuelva y cobre el domicilio; al restaurante, cuánto se cobra", async () => {
       const w = await world();
       const { trip: t } = await ticketed(w, { deliveryFee: 8_000 });
       await setAssignment(t.id, { pickedUpAt: new Date() });
       await cancelTrip(t.id, { reason: "El cliente canceló", charge: true });
       await notify.notifyCancelled(t.id, w.courier.id);
-      assert.match(toCourier(w)[0].text, /Si tienes el pedido contigo, la central te dice qué hacer con él/);
+      assert.match(plain(toCourier(w)[0].text), new RegExp(`Cancelaron el ${t.code}\\. Devuélvele el pedido al restaurante y cóbrale el domicilio: \\$ 8\\.000`));
       assert.match(plain(toRestaurant(w)[0].text), new RegExp(`Tu pedido ${t.code} quedó cancelado\\. Como el domiciliario ya había salido, se cobra el domicilio: \\$ 8\\.000\\.`));
     });
 
