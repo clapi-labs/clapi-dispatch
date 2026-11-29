@@ -21,11 +21,15 @@ type Adjustments = typeof import("./fares/ajustes/route");
 type Zones = typeof import("./zonas/route");
 type ZoneById = typeof import("./zonas/[id]/route");
 type Probe = typeof import("./zonas/probar/route");
+type Rules = typeof import("./fares/reglas/route");
+type RuleById = typeof import("./fares/reglas/[id]/route");
 let ranges: Ranges;
 let adjustments: Adjustments;
 let zones: Zones;
 let zoneById: ZoneById;
 let probe: Probe;
+let rules: Rules;
+let ruleById: RuleById;
 
 before(async () => {
   if (integrationSkip) return;
@@ -35,6 +39,8 @@ before(async () => {
   zones = await import("./zonas/route");
   zoneById = await import("./zonas/[id]/route");
   probe = await import("./zonas/probar/route");
+  rules = await import("./fares/reglas/route");
+  ruleById = await import("./fares/reglas/[id]/route");
 });
 
 beforeEach(async () => {
@@ -56,6 +62,9 @@ const createZone = (body: unknown) => zones.POST(request("POST", "/api/zonas", {
 const updateZone = (id: number | string, body: unknown) => zoneById.PUT(request("PUT", `/api/zonas/${id}`, { body }), params({ id }));
 const deleteZone = (id: number | string) => zoneById.DELETE(request("DELETE", `/api/zonas/${id}`), params({ id }));
 const putAdjustments = (body: unknown) => adjustments.PUT(request("PUT", "/api/fares/ajustes", { body }));
+const createRule = (body: unknown) => rules.POST(request("POST", "/api/fares/reglas", { body }));
+const updateRule = (id: number | string, body: unknown) => ruleById.PUT(request("PUT", `/api/fares/reglas/${id}`, { body }), params({ id }));
+const deleteRule = (id: number | string) => ruleById.DELETE(request("DELETE", `/api/fares/reglas/${id}`), params({ id }));
 const versions = () => db.select().from(schema.serviceZoneVersions).orderBy(schema.serviceZoneVersions.id);
 const TABLE = [{ upToKm: 3, price: 5_000 }, { upToKm: 8, price: 8_000 }, { upToKm: null, price: 12_000 }];
 /** Como queda guardada: el último tramo (sin tope) lleva siempre su tarifa por km adicional, 0 si no se puso. */
@@ -311,6 +320,88 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
     });
   });
 
+  describe("reglas de precio restaurantes → zonas (/api/fares/reglas)", () => {
+    const twoRestaurants = async () => [
+      await createRestaurant({ name: "Arepas Doña Luz", knownPickupAddress: "Calle 1", knownPickupLocation: { lat: 3.45, lng: -76.53 } }),
+      await createRestaurant({ name: "Pizza Nona", knownPickupAddress: "Calle 5", knownPickupLocation: { lat: 3.451, lng: -76.531 } }),
+    ];
+    const zoneId = async (name: string) => ((await (await createZone(zoneBody({ name }))).json()) as { id: number }).id;
+
+    it("crea una regla de varios restaurantes a varias zonas y la lista con los nombres", async () => {
+      const [a, b] = await twoRestaurants();
+      const [z1, z2] = [await zoneId("Villa Fátima"), await zoneId("Kachipay")];
+      const res = await createRule({ restaurantIds: [b.id, a.id], zoneIds: [z1, z2], price: 9_000 });
+      assert.equal(res.status, 201);
+      const listed = (await (await rules.GET()).json()) as { name: string; price: number; restaurants: { name: string }[]; zones: { name: string }[] }[];
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0].price, 9_000);
+      assert.deepEqual(listed[0].restaurants.map((r) => r.name), ["Arepas Doña Luz", "Pizza Nona"]);
+      assert.deepEqual(listed[0].zones.map((z) => z.name), ["Kachipay", "Villa Fátima"]);
+      assert.equal(listed[0].name, "Arepas Doña Luz y Pizza Nona → Kachipay y Villa Fátima");
+    });
+
+    it("no guarda un restaurante con una zona que ya está en otra regla (409, dice cuál)", async () => {
+      const [a, b] = await twoRestaurants();
+      const z = await zoneId("Villa Fátima");
+      await createRule({ restaurantIds: [a.id], zoneIds: [z], price: 9_000 });
+      const res = await createRule({ restaurantIds: [b.id, a.id], zoneIds: [z], price: 8_000 });
+      assert.equal(res.status, 409);
+      assert.match(((await res.json()) as { error: string }).error, /Arepas Doña Luz → Villa Fátima ya tiene precio en otra regla/);
+      assert.equal(((await (await rules.GET()).json()) as unknown[]).length, 1);
+      // Otro restaurante a la misma zona sí.
+      assert.equal((await createRule({ restaurantIds: [b.id], zoneIds: [z], price: 8_000 })).status, 201);
+    });
+
+    it("edita y quita; editarla no choca consigo misma", async () => {
+      const [a] = await twoRestaurants();
+      const z = await zoneId("Villa Fátima");
+      const created = (await (await createRule({ restaurantIds: [a.id], zoneIds: [z], price: 9_000 })).json()) as { id: number };
+      const edited = await updateRule(created.id, { restaurantIds: [a.id], zoneIds: [z], price: 10_000 });
+      assert.equal(edited.status, 200);
+      assert.equal(((await edited.json()) as { price: number }).price, 10_000);
+      assert.equal((await deleteRule(created.id)).status, 200);
+      assert.deepEqual(await (await rules.GET()).json(), []);
+      assert.equal((await deleteRule(created.id)).status, 404);
+      assert.equal((await updateRule(created.id, { restaurantIds: [a.id], zoneIds: [z], price: 1 })).status, 404);
+    });
+
+    it("rechaza lo que no sirve: sin restaurantes, sin zonas, precio 0 o con decimales, ids que no existen", async () => {
+      const [a] = await twoRestaurants();
+      const z = await zoneId("Villa Fátima");
+      for (const body of [
+        { restaurantIds: [], zoneIds: [z], price: 9_000 },
+        { restaurantIds: [a.id], zoneIds: [], price: 9_000 },
+        { restaurantIds: [a.id], zoneIds: [z], price: 0 },
+        { restaurantIds: [a.id], zoneIds: [z], price: 9_000.5 },
+        { restaurantIds: [a.id], zoneIds: [z], price: 600_000 },
+        { restaurantIds: [a.id], zoneIds: [99_999], price: 9_000 },
+        { restaurantIds: [99_999], zoneIds: [z], price: 9_000 },
+      ]) {
+        assert.equal((await createRule(body)).status, 400, JSON.stringify(body));
+      }
+      assert.equal((await db.select().from(schema.fareRules)).length, 0);
+    });
+
+    it("una zona borrada deja de contar en la regla, sin borrarla", async () => {
+      const [a] = await twoRestaurants();
+      const [z1, z2] = [await zoneId("Villa Fátima"), await zoneId("Kachipay")];
+      await createRule({ restaurantIds: [a.id], zoneIds: [z1, z2], price: 9_000 });
+      await deleteZone(z2);
+      const [rule] = (await (await rules.GET()).json()) as { zoneIds: number[] }[];
+      assert.deepEqual(rule.zoneIds, [z1]);
+    });
+
+    it("no toca la tabla por km ni las zonas", async () => {
+      const [a] = await twoRestaurants();
+      await putRanges({ ranges: TABLE });
+      const z = await zoneId("Villa Fátima");
+      const before = (await versions()).length;
+      await createRule({ restaurantIds: [a.id], zoneIds: [z], price: 9_000 });
+      assert.deepEqual(await getFareRanges(), STORED);
+      assert.equal((await versions()).length, before);
+    });
+  });
+
   describe("«Probar» un punto (/api/zonas/probar)", () => {
     const test = (body: unknown) => probe.POST(request("POST", "/api/zonas/probar", { body }));
     const json = async (res: Response) => (await res.json()) as Record<string, unknown>;
@@ -381,7 +472,7 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
         await createZone(zoneBody({ fareAdjustment: 1_500 }));
         bot.reply({ status: 200, body: { km: 1.4, source: "calle", routable: true, price: 6_500, breakdown: { table: 5_000, adjustment: 1_500, zone: { id: 1, name: "Ciudad Jardín" } }, coverage: "ok" } });
         const body = await json(await test({ lat: 3.455, lng: -76.53, restaurantId: restaurant.id }));
-        assert.deepEqual(body.quote, { restaurant: "Pizza Nona", pickup: { lat: 3.45, lng: -76.53 }, km: 1.4, source: "calle", routable: true, table: 5_000, adjustment: 1_500, zone: { id: 1, name: "Ciudad Jardín" }, total: 6_500 });
+        assert.deepEqual(body.quote, { restaurant: "Pizza Nona", pickup: { lat: 3.45, lng: -76.53 }, km: 1.4, source: "calle", routable: true, table: 5_000, adjustment: 1_500, zone: { id: 1, name: "Ciudad Jardín" }, rule: null, total: 6_500 });
         assert.equal(bot.calls[0].path, "/api/internal/quote");
       });
 
@@ -395,6 +486,20 @@ describe("tarifas y zonas del portal (Postgres)", { skip: integrationSkip }, () 
         assert.deepEqual([quote.table, quote.adjustment, quote.total], [5_000, 1_500, 6_500]);
         assert.equal(quote.source, "linea_recta");
         assert.ok(quote.km > 0 && quote.km < 3);
+      });
+
+      it("con una regla de ese restaurante a la zona, manda su precio (también al medir aquí)", async () => {
+        const restaurant = await withRestaurant();
+        await putRanges({ ranges: TABLE });
+        const zone = (await (await createZone(zoneBody({ fareAdjustment: 1_500 }))).json()) as { id: number };
+        await createRule({ restaurantIds: [restaurant.id], zoneIds: [zone.id], price: 9_000 });
+        bot.reply("network");
+        const body = await json(await test({ lat: 3.455, lng: -76.53, restaurantId: restaurant.id }));
+        const quote = body.quote as { total: number; table: number; rule: { name: string; price: number } | null };
+        assert.equal(quote.total, 9_000);
+        assert.equal(quote.table, 5_000, "la tabla queda como referencia");
+        assert.deepEqual(quote.rule && [quote.rule.name, quote.rule.price], ["Pizza Nona → Ciudad Jardín", 9_000]);
+        assert.equal((bot.calls[0].body as { restaurantId: number }).restaurantId, restaurant.id, "al bot también le pasa el restaurante");
       });
 
       it("fuera y lejos no se cotiza (el bot no lo tomaría)", async () => {

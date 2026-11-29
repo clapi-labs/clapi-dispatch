@@ -28,6 +28,9 @@ export type Trip = {
   fareTablePrice?: number | null;
   fareAdjustment?: number | null;
   fareZoneName?: string | null;
+  /** La regla restaurante → zona que puso el precio; la tabla y el ajuste
+   *  son lo que habría salido sin ella. */
+  fareRuleName?: string | null;
   createdAt: string;
   updatedAt: string;
   courierName: string | null;

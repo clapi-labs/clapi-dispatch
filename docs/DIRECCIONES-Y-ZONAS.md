@@ -13,7 +13,7 @@
 - **Pin de WhatsApp:** coordenadas exactas, sin costo.
 - **Recogida:** la del restaurante registrado, sin volver a geocodificar. Si no está registrado, hoy se ubica lo que escribió como origen. **Decidido:** la recogida de un restaurante nuevo la verifica la central a mano, no Google ni Places; el flujo está por definir ([PLAN](PLAN.md) B-3).
 - **Registrar restaurantes:** en el portal, menú **Restaurantes** (nombre, WhatsApp, dirección, detalle para el motorizado y coordenadas). La dirección y las coordenadas se copian de Google Maps: se busca el local por su nombre, la dirección es la de su ficha y las coordenadas salen del clic derecho sobre el pin (en el celular, manteniendo presionado). También acepta el enlace largo de Google Maps. No usa la API de Google: el punto es el que se marca, y el formulario no guarda coordenadas fuera de Cali y Jamundí.
-- **El precio** es la tabla por km del portal (menú **Tarifas**) más el ajuste fijo de la zona de servicio donde queda la entrega. Ver «Precio del domicilio» y «Distancia por calle», abajo. Sin ubicación no hay precio.
+- **El precio** es la tabla por km del portal (menú **Tarifas**) más el ajuste fijo de la zona de servicio donde queda la entrega, salvo que una **regla de precio** de ese restaurante a esa zona lo fije. Ver «Precio del domicilio», «Reglas de precio» y «Distancia por calle», abajo. Sin ubicación no hay precio.
 - **Si Google no ubica la entrega, o no responde**, el bot le pregunta a la central si la dirección es válida y cuánto vale, y le dice al restaurante que ya le avisa. La central responde desde el panel de la conversación en el portal ([BOT.md](BOT.md), «La dirección»).
 - **Si Google falla al ubicar la recogida de un restaurante nuevo**, el bot responde «No puedo ubicar direcciones en este momento 🙏 Ya le paso tu pedido a la central» y la conversación queda en el portal con el pedido a medio armar.
 - **Ubicación simulada** para pruebas y demostraciones: `GEOCODE_SIMULADO=true` (la misma dirección siempre cae en el mismo punto de Cali). El chat de prueba la usa por defecto; `npm run bot:chat -- --google` usa Google de verdad. Nunca en producción.
@@ -112,7 +112,7 @@ Agregar un caso: editarlo en `casos.json`; `npm test` revisa que esté bien arma
 
 ## Precio del domicilio
 
-El precio de un domicilio es **la tabla por km más el ajuste de la zona de la entrega** (`packages/shared/src/domain/fare.ts`, con sus pruebas en `fare.test.ts`). Los valores los pone la central desde el portal; ninguno va en el código.
+El precio de un domicilio es **la tabla por km más el ajuste de la zona de la entrega** (`packages/shared/src/domain/fare.ts`, con sus pruebas en `fare.test.ts`), salvo que una regla de precio diga otra cosa (ver «Reglas de precio», abajo). Los valores los pone la central desde el portal; ninguno va en el código.
 
 **La tabla por km** (menú **Tarifas**, guardada en `settings.fare_ranges`):
 
@@ -126,15 +126,29 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 - Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
 - **El total nunca baja de 0.**
 
-**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla y las zonas y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
+**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
 
-**Cuándo aplica un cambio:** desde la siguiente cotización. Los pedidos que ya tienen precio no cambian: el viaje guarda el total (`trips.delivery_fee`) y su desglose (`fare_table_price`, `fare_adjustment`, `fare_zone_name`), congelados.
+**Cuándo aplica un cambio:** desde la siguiente cotización. Los pedidos que ya tienen precio no cambian: el viaje guarda el total (`trips.delivery_fee`) y su desglose (`fare_table_price`, `fare_adjustment`, `fare_zone_name` y `fare_rule_name`), congelados.
 
 **La tabla nueva se enciende junto con la distancia por calle:** está calibrada con km por calle, y con la línea recta de hoy los precios saldrían mal. Primero se cargan la tabla y los ajustes que confirme el cliente, mirando la tabla de ejemplos, y en el mismo momento se enciende `porCalle` ([OPERACION](OPERACION.md), «Mapa de calles (OSRM)»).
 
+### Reglas de precio (restaurantes → zonas)
+
+Excepciones para trayectos que el mapa mide mal: por ejemplo, desde unos restaurantes hasta una zona Google traza la ruta por una calle que en el mapa aparece abierta y en Cali no existe, y el precio por km sale bajo. Corregir la ruta no está en nuestras manos (Google), así que se fija el precio.
+
+- **Qué es:** «estos restaurantes → estas zonas: $N». Una regla puede tener uno o varios restaurantes y una o varias zonas; vale para cualquiera de los restaurantes con cualquiera de las zonas.
+- **Manda:** el precio es el de la regla, sin tabla por km ni ajuste de zona. La tabla y el ajuste se guardan igual en el viaje, como referencia de lo que habría salido.
+- **Qué zona cuenta:** cualquiera que contenga la entrega, aunque esté dentro de una más pequeña; si dos reglas del mismo restaurante cubren la entrega, gana la de la zona más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana, como el ajuste. Fuera y lejos no hay servicio.
+- **Sin choques:** un mismo restaurante con una misma zona va en una sola regla. El portal no guarda una regla que repita un par y dice en cuál está.
+- **Solo el precio:** la cobertura, el horario de la zona y «solo unidades» siguen igual. Un restaurante nuevo, sin registrar, no tiene reglas.
+- **Dónde se edita:** **Tarifas**, «Reglas por restaurante»: se marcan los restaurantes, las zonas y el precio, y cada regla se guarda con su botón. Se guardan en `fare_rules` (`packages/shared/src/db/fare-rules.ts`, `/api/fares/reglas`); no tocan `settings.fare_ranges` ni las zonas. Un restaurante o una zona que se borran dejan de contar en la regla.
+- **Cuándo aplica:** desde la siguiente cotización.
+
 ### Dónde se ve el desglose
 
-- **Viajes:** al abrir la tarjeta de un pedido sale la distancia (y si es por calle), lo de la tabla, el ajuste de la zona (con su nombre) y el total. Si el precio lo puso la central, o es de antes de este cambio, dice que no tiene desglose. El restaurante sigue viendo solo el total.
+- **Viajes:** al abrir la tarjeta de un pedido sale la distancia (y si es por calle), lo de la tabla, el ajuste de la zona (con su nombre) y el total. Si mandó una regla, sale su nombre y lo que habría costado por km.
+- **«Probar un punto» de Zonas:** con un restaurante elegido, también la regla si manda.
+- **Tabla de ejemplos de Tarifas:** «con regla» en las filas donde algún restaurante de la zona de origen tiene una regla a esa zona de destino; a esos los cobra la regla, no el total de la fila. Si el precio lo puso la central, o es de antes de este cambio, dice que no tiene desglose. El restaurante sigue viendo solo el total.
 - **Consulta de cobertura:** si la central dice «Sí, se hace» con el precio que calculó el bot, el viaje guarda el desglose; si pone otro precio, queda sin desglose.
 
 ### Tabla de ejemplos

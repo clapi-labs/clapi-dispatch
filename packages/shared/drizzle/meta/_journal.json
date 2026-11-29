@@ -239,6 +239,13 @@
       "when": 1795890438426,
       "tag": "0033_unidades_por_zona",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795958768715,
+      "tag": "0034_reglas_de_precio",
+      "breakpoints": true
     }
   ]
 }

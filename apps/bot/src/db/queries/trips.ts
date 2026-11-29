@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { db, nextTripCode, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
-import { fullAddress, requiresCashReturn, type DeliveryDraft } from "@dispatch/shared";
+import { fullAddress, requiresCashReturn, type DeliveryDraft, type FareSplit } from "@dispatch/shared";
 
 /** La recogida de un restaurante registrado, con su detalle ("Local 12") si lo tiene. */
 function restaurantPickup(restaurant: Restaurant | null) {
@@ -58,12 +58,19 @@ export async function createTrip(
       routeSource: draft.cotizacion?.km != null ? (draft.cotizacion.fuente ?? null) : null,
       // De dónde sale el precio, para explicarlo desde Viajes. Solo si el
       // precio es el que se calculó (la central pudo poner otro).
-      ...(draft.cotizacion?.desglose && price === Math.max(0, draft.cotizacion.desglose.tabla + draft.cotizacion.desglose.ajuste)
-        ? { fareTablePrice: draft.cotizacion.desglose.tabla, fareAdjustment: draft.cotizacion.desglose.ajuste, fareZoneName: draft.cotizacion.desglose.zona }
-        : {}),
+      ...fareSplitColumns(draft.cotizacion?.desglose ?? null, price),
     })
     .returning();
   return trip;
+}
+
+/** El desglose que se guarda en el viaje, si `price` es el que salió de él:
+ *  el de la regla, o tabla + ajuste. */
+export function fareSplitColumns(split: FareSplit | null, price: number) {
+  if (!split) return {};
+  const computed = split.regla ? split.regla.precio : Math.max(0, split.tabla + split.ajuste);
+  if (price !== computed) return {};
+  return { fareTablePrice: split.tabla, fareAdjustment: split.ajuste, fareZoneName: split.zona, fareRuleName: split.regla?.nombre ?? null };
 }
 
 export type Trip = typeof schema.trips.$inferSelect;

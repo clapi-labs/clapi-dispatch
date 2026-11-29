@@ -4,8 +4,9 @@ import { createLiveRouterFromEnv } from "../domain/google-routes";
 import { createRoadRouter, straightRouteKm, type RoadDistance, type RoadRouter, type RoadSource } from "../domain/road-distance";
 import type { GeoPoint } from "../domain/dispatch/types";
 import { db } from "./client";
-import { adjustmentZoneAt, fareBreakdown, type FareBreakdown, type PricedZone } from "../domain/fare";
+import { adjustmentZoneAt, fareBreakdown, fareRuleAt, type FareBreakdown, type PricedZone } from "../domain/fare";
 import { serviceVerdictAt } from "../domain/service-zones";
+import { listFareRules, type FareRuleView } from "./fare-rules";
 import { getFareRanges } from "./fares";
 import { settings } from "./schema";
 import { listServiceZones } from "./service-zones";
@@ -49,7 +50,8 @@ export type Quote = {
   routable: boolean;
   /** Dónde cae la entrega respecto a las zonas de servicio. */
   coverage: QuoteCoverage;
-  /** Lo que se cobra: tabla por km más el ajuste de la zona de la entrega,
+  /** Lo que se cobra: el precio de la regla del restaurante a esa zona, si
+   *  hay una; si no, tabla por km más el ajuste de la zona de la entrega,
    *  nunca menos de 0. `null` si la tabla está vacía o si no se cotiza. */
   price: number | null;
   /** De dónde sale `price` (tabla, ajuste, zona). `null` si no se cotiza. */
@@ -91,16 +93,29 @@ export async function deliveryDistance(from: GeoPoint, to: GeoPoint, config?: Ro
 /**
  * `cotizar` del contrato con el despacho (docs/CONTRATO-BOT-DESPACHO.md): el
  * precio del domicilio (`domain/fare.ts`): la tabla por km de Tarifas más el
- * ajuste fijo de la zona de servicio donde queda la entrega. La tabla, las
+ * ajuste fijo de la zona de servicio donde queda la entrega, o el precio de
+ * una regla restaurante → zona, que manda sobre los dos. La tabla, las
  * zonas y el interruptor de km por calle se leen en cada cotización, así que un
  * cambio aplica desde la siguiente. Es lo mismo que usan la tabla de ejemplos
  * de Tarifas y «Probar un punto» de Zonas. Fuera de las zonas de servicio o
  * del mapa de calles no hay precio (`routable: false`).
  *
- * `zones`: las zonas de servicio, si quien llama ya las leyó.
+ * `restaurantId`: el restaurante que pide. Si una regla de precio lo lleva a
+ * la zona de la entrega, manda su precio (`fareRuleAt`); sin restaurante
+ * (uno nuevo, sin registrar) no hay reglas.
+ *
+ * `zones` y `rules`: las zonas de servicio y las reglas, si quien llama ya las leyó.
  */
-export async function quoteByDistance(from: GeoPoint, to: GeoPoint, opts: { zones?: PricedZone[] } = {}): Promise<Quote> {
-  const [ranges, zones] = await Promise.all([getFareRanges(), opts.zones ?? listServiceZones()]);
+export async function quoteByDistance(
+  from: GeoPoint,
+  to: GeoPoint,
+  opts: { zones?: PricedZone[]; restaurantId?: number | null; rules?: FareRuleView[] } = {},
+): Promise<Quote> {
+  const [ranges, zones, rules] = await Promise.all([
+    getFareRanges(),
+    opts.zones ?? listServiceZones(),
+    opts.restaurantId == null ? [] : (opts.rules ?? listFareRules()),
+  ]);
   const verdict = serviceVerdictAt(to, zones);
   const coverage: QuoteCoverage = verdict.kind === "dentro" ? "ok" : verdict.kind;
 
@@ -112,6 +127,6 @@ export async function quoteByDistance(from: GeoPoint, to: GeoPoint, opts: { zone
   // tampoco se cotiza (no se reemplaza por línea recta × 1,3).
   if (!distance.routable) return { ...distance, coverage, price: null, breakdown: null };
 
-  const breakdown = fareBreakdown(distance.km, ranges, adjustmentZoneAt(to, zones));
+  const breakdown = fareBreakdown(distance.km, ranges, adjustmentZoneAt(to, zones), fareRuleAt(opts.restaurantId, to, zones, rules));
   return { ...distance, coverage, price: breakdown?.total ?? null, breakdown };
 }

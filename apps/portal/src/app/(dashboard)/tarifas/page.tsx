@@ -7,6 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { formatCOP } from "@/lib/format";
 import type { FareRange } from "@/lib/types";
 
+import { FareRulesCard, type FareRuleItem } from "./FareRulesCard";
+
 /** Una fila del formulario de rangos, como texto mientras se escribe. En la
  *  última `upToKm` no se usa y `perKm` es lo que se suma por km adicional. */
 type RangeRow = { upToKm: string; price: string; perKm: string };
@@ -26,7 +28,7 @@ type Examples = {
   unroutable: number;
   zones: { id: number; name: string; fareAdjustment: number; restaurants: number }[];
   restaurantsOutside: number;
-  rows: { originZoneId: number; destinationZoneId: number; restaurants: number; km: number; kmMin: number; kmMax: number }[];
+  rows: { originZoneId: number; destinationZoneId: number; restaurants: number; restaurantIds: number[]; km: number; kmMin: number; kmMax: number }[];
 };
 
 function toRows(ranges: FareRange[]): RangeRow[] {
@@ -93,7 +95,8 @@ function formatAdjustmentInput(text: string) {
 
 /**
  * Tarifas: el precio del domicilio es la tabla por km más el ajuste fijo de la
- * zona donde queda la entrega (`domain/fare.ts`, el mismo cálculo del bot).
+ * zona donde queda la entrega (`domain/fare.ts`, el mismo cálculo del bot), o
+ * el de una regla restaurantes → zonas, que manda sobre los dos.
  * Nada se guarda hasta "Guardar", así un dedo que se resbala en el celular no
  * cambia un precio de verdad; la tabla de ejemplos muestra el efecto antes.
  */
@@ -112,6 +115,7 @@ export default function TarifasPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [rules, setRules] = useState<FareRuleItem[]>([]);
 
   useEffect(() => {
     fetch("/api/fares/ranges", { cache: "no-store" })
@@ -167,7 +171,9 @@ export default function TarifasPage() {
     .map((r) => {
       const destination = examples!.zones.find((z) => z.id === r.destinationZoneId)!;
       const b = fareBreakdown(r.km, previewRanges, { id: destination.id, name: destination.name, fareAdjustment: draftAdjustment(destination.id) });
-      return { ...r, breakdown: b };
+      // Los restaurantes de la fila que tienen una regla a esa zona: a ellos no les aplica el total.
+      const ruled = r.restaurantIds.filter((id) => rules.some((rule) => rule.restaurantIds.includes(id) && rule.zoneIds.includes(r.destinationZoneId))).length;
+      return { ...r, breakdown: b, ruled };
     })
     .sort(
       (a, b) =>
@@ -378,6 +384,9 @@ export default function TarifasPage() {
         </section>
       </div>
 
+      {/* Excepciones: restaurantes → zonas con precio fijo. */}
+      <FareRulesCard zones={examples?.zones ?? []} onRules={setRules} />
+
       {/* Ejemplos: lo que cobraría el bot, zona por zona, con lo que se está escribiendo. */}
       <section className="card overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-4 text-sm font-semibold">
@@ -408,7 +417,8 @@ export default function TarifasPage() {
         </div>
         <p className="border-b border-line px-5 py-2.5 text-xs text-ink-3">
           Km de los restaurantes de cada zona al centro de la zona de destino ({examples?.source === "calle" ? (examples.porCalle ? "por calle, como cobra el bot" : "por calle: vista previa, el bot todavía cobra en línea recta × 1,3") : "en línea recta × 1,3, como cobra hoy el bot"}): el
-          típico es la mediana, y entre paréntesis el rango. Los precios salen de lo que está escrito arriba, aunque no esté guardado.
+          típico es la mediana, y entre paréntesis el rango. Los precios salen de lo que está escrito arriba, aunque no esté guardado. «Con regla»: a esos
+          restaurantes los cobra su regla, no este total.
           {examples && examples.fallbacks > 0 && ` ${examples.fallbacks} medidas salieron en línea recta porque el mapa de calles no respondió.`}
           {examples && examples.unroutable > 0 && ` ${examples.unroutable} no se pudieron medir porque el punto queda fuera del mapa de calles y no entran.`}
           {examples && examples.restaurantsOutside > 0 && ` ${examples.restaurantsOutside} restaurantes quedan fuera de las zonas y no entran.`}
@@ -453,7 +463,14 @@ export default function TarifasPage() {
                     </td>
                     <td className="px-3 py-2 text-right">{r.breakdown ? formatCOP(r.breakdown.table) : "—"}</td>
                     <td className={`px-3 py-2 text-right ${r.breakdown?.adjustment ? "" : "text-ink-3"}`}>{r.breakdown ? signedCOP(r.breakdown.adjustment) : "—"}</td>
-                    <td className="px-5 py-2 text-right font-semibold">{r.breakdown ? formatCOP(r.breakdown.total) : "—"}</td>
+                    <td className="px-5 py-2 text-right font-semibold">
+                      {r.breakdown ? formatCOP(r.breakdown.total) : "—"}
+                      {r.ruled > 0 && (
+                        <span className="block text-[11px] font-normal text-clapi-ink">
+                          {r.ruled === r.restaurants ? "con regla" : `${r.ruled} de ${r.restaurants} con regla`}
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
