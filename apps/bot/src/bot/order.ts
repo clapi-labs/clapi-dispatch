@@ -356,16 +356,17 @@ function summaryOf(quoted: DeliveryDraft[]) {
 }
 
 /** Lo que cuesta una entrega: la tabla por km desde la recogida más el ajuste
- *  de la zona de la entrega; `precio` null si la tabla por km está vacía. */
-async function quoteDelivery(pickup: { lat: number; lng: number }, delivery: { lat: number; lng: number }, zones: ServiceZone[]) {
-  const quote = await quoteByDistance(pickup, delivery, { zones });
+ *  de la zona de la entrega, o la regla de precio de ese restaurante a esa
+ *  zona; `precio` null si la tabla por km está vacía. */
+async function quoteDelivery(pickup: { lat: number; lng: number }, delivery: { lat: number; lng: number }, zones: ServiceZone[], restaurantId: number | null) {
+  const quote = await quoteByDistance(pickup, delivery, { zones, restaurantId });
   const b = quote.breakdown;
   return {
     precio: quote.price,
     km: quote.km,
     fuente: quote.source,
     routable: quote.routable,
-    desglose: b ? { tabla: b.table, ajuste: b.adjustment, zona: b.zone?.name ?? null } : null,
+    desglose: b ? { tabla: b.table, ajuste: b.adjustment, zona: b.zone?.name ?? null, regla: b.rule ? { nombre: b.rule.name, precio: b.rule.price } : null } : null,
   };
 }
 
@@ -1038,7 +1039,7 @@ async function respond(ctx: Context) {
       noService.push(d);
       continue;
     }
-    const quote = await quoteDelivery(pickupLocation, d.ubicacionEntrega!, zones);
+    const quote = await quoteDelivery(pickupLocation, d.ubicacionEntrega!, zones, restaurant?.id ?? null);
     if (!quote.routable) {
       noRoute.push(d);
       continue;

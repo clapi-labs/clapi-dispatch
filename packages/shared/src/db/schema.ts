@@ -257,6 +257,10 @@ export const trips = pgTable(
     fareTablePrice: integer("fare_table_price"),
     fareAdjustment: integer("fare_adjustment"),
     fareZoneName: text("fare_zone_name"),
+    /** La regla de precio que mandó (restaurantes → zonas), si alguna: el
+     *  precio es el de la regla, y la tabla y el ajuste son lo que habría
+     *  salido sin ella. */
+    fareRuleName: text("fare_rule_name"),
     pickupZone: text("pickup_zone"),
     deliveryZone: text("delivery_zone"),
     paymentMethod: text("payment_method").$type<PaymentMethod>(),
@@ -643,6 +647,26 @@ export const serviceZoneVersions = pgTable(
   },
   (t) => [index("service_zone_versions_zone_idx").on(t.zoneId)],
 );
+
+/**
+ * Precios que mandan sobre la tabla por km (docs/DIRECCIONES-Y-ZONAS.md,
+ * «Reglas de precio»): una entrega desde cualquiera de `restaurantIds` hasta
+ * cualquiera de `zoneIds` cuesta `price`, sin tabla ni ajuste de zona. Son
+ * excepciones para trayectos que el mapa mide mal (calles que en Google
+ * aparecen abiertas y no existen). Un mismo restaurante con una misma zona
+ * está en una sola regla (`db/fare-rules.ts`). Sin llave foránea: un
+ * restaurante o una zona que ya no existen simplemente no cuentan.
+ */
+export const fareRules = pgTable("fare_rules", {
+  id: serial("id").primaryKey(),
+  restaurantIds: jsonb("restaurant_ids").$type<number[]>().notNull(),
+  zoneIds: jsonb("zone_ids").$type<number[]>().notNull(),
+  price: integer("price").notNull(),
+  /** Quién la guardó por última vez en el portal, si se sabe. */
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ---------------------------------------------------------------------------
 // Sesiones del portal y alertas al celular (docs/INTERVENCION-MANUAL.md,

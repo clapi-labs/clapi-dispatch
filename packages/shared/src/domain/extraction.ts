@@ -96,8 +96,10 @@ export type DeliveryDraft = DeliveryFields & {
 };
 
 /** De dónde sale un precio: lo de la tabla por km, el ajuste de la zona de la
- *  entrega y el nombre de esa zona (null sin zona). */
-export type FareSplit = { tabla: number; ajuste: number; zona: string | null };
+ *  entrega y el nombre de esa zona (null sin zona). `regla`: la regla
+ *  restaurante → zona que manda, con su precio (la tabla y el ajuste quedan
+ *  como referencia). */
+export type FareSplit = { tabla: number; ajuste: number; zona: string | null; regla?: { nombre: string; precio: number } | null };
 
 /** Una entrega cerca del borde de una zona de servicio, para que la central
  *  decida si se hace: la zona más cercana, a cuántos metros y lo que vale

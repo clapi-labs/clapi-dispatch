@@ -248,8 +248,9 @@ function signedCOP(n: number) {
 
 /**
  * De dónde sale el precio, para explicárselo a un restaurante: los km, lo de
- * la tabla por km y el ajuste de la zona de la entrega. Lo ve solo la
- * central; el restaurante solo ve el total.
+ * la tabla por km y el ajuste de la zona de la entrega, o la regla
+ * restaurante → zona que mandó. Lo ve solo la central; el restaurante solo ve
+ * el total.
  */
 function FareDetail({ trip }: { trip: Trip }) {
   const km = trip.distanceKm != null ? `${trip.distanceKm.toLocaleString("es-CO", { maximumFractionDigits: 1 })} km` : null;
@@ -262,7 +263,14 @@ function FareDetail({ trip }: { trip: Trip }) {
           <dd className="text-right">{km}</dd>
         </>
       )}
-      {split ? (
+      {split && trip.fareRuleName ? (
+        <>
+          <dt className="text-ink-3">Regla {trip.fareRuleName}</dt>
+          <dd className="text-right">manda</dd>
+          <dt className="text-ink-3">Por km habría sido</dt>
+          <dd className="text-right text-ink-3">{formatCOP(Math.max(0, trip.fareTablePrice! + (trip.fareAdjustment ?? 0)))}</dd>
+        </>
+      ) : split ? (
         <>
           <dt className="text-ink-3">Tabla por km</dt>
           <dd className="text-right">{formatCOP(trip.fareTablePrice!)}</dd>

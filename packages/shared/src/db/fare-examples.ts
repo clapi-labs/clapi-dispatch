@@ -39,7 +39,7 @@ export async function fareExampleDistances(opts: { previewStreet?: boolean } = {
   const [zones, restaurants, saved] = await Promise.all([listServiceZones(), listRestaurants(), getRoutingConfig()]);
   const config = opts.previewStreet ? { porCalle: true } : saved;
   const usable = zones.filter((z) => z.ring.length >= 3);
-  const byZone = new Map<number, { lat: number; lng: number }[]>();
+  const byZone = new Map<number, { id: number; at: { lat: number; lng: number } }[]>();
   let restaurantsOutside = 0;
   for (const r of restaurants) {
     if (!r.active || !r.knownPickupLocation) continue;
@@ -48,12 +48,12 @@ export async function fareExampleDistances(opts: { previewStreet?: boolean } = {
       restaurantsOutside++;
       continue;
     }
-    byZone.set(zone.id, [...(byZone.get(zone.id) ?? []), r.knownPickupLocation]);
+    byZone.set(zone.id, [...(byZone.get(zone.id) ?? []), { id: r.id, at: r.knownPickupLocation }]);
   }
 
   const centers = new Map(usable.map((z) => [z.id, zoneCenter(z.ring)]));
-  const jobs: { origin: number; destination: number; from: { lat: number; lng: number } }[] = [];
-  for (const [origin, points] of byZone) for (const z of usable) for (const from of points) jobs.push({ origin, destination: z.id, from });
+  const jobs: { origin: number; destination: number; restaurantId: number; from: { lat: number; lng: number } }[] = [];
+  for (const [origin, points] of byZone) for (const z of usable) for (const p of points) jobs.push({ origin, destination: z.id, restaurantId: p.id, from: p.at });
 
   const km: (number | null)[] = new Array(jobs.length).fill(null);
   // ~1.286 pares por consulta: solo OSRM propio, nunca Google (cuesta por llamada).
@@ -75,16 +75,19 @@ export async function fareExampleDistances(opts: { previewStreet?: boolean } = {
   }
   await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));
 
-  const grouped = new Map<string, number[]>();
+  const grouped = new Map<string, { km: number[]; ids: number[] }>();
   jobs.forEach((job, i) => {
     const value = km[i];
     if (value === null) return;
     const key = `${job.origin}:${job.destination}`;
-    grouped.set(key, [...(grouped.get(key) ?? []), value]);
+    const group = grouped.get(key) ?? { km: [], ids: [] };
+    group.km.push(value);
+    group.ids.push(job.restaurantId);
+    grouped.set(key, group);
   });
-  const rows: FareExample[] = [...grouped].map(([key, values]) => {
+  const rows: FareExample[] = [...grouped].map(([key, { km: values, ids }]) => {
     const [originZoneId, destinationZoneId] = key.split(":").map(Number);
-    return { originZoneId, destinationZoneId, restaurants: values.length, km: medianKm(values), kmMin: Math.min(...values), kmMax: Math.max(...values) };
+    return { originZoneId, destinationZoneId, restaurants: values.length, restaurantIds: ids, km: medianKm(values), kmMin: Math.min(...values), kmMax: Math.max(...values) };
   });
 
   return {

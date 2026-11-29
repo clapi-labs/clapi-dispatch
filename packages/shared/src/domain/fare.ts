@@ -97,6 +97,33 @@ export function adjustmentZoneAt<Z extends PricedZone>(point: LatLngPoint, zones
   return null;
 }
 
+/**
+ * Una regla de precio (docs/DIRECCIONES-Y-ZONAS.md, «Reglas de precio»): de
+ * cualquiera de esos restaurantes a cualquiera de esas zonas, el domicilio
+ * cuesta `price`. Manda sobre la tabla por km y el ajuste de la zona.
+ */
+export type FareRule = { id: number; restaurantIds: number[]; zoneIds: number[]; price: number };
+
+/** Tope del precio de una regla, en pesos. */
+export const MAX_RULE_PRICE = 500_000;
+
+/**
+ * La regla que manda para una entrega desde `restaurantId` hasta `point`, o
+ * `null`. Cuenta cualquier zona que contenga la entrega, de la más pequeña a
+ * la más grande (gana la regla de la más pequeña); cerca del borde, la zona
+ * más cercana, como el ajuste. Fuera y lejos, ninguna.
+ */
+export function fareRuleAt<R extends FareRule>(restaurantId: number | null | undefined, point: LatLngPoint, zones: ServiceZoneShape[], rules: R[]): R | null {
+  if (restaurantId == null || !rules.length) return null;
+  const verdict = serviceVerdictAt(point, zones);
+  const candidates = verdict.kind === "dentro" ? verdict.zones : verdict.kind === "cerca" ? [verdict.zone] : [];
+  for (const zone of candidates) {
+    const rule = rules.find((r) => r.restaurantIds.includes(restaurantId) && r.zoneIds.includes(zone.id));
+    if (rule) return rule;
+  }
+  return null;
+}
+
 /** Lo que se cobra y de dónde sale: lo que muestra Viajes y «Probar un punto». */
 export type FareBreakdown = {
   km: number;
@@ -106,15 +133,41 @@ export type FareBreakdown = {
   adjustment: number;
   /** La zona de donde salió el ajuste. */
   zone: { id: number; name: string } | null;
-  /** Tabla + ajuste, nunca por debajo de 0. */
+  /** La regla de precio que manda, si alguna: el total es su precio, y la
+   *  tabla y el ajuste quedan solo como referencia. */
+  rule: { id: number; name: string; price: number } | null;
+  /** El precio de la regla, o tabla + ajuste nunca por debajo de 0. */
   total: number;
 };
 
-/** El precio de un domicilio de `km` a una entrega en `zone`. `null` si la
- *  tabla está vacía: no hay con qué cobrar. */
-export function fareBreakdown(km: number, ranges: FareRange[], zone: { id: number; name: string; fareAdjustment: number } | null): FareBreakdown | null {
+/** El precio de un domicilio de `km` a una entrega en `zone`, o el de `rule`
+ *  si hay una. `null` si la tabla está vacía: no hay con qué cobrar (tampoco
+ *  con regla: sin tabla el bot no cotiza). */
+export function fareBreakdown(
+  km: number,
+  ranges: FareRange[],
+  zone: { id: number; name: string; fareAdjustment: number } | null,
+  rule: { id: number; name: string; price: number } | null = null,
+): FareBreakdown | null {
   const table = priceForDistance(km, ranges);
   if (table === null) return null;
   const adjustment = zone?.fareAdjustment ?? 0;
-  return { km, table, adjustment, zone: zone ? { id: zone.id, name: zone.name } : null, total: Math.max(0, table + adjustment) };
+  return {
+    km,
+    table,
+    adjustment,
+    zone: zone ? { id: zone.id, name: zone.name } : null,
+    rule: rule ? { id: rule.id, name: rule.name, price: rule.price } : null,
+    total: rule ? rule.price : Math.max(0, table + adjustment),
+  };
+}
+
+/** El nombre de una regla para mostrarla y guardarla en el viaje:
+ *  «Rest A, Rest B y 3 más → Villa Fátima». */
+export function fareRuleName(restaurants: string[], zones: string[]): string {
+  const few = (names: string[]) => {
+    if (names.length <= 2) return names.join(" y ") || "—";
+    return `${names.slice(0, 2).join(", ")} y ${names.length - 2} más`;
+  };
+  return `${few(restaurants)} → ${few(zones)}`;
 }

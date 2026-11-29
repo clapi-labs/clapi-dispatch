@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 
 import { ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, type Interpretation, type OrderDraft } from "@dispatch/shared";
-import { assignTripTo, db, schema, saveFareRanges, createServiceZone, type Restaurant } from "@dispatch/shared/db";
+import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, type Restaurant } from "@dispatch/shared/db";
 import {
   closeTestDatabase,
   createConversation,
@@ -1097,6 +1097,40 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         assert.match(c.reply, /A Cali llegamos de 6:00 a\. m\. a 2:00 p\. m\./);
+      });
+    });
+
+    describe("reglas de precio restaurante → zona", () => {
+      const ring = [
+        { lat: 3.43, lng: -76.55 },
+        { lat: 3.43, lng: -76.51 },
+        { lat: 3.47, lng: -76.51 },
+        { lat: 3.47, lng: -76.55 },
+      ];
+      const INSIDE = { lat: 3.45, lng: -76.53 };
+
+      it("con una regla de ese restaurante a la zona, cobra su precio y el viaje guarda la regla", async () => {
+        const restaurant = await registered();
+        const zone = await createServiceZone({ name: "Villa Fátima", ring, barrioCode: null, fareAdjustment: 1_000 });
+        const saved = await saveFareRule(null, { restaurantIds: [restaurant.id], zoneIds: [zone.id], price: 9_000 });
+        assert.ok("rule" in saved);
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Villa Fátima" });
+        const c = chat();
+        const trip = await placeOrder(c);
+        assert.equal(trip.deliveryFee, 9_000);
+        assert.equal(trip.fareRuleName, "Pizza Nona → Villa Fátima");
+        assert.equal(trip.fareAdjustment, 1_000, "el ajuste queda como referencia");
+      });
+
+      it("de otro restaurante a la misma zona, la tabla por km de siempre", async () => {
+        await registered();
+        const other = await createRestaurant({ name: "Arepas Doña Luz", phone: "573009999999", knownPickupAddress: "Calle 1", knownPickupLocation: PICKUP });
+        const zone = await createServiceZone({ name: "Villa Fátima", ring, barrioCode: null, fareAdjustment: 0 });
+        await saveFareRule(null, { restaurantIds: [other.id], zoneIds: [zone.id], price: 9_000 });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Villa Fátima" });
+        const trip = await placeOrder(chat());
+        assert.notEqual(trip.deliveryFee, 9_000);
+        assert.equal(trip.fareRuleName, null);
       });
     });
 
