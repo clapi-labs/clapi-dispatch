@@ -162,6 +162,11 @@ function wazeLink(location: { lat: number; lng: number } | null, address: string
 /** La calle y el apartamento, por separado. */
 const addressParts = (address: string) => address.split(" · ");
 
+/** Una entrega sin punto en el mapa: la central aprobó la dirección escrita.
+ *  No hay enlace de Waze ni GPS en la entrega: se le dice en una línea. */
+export const UNLOCATED_DELIVERY_NOTE = "⚠️ *Dirección sin ubicación en el mapa:* la aprobó la central, no hay enlace de Waze. Si tienes dudas, pregúntanos por aquí.";
+const unlocated = (trip: Trip) => trip.kind !== "errand" && !trip.deliveryLocation;
+
 /** Mensaje 1: solo para ir a recoger. El cobro va aquí porque tiene que saber
  *  antes de salir si necesita base o datáfono. */
 export function pickupTicket(trip: Trip, courierName?: string | null, { sameTrip = null as string | null } = {}) {
@@ -175,6 +180,7 @@ export function pickupTicket(trip: Trip, courierName?: string | null, { sameTrip
     moneyLine(trip),
     trip.paymentMethod === "datafono" && "*Pide el datáfono en el restaurante.*",
     trip.notes && `*Indicaciones:* ${trip.notes}`,
+    unlocated(trip) && UNLOCATED_DELIVERY_NOTE,
     sameTrip,
     `*Ruta en Waze:* ${wazeLink(trip.pickupLocation ?? null, trip.pickupAddress ?? trip.originRestaurantName)}`,
     "Toca «Recogí» cuando tengas el pedido: ahí te mando a dónde va. Si te llevas el datáfono del restaurante o quedas debiendo la comida, toca ese botón en vez de «Recogí».",
@@ -193,7 +199,7 @@ export function deliveryTicket(trip: Trip, { byGps = false } = {}) {
     moneyLine(trip),
     trip.notes && `*Indicaciones:* ${trip.notes}`,
     // Solo la calle: la torre y el apto («· Torre 4 apto 302») confunden la búsqueda.
-    `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, addressParts(trip.deliveryAddress)[0])}`,
+    unlocated(trip) ? UNLOCATED_DELIVERY_NOTE : `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, addressParts(trip.deliveryAddress)[0])}`,
     byGps && "¿Te llevaste el datáfono o quedaste debiendo la comida? Escríbeme «llevo datáfono» o «quedé debiendo».",
     "Cuando lo entregues, toca «Entregado» o «En portería».",
   ]);
@@ -303,6 +309,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
           estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
+          { unlocated: !row.trip.deliveryLocation },
         )
       : courierAssignedText(row.trip.code, row.courier.name);
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });

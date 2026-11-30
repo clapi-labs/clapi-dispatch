@@ -60,7 +60,7 @@ Lleva lo necesario para entregar:
 - Dirección, torre y apartamento.
 - Cliente y teléfono.
 - Indicaciones.
-- Waze hacia la entrega.
+- Waze hacia la entrega. Si la dirección no tiene punto en el mapa (la aprobó la central), no hay enlace: va una línea que lo dice y que pregunte a la central si tiene dudas. La misma línea va en el mensaje 1. Sin punto, el GPS no marca la llegada a la entrega: valen los botones.
 
 Si la recogida la marcó el GPS, no alcanzó a tocar los botones del datáfono o la plata: el mensaje 2 le pregunta «¿Te llevaste el datáfono o quedaste debiendo la comida? Escríbeme «llevo datáfono» o «quedé debiendo».».
 

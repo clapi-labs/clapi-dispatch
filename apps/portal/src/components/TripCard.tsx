@@ -2,7 +2,7 @@
 
 import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel } from "@dispatch/shared/domain/trip-cancel";
-import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, ShoppingBag, X } from "lucide-react";
+import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -368,6 +368,12 @@ export const TripCard = memo(function TripCard({
             </p>
           ) : (
             <p className="text-sm leading-snug text-ink">{trip.deliveryAddress}</p>
+          )}
+          {/* La central aprobó la dirección escrita: sin punto no hay Waze ni GPS en la entrega. Solo informa. */}
+          {!errand && trip.deliveryLocation === null && (
+            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
+              <TriangleAlert size={12} /> Sin ubicación en el mapa
+            </p>
           )}
         </div>
       </div>

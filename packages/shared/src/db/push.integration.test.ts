@@ -99,8 +99,12 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual(await run(), []);
     });
 
-    it("un pedido pendiente hace más de 2 minutos sin moto", async () => {
-      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(30) });
+    it("un pedido sin moto que todavía está a tiempo: el engine espera a propósito a que la comida esté casi lista", async () => {
+      const inThirty = new Date(Date.now() + 30 * MIN);
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(8), readyAt: inThirty });
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(2), readyAt: ago(0) });
+      // Un encargo lo asigna siempre la central.
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(9), readyAt: ago(0), kind: "errand" });
       assert.deepEqual(await run(), []);
     });
 
@@ -119,6 +123,16 @@ describe("alertas al celular (Postgres)", { skip }, () => {
   });
 
   describe("🔴 rojo: bloqueos graves", () => {
+    it("un pedido confirmado sigue sin moto a 5 minutos de que la comida esté lista (o 5 minutos después de crearlo)", async () => {
+      const t = await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(8), readyAt: new Date(Date.now() + 4 * MIN) });
+      const alerts = await run();
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].severity, "critical");
+      assert.match(alerts[0].title, /Sin domiciliario · T\d+/);
+      assert.equal(alerts[0].url, `/viajes#pedido=${t.id}`);
+      assert.deepEqual(await run(), [], "suena una sola vez");
+    });
+
     it("la moto no recoge: pasó pickupLateMinutes desde la asignación", async () => {
       const c = await courier();
       const t = await trip(c, { assignedAt: ago(11) });

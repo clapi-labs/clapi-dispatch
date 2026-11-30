@@ -146,18 +146,23 @@ describe("mensaje 2: lo necesario para entregar", () => {
     assert.match(text, /Cuando lo entregues, toca «Entregado» o «En portería»\./);
   });
 
+  it("sin punto en el mapa (la aprobó la central): no hay enlace de Waze y se le dice en una línea; el mensaje de asignación también lo avisa", () => {
+    const sinPunto = trip({ deliveryLocation: null });
+    const text = notify.deliveryTicket(sinPunto);
+    assert.doesNotMatch(text, /waze\.com/);
+    assert.ok(text.includes(notify.UNLOCATED_DELIVERY_NOTE));
+    assert.match(text, /\*Entrega en:\* Calle 10 # 5-20 · Torre 2 apto 301/);
+    const pickup = notify.pickupTicket(sinPunto, "Pedro");
+    assert.ok(pickup.includes(notify.UNLOCATED_DELIVERY_NOTE));
+    assert.match(pickup, /\*Ruta en Waze:\* https:\/\/waze\.com\/ul\?ll=3\.45,-76\.53/, "la recogida sí tiene su ruta");
+    assert.ok(!notify.pickupTicket(trip(), "Pedro").includes(notify.UNLOCATED_DELIVERY_NOTE), "con punto no se dice nada");
+  });
+
   it("ya no habla de recoger", () => {
     const text = notify.deliveryTicket(trip());
     assert.ok(!text.includes("Recoge en"));
     assert.ok(!text.includes("Calle 5 # 38-10"));
     assert.ok(!text.includes("3.45,-76.53"));
-  });
-
-  it("sin coordenadas busca solo por la calle: la torre y el apto confunden la búsqueda", () => {
-    const text = notify.deliveryTicket(trip({ deliveryLocation: null }));
-    const waze = text.split(/\r?\n/).find((line) => line.includes("waze.com")) ?? "";
-    assert.ok(waze.includes(`https://waze.com/ul?q=${encodeURIComponent("Calle 10 # 5-20, Cali")}&navigate=yes`));
-    assert.ok(!waze.includes("Torre") && !waze.includes("apto"), "el enlace lleva solo la calle");
   });
 
   it("el cliente puede tener solo nombre, solo teléfono o ninguno", () => {

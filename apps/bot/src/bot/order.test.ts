@@ -66,9 +66,11 @@ const PRICE_FAR = 8_000;
 
 type Order = typeof import("./order");
 type Advisor = typeof import("./advisor");
+type Status = typeof import("./status");
 type Turns = typeof import("./turns");
 let order: Order;
 let advisor: Advisor;
+let status: Status;
 let turns: Turns;
 
 before(async () => {
@@ -141,6 +143,7 @@ before(async () => {
 
   order = await import("./order");
   advisor = await import("./advisor");
+  status = await import("./status");
   turns = await import("./turns");
 });
 
@@ -1574,6 +1577,54 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
   });
 
+  describe("pedido confirmado que sigue sin moto (reporte del A-68)", () => {
+    const pending = async (c: ReturnType<typeof chat>, minutesAgo: number, readyInMinutes: number) => {
+      const trip = await placeOrder(c);
+      const now = Date.now();
+      await db
+        .update(schema.trips)
+        .set({ createdAt: new Date(now - minutesAgo * 60_000), readyAt: new Date(now + readyInMinutes * 60_000) })
+        .where(eq(schema.trips.id, trip.id));
+      return trip;
+    };
+
+    it("a tiempo: «ya estamos buscando el domiciliario», sin prometer 10-15 minutos ni pasar a la central", async () => {
+      await registered();
+      const c = chat();
+      const trip = await pending(c, 2, 20);
+      await c.say("ya viene?", understood([], { query: "estado" }));
+      assert.equal(c.reply, `✅ ${trip.code}: confirmado, ya estamos buscando el domiciliario 🛵`);
+      await assertNotEscalated(c);
+    });
+
+    it("pasada su hora (la misma de la alerta al celular): además del estado, pasa a la central para que lo asigne", async () => {
+      await registered();
+      const c = chat();
+      const trip = await pending(c, 15, 0);
+      await c.say("Ya viene por el domicilio?", understood([], { query: "estado" }));
+      assert.equal(c.reply, `✅ ${trip.code}: confirmado, ya estamos buscando el domiciliario 🛵 ${status.UNASSIGNED_ACK}`);
+      await assertEscalated(c, status.unassignedReason([trip.code]), "cleared");
+    });
+
+    it("«Demora el A-68?» es un reclamo: pasa a la central aunque el modelo no lo marque", async () => {
+      await registered();
+      const c = chat();
+      const trip = await pending(c, 2, 20);
+      await c.say(`Demora el ${trip.code}?`, understood([]));
+      assert.match(c.reply, /Ya le aviso a la central/);
+      await assertEscalated(c, `Reclama demora: el domiciliario del ${trip.code} no ha llegado. Llámalo y confírmale al restaurante.`, "cleared");
+    });
+
+    it("«Pedido A-68» solo, sin más: responde en qué va, no pide una dirección", async () => {
+      await registered();
+      const c = chat();
+      const trip = await pending(c, 2, 20);
+      await c.say(`Pedido ${trip.code.toLowerCase()}`, understood([]));
+      assert.equal(c.reply, `✅ ${trip.code}: confirmado, ya estamos buscando el domiciliario 🛵`);
+      await assertNotEscalated(c);
+    });
+  });
+
   describe("casos del simulacro: cobertura, correcciones, datos que faltan y tickets", () => {
     it("«¿llegan a Jamundí?»: sí llegamos y pide la dirección, sin preguntarle a la central ni ubicar nada", async () => {
       await registered();
@@ -1783,6 +1834,23 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("En 20 minutos sale, gracias", understood([complete({ direccionEntrega: "Carrera 83C #14A-121, El Ingenio", detalleDireccion: "Edificio blanco apto 402", listoEnMinutos: 20 })]));
       assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
       assert.match(c.reply, /\$ ?8\.000/, "el precio del asesor se conserva");
+    });
+
+    it("dirección que el mapa no ubica y la central aprueba: pedido normal sin punto, y al confirmar se le dice al restaurante", async () => {
+      await registered();
+      geocodes.set("Callejón Los Robles 103", { kind: "not_found" });
+      const c = chat();
+      await c.say("Callejón Los Robles 103", understood([complete({ direccionEntrega: "Callejón Los Robles 103" })]));
+      await assertEscalated(c, /^Consulta de dirección:/, "kept");
+      await advisor.answerAdvisorQuery((await c.conversation()).id, [{ indice: 0, valida: true, precio: 6_000 }]);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [trip] = await allTrips();
+      assert.equal(trip.deliveryLocation, null);
+      assert.equal(trip.deliveryFee, 6_000);
+      assert.ok(
+        outbox.some((m) => plain(m.text).includes("no aparece en el mapa: el domiciliario va con la dirección tal cual la escribiste")),
+        "el restaurante sabe que va con la dirección escrita",
+      );
     });
 
     it("caso 4: varias solicitudes simultáneas: «5 cada uno» y «sí, ya están los 2» no se leen como una sola entrega", async () => {
