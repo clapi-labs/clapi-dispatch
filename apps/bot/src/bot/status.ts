@@ -167,7 +167,7 @@ export function confirmedText(code: string, estimate: PickupEstimate, courierNam
   const price = fee ? ` · ${fee}` : "";
   const who = courierName ? `Va ${courierName}. ` : "";
   const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
-  return `✅ Servicio motorizado confirmado para el pedido ${code}${price}.\n\n🛵 ${who}${pickupEtaText(estimate)}${note}\n\n${COURIER_CONTACT_NOTE}`;
+  return `Listo, servicio confirmado ✅\nPedido ${code}${price}\n\n🛵 ${who}${pickupEtaText(estimate)}${note}\n\n${COURIER_CONTACT_NOTE}`;
 }
 
 /** La entrega no tiene punto en el mapa (la central aprobó la dirección escrita). */

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  ADDRESS_ASKS,
+  HELP_ASKS,
   SALUTATIONS,
-  askAddressText,
+  asksHowItWorks,
   asksWhoIAm,
   dayGreeting,
   firstOfDay,
+  helpText,
   isBareGreeting,
   isBareThanks,
   onlyAsksWhoIAm,
@@ -22,25 +23,25 @@ const cali = (iso: string) => new Date(`${iso}-05:00`);
 describe("dayGreeting: según la hora de Cali", () => {
   it("de 00:00 a 11:59, buenos días", () => {
     for (const at of ["2026-11-20T00:00:00", "2026-11-20T06:30:00", "2026-11-20T11:59:59"]) {
-      assert.equal(dayGreeting(cali(at)), "¡Buenos días! Gracias por confiar en Express Cali 🙌", at);
+      assert.equal(dayGreeting(cali(at)), "Buenos días", at);
     }
   });
 
   it("de 12:00 a 18:59, buenas tardes", () => {
     for (const at of ["2026-11-20T12:00:00", "2026-11-20T15:00:00", "2026-11-20T18:59:59"]) {
-      assert.equal(dayGreeting(cali(at)), "¡Buenas tardes! Gracias por confiar en Express Cali 🙌", at);
+      assert.equal(dayGreeting(cali(at)), "Buenas tardes", at);
     }
   });
 
   it("de 19:00 a 23:59, buenas noches", () => {
     for (const at of ["2026-11-20T19:00:00", "2026-11-20T23:59:59"]) {
-      assert.equal(dayGreeting(cali(at)), "¡Buenas noches! Gracias por confiar en Express Cali 🙌", at);
+      assert.equal(dayGreeting(cali(at)), "Buenas noches", at);
     }
   });
 
   it("usa la hora de Cali, no la del servidor (UTC)", () => {
     // 02:00 UTC del 21 son las 21:00 del 20 en Cali.
-    assert.match(dayGreeting(new Date("2026-11-21T02:00:00Z")), /^¡Buenas noches!/);
+    assert.match(dayGreeting(new Date("2026-11-21T02:00:00Z")), /^Buenas noches/);
   });
 });
 
@@ -116,20 +117,35 @@ describe("withGreeting", () => {
   });
 });
 
-describe("salutation y askAddressText: saludos según la hora, sin nombre, alternando", () => {
+describe("salutation y helpText: saludos según la hora, sin nombre ni «¡!», alternando", () => {
   const at = (iso: string) => new Date(`2026-11-29T${iso}-05:00`);
-  it("de mañana, de tarde y de noche, su saludo", () => {
+  it("de mañana, de tarde y de noche, su saludo, sin signos de exclamación", () => {
     assert.ok((SALUTATIONS.dia as readonly string[]).includes(salutation(at("08:00:00"), 1)));
     assert.ok((SALUTATIONS.tarde as readonly string[]).includes(salutation(at("15:00:00"), 1)));
     assert.ok((SALUTATIONS.noche as readonly string[]).includes(salutation(at("21:30:00"), 1)));
+    for (const list of Object.values(SALUTATIONS)) for (const t of list) assert.doesNotMatch(t, /[¡!]/);
   });
   it("cambia de un minuto al siguiente y es la misma en el mismo minuto", () => {
-    const seen = new Set([0, 1, 2].map((m) => askAddressText(at(`21:3${m}:00`), 7)));
+    const seen = new Set([0, 1, 2].map((m) => helpText(at(`21:3${m}:00`), 7)));
     assert.ok(seen.size > 1, [...seen].join(" | "));
-    assert.equal(askAddressText(at("21:30:05"), 7), askAddressText(at("21:30:50"), 7));
+    assert.equal(helpText(at("21:30:05"), 7), helpText(at("21:30:50"), 7));
   });
-  it("con el saludo del día encima, solo la pregunta", () => {
-    assert.ok((ADDRESS_ASKS as readonly string[]).includes(askAddressText(at("21:30:00"), 7, { greeted: true })));
+  it("«Buenas noches, ¿en qué te puedo ayudar?»; con el saludo del día encima, solo la pregunta", () => {
+    assert.match(helpText(at("21:30:00"), 7), /^(Hola, )?[Bb]uenas noches, ¿en qué te/);
+    assert.ok(HELP_ASKS.map((a) => a.charAt(0).toUpperCase() + a.slice(1)).includes(helpText(at("21:30:00"), 7, { greeted: true })));
+  });
+  it("la bienvenida solo la primera vez", () => {
+    assert.equal(dayGreeting(at("21:30:00"), { firstEver: true }), "Buenas noches, bienvenido a Express Cali");
+    assert.equal(dayGreeting(at("21:30:00")), "Buenas noches");
+  });
+});
+
+describe("asksHowItWorks: pregunta cómo se pide", () => {
+  it("sí", () => {
+    for (const t of ["¿cómo hago un pedido?", "Hola, como pido un domicilio", "cómo funciona?", "qué datos te mando?", "como se hace el pedido"]) assert.equal(asksHowItWorks(t), true, t);
+  });
+  it("no", () => {
+    for (const t of ["necesito un domi", "hola buenas noches", "cómo va el pedido A-12?", "cuánto vale"]) assert.equal(asksHowItWorks(t), false, t);
   });
 });
 

@@ -277,7 +277,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const { trip: t } = await assignedTrip(w, { deliveryFee: 5_000 });
       await notify.notifyAssigned(t.id, { atConfirmation: true });
       const text = plain(toRestaurant(w)[0].text);
-      assert.match(text, new RegExp(`✅ Servicio motorizado confirmado para el pedido ${t.code} · \\$ 5\\.000\\.`));
+      assert.match(text, new RegExp(`^Listo, servicio confirmado ✅\\s+Pedido ${t.code} · \\$ 5\\.000\\s`));
       assert.match(text, /Va Pedro Gómez\./);
     });
 
