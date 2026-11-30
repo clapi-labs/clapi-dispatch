@@ -70,6 +70,11 @@ const STANDARD_MAX_MIN = 15;
  *  llegar. Es un tranquilizador, no una promesa exacta. */
 const BUSY_FLEET_MIN = 20;
 
+/** Sin moto todavía: con la comida lista en al menos esto, se promete «para
+ *  cuando esté lista» (es lo que busca el engine); con menos, el tiempo de
+ *  siempre («10 - 15 minutos»). */
+const NO_COURIER_READY_MIN = 10;
+
 /** Las calles reales son más largas que la línea recta. */
 const ROAD_FACTOR = 1.4;
 
@@ -112,11 +117,22 @@ export function estimatePickup(opts: {
   readyAt: Date | null;
   pickup: Point | null;
   courier?: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null;
+  /** Todavía no hay moto: el engine la manda para que llegue cuando la comida
+   *  esté lista (o la asigna la central). Esperar es a propósito, no una
+   *  demora: no hay moto que medir, así que no se inventa una razón ni se
+   *  piden disculpas. */
+  noCourierYet?: boolean;
   now?: Date;
 }): PickupEstimate {
   const now = opts.now ?? new Date();
   const margin = trafficMargin(now);
   const readyIn = opts.readyAt ? Math.max(0, Math.ceil((opts.readyAt.getTime() - now.getTime()) / 60_000)) : 0;
+
+  if (opts.noCourierYet) {
+    // La comida tarda lo suficiente para que la moto llegue a tiempo: «para cuando esté lista».
+    if (readyIn >= NO_COURIER_READY_MIN) return { minutes: readyIn, reason: "food" };
+    return { minutes: STANDARD_MAX_MIN, reason: "standard" };
+  }
 
   let travel: number;
   let slow: PickupEstimate["reason"];

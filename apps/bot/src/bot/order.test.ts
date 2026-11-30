@@ -1844,6 +1844,18 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.match(c.reply, /\$ ?8\.000/, "el precio del asesor se conserva");
     });
 
+    it("confirmado en hora pico sin moto todavía (caso A-69): «para cuando esté lista», sin disculpas ni razones inventadas", async () => {
+      await registered();
+      const c = chat();
+      // 12:10 en Cali, comida lista en 10 minutos: el engine espera para despachar.
+      const PEAK = new Date("2026-11-30T17:10:00Z");
+      await c.say("domi", understood([complete({ listoEnMinutos: 10 })]), { at: PEAK });
+      await c.press(order.CONFIRM_BUTTON_ID, { at: PEAK });
+      const confirmation = outbox.map((m) => plain(m.text)).find((t) => t.startsWith("Listo, servicio confirmado")) ?? "";
+      assert.match(confirmation, /El domiciliario estará ahí para cuando esté lista \(en \d+ min\)\./, confirmation);
+      assert.doesNotMatch(confirmation, /Disculpa|otro sector|ocupad|terminando otros servicios/);
+    });
+
     it("dirección que el mapa no ubica y la central aprueba: pedido normal sin punto, y al confirmar se le dice al restaurante", async () => {
       await registered();
       geocodes.set("Callejón Los Robles 103", { kind: "not_found" });

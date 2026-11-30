@@ -46,7 +46,6 @@ import {
   cancelTrip,
   db,
   getBotConfig,
-  getEngineConfig,
   getServiceHours,
   hoursFor,
   linkRestaurantPhone,
@@ -1190,14 +1189,14 @@ async function respond(ctx: Context) {
     // libre o no: la espera por eficiencia del despacho no es suya. Con moto
     // ya, un solo mensaje con quién va; sin moto, la confirmación sale ya
     // y quién va llega después (notifyAssigned).
-    const engineLeads = (await getEngineConfig()).mode === "auto";
     if (await dispatchTrip(trip.id)) {
       await notifyAssigned(trip.id, { atConfirmation: true });
     } else {
-      // Con el engine, esperar es a propósito (que la moto llegue justo cuando
-      // la comida esté lista), no una demora por la que pedir disculpas.
-      const courier = engineLeads ? { lat: null, lng: null, locationUpdatedAt: null } : null;
-      const estimate = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, courier });
+      // Sin moto todavía: el engine espera a propósito (que la moto llegue
+      // justo cuando la comida esté lista), o la asigna la central. No es una
+      // demora por la que pedir disculpas, y no hay moto de la cual decir que
+      // viene lejos.
+      const estimate = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, noCourierYet: true, now: message.timestamp });
       await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation }), {
         replyTo: trip.sourceWaMessageId,
         tripId: trip.id,
