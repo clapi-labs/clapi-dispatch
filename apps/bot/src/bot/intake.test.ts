@@ -277,6 +277,34 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       assert.equal(conversation.processedThroughMessageId, stored.filter((m) => m.role === "restaurant").at(-1)?.id, "quedó procesado hasta el último");
     });
 
+    it("lo que escribió con la central al frente no se cuela en el siguiente turno (el pedido nuevo no queda como de ayer)", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Encargo" });
+      await intake.handleIncoming(text(phone, "gracias"));
+      const paused = await conversationByPhone(phone);
+      assert.equal(paused.processedThroughMessageId, (await messagesOf(paused.id)).at(-1)?.id, "quedó atendido aunque el bot no respondió");
+
+      // La central termina y el chat vuelve al bot; al otro día llega un pedido.
+      await db.update(schema.conversations).set({ botPaused: false, escalationReason: null }).where(eq(schema.conversations.id, paused.id));
+      await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"], "el «gracias» viejo no entra");
+      const draft = (await conversationByPhone(phone)).draft as { actualizadoEn?: string } | null;
+      assert.ok(draft?.actualizadoEn && Date.now() - Date.parse(draft.actualizadoEn) < 60_000, "el borrador lleva la hora de hoy");
+    });
+
+    it("un mensaje viejo que quedó sin responder no entra en el turno de hoy", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const [conversation] = await db.insert(schema.conversations).values({ phone }).returning();
+      const yesterday = new Date(Date.now() - 20 * 60 * 60_000);
+      await db.insert(schema.messages).values({ conversationId: conversation.id, role: "restaurant", text: "Carrera 80 # 12-30", createdAt: yesterday, incoming: { kind: "text", text: "Carrera 80 # 12-30", replyTo: null } });
+      await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"]);
+      const after = await conversationByPhone(phone);
+      assert.equal(after.processedThroughMessageId, (await messagesOf(after.id)).filter((m) => m.role === "restaurant").at(-1)?.id);
+    });
+
     it("un número no registrado recibe un único aviso y pasa a la central sin gastar OpenAI", async () => {
       const stranger = "573009998877";
       const started = Date.now();

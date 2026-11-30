@@ -1,5 +1,5 @@
 import { ESCALATION_MESSAGE, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
-import { and, asc, eq, gt, isNull, lte, max } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, schema } from "@dispatch/shared/db";
 
@@ -136,7 +136,10 @@ export async function handleIncoming(incoming: IncomingMessage) {
   if ((await getBusinessState()).paused) {
     const parsedButton = message.kind === "button" ? parseCourierButton(message.buttonId) : null;
     const delivering = parsedButton !== null && parsedButton.kind !== "onboarding";
-    if (!(courier && delivering)) return;
+    if (!(courier && delivering)) {
+      if (!courier) await markHandled(conversation.id, messageId);
+      return;
+    }
   }
   if (courier) {
     await markRead(message.waMessageId);
@@ -144,13 +147,18 @@ export async function handleIncoming(incoming: IncomingMessage) {
   }
 
   // Con un asesor al frente, el bot no contesta nada: escuchar y callar.
-  // Tampoco marca leído: eso le toca al asesor.
-  if (conversation.botPaused) return;
+  // Tampoco marca leído: eso le toca al asesor. El mensaje queda atendido: al
+  // volver al bot no se cuela en el siguiente turno.
+  if (conversation.botPaused) {
+    await markHandled(conversation.id, messageId);
+    return;
+  }
 
   if (!(await findRestaurantByPhone(message.phone))) {
     const removed = await findRemovedCourier(message.phone);
     if (removed) await holdRemovedCourier(conversation.id, message.phone, removed.name);
     else await holdUnknownNumber(conversation.id, message.phone);
+    await markHandled(conversation.id, messageId);
     return;
   }
 
@@ -167,7 +175,7 @@ export async function handleIncoming(incoming: IncomingMessage) {
   await sleep(REPLY_DELAY_MS * (1 - TYPING_AT));
   if (!(await isLatest(conversation.id, messageId))) return;
 
-  const pending = await claimPending(conversation, messageId);
+  const pending = recentOnly(await claimPending(conversation, messageId));
   for (const turn of mergeTurns(pending, message, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
     // Se relee en cada turno: el anterior pudo cambiar el borrador o pausar el bot.
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversation.id));
@@ -175,6 +183,34 @@ export async function handleIncoming(incoming: IncomingMessage) {
     const restaurant = await findRestaurantByPhone(message.phone);
     await handleRestaurant({ conversation: fresh, message: turn, restaurant });
   }
+}
+
+/**
+ * Lo que el bot no va a responder (la central está al frente del chat, la
+ * agencia está en pausa, el número no es de un restaurante) queda atendido
+ * igual: si no, al volver al bot se juntaría con el siguiente mensaje del
+ * restaurante, horas después, con la hora del viejo (y el pedido nuevo
+ * quedaría como de ayer).
+ */
+async function markHandled(conversationId: number, messageId: number) {
+  await db
+    .update(schema.conversations)
+    .set({ processedThroughMessageId: sql`greatest(coalesce(${schema.conversations.processedThroughMessageId}, 0), ${messageId})` })
+    .where(eq(schema.conversations.id, conversationId));
+}
+
+/** Cuánto antes del último mensaje puede estar otro del mismo turno. Una
+ *  ráfaga dura segundos; lo que quedó pendiente de antes no es de este turno. */
+export const MAX_TURN_SPAN_MS = 15 * 60_000;
+
+/** Solo los mensajes de esta ráfaga: los que quedaron sin responder de antes
+ *  (de un chat que tuvo la central, o de antes de este arreglo) se descartan. */
+function recentOnly<R extends { createdAt: Date }>(rows: R[]): R[] {
+  const last = rows.at(-1);
+  if (!last) return rows;
+  const recent = rows.filter((r) => last.createdAt.getTime() - r.createdAt.getTime() <= MAX_TURN_SPAN_MS);
+  if (recent.length < rows.length) console.warn(`[bot] ${rows.length - recent.length} mensajes viejos sin responder no entran en el turno`);
+  return recent;
 }
 
 /** ¿Sigue siendo el último mensaje del restaurante en esta conversación? */
