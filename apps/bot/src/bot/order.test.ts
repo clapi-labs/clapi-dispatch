@@ -17,6 +17,12 @@ import {
 
 import type { IncomingMessage } from "@/services/whatsapp/types";
 
+import { ADDRESS_ASKS, DESTINATION_ASKS, SALUTATIONS, STILL_ON_ORDER } from "./greeting";
+
+/** Un saludo de la hora («¡Buenas tardes!»…) y una de las formas de `asks`, sin el nombre del restaurante. */
+const greetedAsk = (text: string, part: keyof typeof SALUTATIONS, asks: readonly string[]) =>
+  SALUTATIONS[part].some((s) => asks.some((a) => text === `${s} ${a}`));
+
 /**
  * La máquina de estados del restaurante (`order.ts`), de punta a punta y sin
  * red: lo que se simula es lo que sale del proceso (OpenAI, WhatsApp, Google y
@@ -832,8 +838,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("necesito un domi", understood([], { intent: "pedir" }));
-        // Ya lleva el saludo del día encima: no se repite el «¡Hola!».
-        assert.equal(c.reply, "Envíame la dirección de entrega y te cotizo 🛵");
+        // Ya lleva el saludo del día encima: no se repite el saludo.
+        assert.ok(ADDRESS_ASKS.includes(c.reply as (typeof ADDRESS_ASKS)[number]), c.reply);
         assert.equal((await c.conversation()).failedAttempts, 0);
       });
 
@@ -1903,7 +1909,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       await c.raw((head) => ({ ...head, kind: "text", text: "Hola, buenas." }));
-      assert.match(c.reply, /¿Para dónde necesitas el servicio hoy\?/);
+      assert.ok(DESTINATION_ASKS.some((a) => c.reply.endsWith(a)), c.reply);
       assert.equal(modelCalls.length, 0, "un saludo suelto no pasa por el modelo");
       assert.equal((await c.conversation()).failedAttempts, 0);
       await c.say("Calle 10 # 5-20\nConjunto Bosques apto 301\n3001234567\nMarta Ríos\nEn 10", understood([complete({ detalleDireccion: "Apto 301" })]));
@@ -2057,15 +2063,50 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       const r = await text(c, "Hola, buenas tardes 👋");
-      assert.deepEqual(raw(r.sent), [`${AFTERNOON}\n\n¿Para dónde necesitas el servicio hoy? 🛵`]);
+      assert.equal(raw(r.sent).length, 1);
+      assert.ok(DESTINATION_ASKS.some((a) => raw(r.sent)[0] === `${AFTERNOON}\n\n${a}`), raw(r.sent)[0]);
       assert.equal(modelCalls.length, 0);
       assert.equal((await c.conversation()).failedAttempts, 0);
       await assertNotEscalated(c);
-      // Otro «hola» el mismo día: sin saludo, y tampoco suma intentos.
+      // Otro «hola» el mismo día: sin el «Gracias por confiar», con un saludo de la hora y sin el nombre; tampoco suma intentos.
       const again = await text(c, "hola");
-      assert.deepEqual(raw(again.sent), ["¿Para dónde necesitas el servicio hoy? 🛵"]);
+      assert.ok(greetedAsk(raw(again.sent)[0], "tarde", DESTINATION_ASKS), raw(again.sent)[0]);
       assert.equal((await c.conversation()).failedAttempts, 0);
       await assertNotEscalated(c);
+    });
+
+    it("«Muchas gracias» después de confirmar no se responde ni pasa por el modelo (antes pedía una dirección nueva)", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      const before = outbox.length;
+      const calls = modelCalls.length;
+      for (const t of ["Muchas gracias", "ok 👍", "👍", "listo, gracias", "Gracias, buenas noches"]) await text(c, t);
+      assert.equal(outbox.length, before, "ningún mensaje");
+      assert.equal(modelCalls.length, calls, "ni una llamada al modelo");
+      await assertNotEscalated(c);
+    });
+
+    it("con un pedido a medio armar, un «gracias» puro se calla, pero «dale» sigue al modelo (puede ser confirmar)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("domi a la calle 10", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
+      const before = outbox.length;
+      await text(c, "gracias");
+      assert.equal(outbox.length, before);
+      const calls = modelCalls.length;
+      await c.say("dale", understood([]));
+      assert.equal(modelCalls.length, calls + 1);
+    });
+
+    it("pedir la dirección después del primer mensaje del día: saludo de la hora, sin el nombre del restaurante", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      await c.say("necesito un domi", understood([], { intent: "pedir" }));
+      const reply = raw(outbox.slice(-1))[0];
+      assert.ok(greetedAsk(reply, "tarde", ADDRESS_ASKS), reply);
+      assert.ok(!reply.includes("Pizza Nona"));
     });
 
     it("un «hola» con un pedido a medio armar no lo borra ni suma intentos", async () => {
@@ -2074,7 +2115,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("domi a la calle 10", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
       const before = await c.draft();
       const r = await text(c, "holaa");
-      assert.deepEqual(raw(r.sent), ["¡Hola! 🙌 Aquí sigo con tu pedido."]);
+      assert.ok(greetedAsk(raw(r.sent)[0], "tarde", STILL_ON_ORDER), raw(r.sent)[0]);
       assert.deepEqual(await c.draft(), before);
       assert.equal((await c.conversation()).failedAttempts, 0);
     });

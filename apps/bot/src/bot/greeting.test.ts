@@ -1,7 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm, startOfCaliDay, withGreeting } from "./greeting";
+import {
+  ADDRESS_ASKS,
+  SALUTATIONS,
+  askAddressText,
+  asksWhoIAm,
+  dayGreeting,
+  firstOfDay,
+  isBareGreeting,
+  isBareThanks,
+  onlyAsksWhoIAm,
+  salutation,
+  startOfCaliDay,
+  withGreeting,
+} from "./greeting";
 
 /** Una hora de Cali (UTC−5) como Date. */
 const cali = (iso: string) => new Date(`${iso}-05:00`);
@@ -100,5 +113,39 @@ describe("withGreeting", () => {
   it("el saludo va arriba, separado por una línea; sin saludo, el texto tal cual", () => {
     assert.equal(withGreeting("¡Hola!", "Texto"), "¡Hola!\n\nTexto");
     assert.equal(withGreeting(null, "Texto"), "Texto");
+  });
+});
+
+describe("salutation y askAddressText: saludos según la hora, sin nombre, alternando", () => {
+  const at = (iso: string) => new Date(`2026-11-29T${iso}-05:00`);
+  it("de mañana, de tarde y de noche, su saludo", () => {
+    assert.ok((SALUTATIONS.dia as readonly string[]).includes(salutation(at("08:00:00"), 1)));
+    assert.ok((SALUTATIONS.tarde as readonly string[]).includes(salutation(at("15:00:00"), 1)));
+    assert.ok((SALUTATIONS.noche as readonly string[]).includes(salutation(at("21:30:00"), 1)));
+  });
+  it("cambia de un minuto al siguiente y es la misma en el mismo minuto", () => {
+    const seen = new Set([0, 1, 2].map((m) => askAddressText(at(`21:3${m}:00`), 7)));
+    assert.ok(seen.size > 1, [...seen].join(" | "));
+    assert.equal(askAddressText(at("21:30:05"), 7), askAddressText(at("21:30:50"), 7));
+  });
+  it("con el saludo del día encima, solo la pregunta", () => {
+    assert.ok((ADDRESS_ASKS as readonly string[]).includes(askAddressText(at("21:30:00"), 7, { greeted: true })));
+  });
+});
+
+describe("isBareThanks: un gracias o un ok que no pide nada", () => {
+  it("se calla", () => {
+    for (const t of ["gracias", "Muchas gracias!!", "mil gracias 🙏", "ok", "Ok 👍", "👍", "🙏🙏", "dale gracias", "listo, gracias", "perfecto", "de acuerdo", "Gracias, buenas noches", "graciaaas"]) {
+      assert.equal(isBareThanks(t), true, t);
+    }
+  });
+  it("no se calla si trae algo más, o si «listo» va solo (la comida ya está)", () => {
+    for (const t of ["gracias, otro a la calle 10", "ok el cliente es Marta 3001234567", "listo", "ya está listo", "gracias por el domi, ¿cuánto fue?", "", "  "]) {
+      assert.equal(isBareThanks(t), false, t);
+    }
+  });
+  it("con un pedido a medio armar, solo agradecer: «dale», «ok» o un 👍 pueden ser confirmar", () => {
+    assert.equal(isBareThanks("muchas gracias", { strict: true }), true);
+    for (const t of ["dale", "ok", "👍", "listo gracias", "perfecto gracias"]) assert.equal(isBareThanks(t, { strict: true }), false, t);
   });
 });

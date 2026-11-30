@@ -62,7 +62,19 @@ import {
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText, unitZoneAt } from "@/bot/coverage";
-import { ASK_DESTINATION, IDENTITY_QUESTION, IDENTITY_TEXT, asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm } from "@/bot/greeting";
+import {
+  IDENTITY_QUESTION,
+  IDENTITY_TEXT,
+  askAddressText,
+  askDestinationText,
+  asksWhoIAm,
+  dayGreeting,
+  firstOfDay,
+  isBareGreeting,
+  isBareThanks,
+  onlyAsksWhoIAm,
+  stillOnOrderText,
+} from "@/bot/greeting";
 import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
@@ -609,9 +621,16 @@ async function respond(ctx: Context) {
       return;
     }
     const midOrder = known.entregas.some((d) => d.direccionEntrega);
-    await say(conversation.id, message.phone, midOrder ? "¡Hola! 🙌 Aquí sigo con tu pedido." : ASK_DESTINATION);
+    const greeted = greetingPending(conversation.id);
+    await say(conversation.id, message.phone, midOrder ? stillOnOrderText(now, conversation.id, { greeted }) : askDestinationText(now, conversation.id, { greeted }));
     return;
   }
+
+  // «Gracias», «muchas gracias», «ok 👍»: no pide nada. No se responde (cada
+  // mensaje cuesta y no aporta) ni pasa por el modelo. Con un pedido a medio
+  // armar, solo un agradecimiento puro: «dale» u «ok» pueden ser confirmar, y
+  // eso lo lee el modelo. Si se le preguntó quién es, se le escucha.
+  if (onlyText && !known.preguntaIdentidad && isBareThanks(text, { strict: known.entregas.length > 0 })) return;
 
   // «¿Quién eres?», «¿eres un bot?»: se presenta, solo si lo preguntan. Si el
   // mensaje además trae un pedido, el pedido sigue normal después.
@@ -930,11 +949,9 @@ async function respond(ctx: Context) {
   const deliveries = draft.entregas.filter((d) => d.direccionEntrega);
   if (!deliveries.length) {
     if (!progressed && countFields(known) <= (restaurant ? 1 : 0) && conversation.failedAttempts === 0) {
-      const name = restaurant ? `, ${restaurant.name}` : "";
       await save(ctx, draft);
-      // Con el saludo del día encima, un segundo «¡Hola!» sobra.
-      const ask = greetingPending(conversation.id) ? "Envíame la dirección de entrega y te cotizo 🛵" : `¡Hola${name}! 🛵 Envíame la dirección de entrega y te cotizo.`;
-      await say(conversation.id, message.phone, ask);
+      // Con el saludo del día encima, un segundo saludo sobra.
+      await say(conversation.id, message.phone, askAddressText(now, conversation.id, { greeted: greetingPending(conversation.id) }));
       return;
     }
     if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de entrega.`)) {
