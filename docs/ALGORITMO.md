@@ -170,6 +170,8 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`.
 
+**Entrega sin punto en el mapa** (la central aprobó la dirección escrita): el bot la manda como un pedido más, pero con `multipedido: false` y el `cliente` en el restaurante (`buildEvaluarRequest` en `apps/bot/src/dispatch/engine-request.ts`). Solo cuenta llegar a recoger, y solo la toma una moto libre. Una moto que lleva una de estas no se manda en las siguientes evaluaciones hasta entregarla: sin destino no se le puede calcular la ruta.
+
 Si pesó un pendiente, la `explicacion` lo dice al final: «…; recoge donde tiene un pendiente y paga en la misma vuelta (+8)» o «…; el regreso del datáfono se aplaza por demanda alta». Si la ganadora es admin, también: «Servicio asignado a 17 por prioridad admin (…); es admin (+3.5)» cuando eso la definió, o solo «…; es admin (+3.5)» si ganó por otro factor. Se ve en el mapa del simulador y queda en `engine_evaluations.response`.
 
 ### Administradores

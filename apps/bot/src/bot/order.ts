@@ -793,6 +793,21 @@ async function respond(ctx: Context) {
       await applyTripUpdate(updateCtx, quoted, update);
       return;
     }
+    // «Pedido A-68», «el A-68?»: nombra un pedido ya creado y no trae nada
+    // más (ni datos, ni un pedido nuevo). Es preguntar en qué va, aunque el
+    // modelo no lo marque como consulta; no se le pide una dirección.
+    const onlyNamesTrip =
+      !!quoted &&
+      !extraction.intent &&
+      !extraction.confirms &&
+      !images.length &&
+      !pins.length &&
+      !buttons.length &&
+      countFields(mergeTripFields(before, extraction.fields)) === countFields(before);
+    if (onlyNamesTrip) {
+      await answerStatus(conversation, message.phone, quoted);
+      return;
+    }
     if (!quoted && update && !newAddress && before.entregas.length === 0 && !pins.length && (await routeTripUpdate(updateCtx, update, known))) return;
 
     // ¿Solo pregunta el precio o pide el servicio? Preguntar si llegan a una
@@ -1135,7 +1150,7 @@ async function respond(ctx: Context) {
       // la comida esté lista), no una demora por la que pedir disculpas.
       const courier = engineLeads ? { lat: null, lng: null, locationUpdatedAt: null } : null;
       const estimate = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, courier });
-      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee)), {
+      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation }), {
         replyTo: trip.sourceWaMessageId,
         tripId: trip.id,
       });

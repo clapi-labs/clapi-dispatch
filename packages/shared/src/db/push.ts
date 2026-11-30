@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
@@ -16,6 +16,8 @@ import {
   pushTopic,
   TAKEOVER_REASON,
   tripBlockage,
+  unassignedAlertAt,
+  unassignedMessage,
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
@@ -45,8 +47,9 @@ import {
  * Alertas al celular (docs/INTERVENCION-MANUAL.md, «Alertas al celular»).
  *
  * Solo avisa lo que necesita a la central (bloqueos reales y emergencias), no
- * la operación normal: una moto asignada, un pedido que espera moto o un «Voy
- * en camino» sin tocar se ven en el tablero y no suenan en el celular.
+ * la operación normal: una moto asignada, un pedido que espera moto (mientras
+ * está a tiempo) o un «Voy en camino» sin tocar se ven en el tablero y no
+ * suenan en el celular.
  * Naranja (`attention`) pide atención; rojo (`critical`) es una emergencia o un
  * bloqueo grave en la calle. Con el portal cerrado eso lo vigila
  * el tick del bot (`runPushAlerts`, cada 5 s): cada fuente de abajo dice qué
@@ -218,6 +221,35 @@ function tripBlockages(kind: TripBlockage["kind"], build: (row: TripAlertRow) =>
   };
 }
 
+/**
+ * Un pedido confirmado sigue sin domiciliario pasada su hora
+ * (`unassignedAlertAt`): sin motos libres, una entrega sin punto que nadie
+ * libre puede tomar, el engine caído o en manual. Antes solo se veía en el
+ * tablero; si nadie lo miraba, el pedido se quedaba quieto.
+ */
+const unassigned: AlertSource<{ id: number; code: string; restaurant: string; deliveryAddress: string; at: Date }> = {
+  kind: "trip_unassigned",
+  current: async () => {
+    const [config, rows] = await Promise.all([
+      getBotConfig(),
+      db
+        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt })
+        .from(trips)
+        .leftJoin(assignments, eq(assignments.tripId, trips.id))
+        // Un encargo lo asigna siempre la central: no es un pedido olvidado.
+        .where(and(eq(trips.status, "pending"), eq(trips.kind, "delivery"), isNull(assignments.tripId))),
+    ]);
+    const now = Date.now();
+    return rows.flatMap((r) => {
+      const at = unassignedAlertAt(r, config.unassignedAlertMinutes);
+      return at.getTime() > now ? [] : [{ id: r.id, code: r.code, restaurant: r.restaurant, deliveryAddress: r.deliveryAddress, at }];
+    });
+  },
+  ref: (t) => t.id,
+  at: (t) => t.at,
+  message: unassignedMessage,
+};
+
 const customerNoAnswer = tripBlockages("customer_no_answer", (t) => customerNoAnswerMessage({ ...t, at: t.blockage.at }));
 const pickupLate = tripBlockages("pickup_late", (t) => pickupLateMessage({ ...t, at: t.blockage.at }));
 const deliveryLate = tripBlockages("delivery_late", (t) => deliveryStalledMessage({ ...t, returning: false, at: t.blockage.at }));
@@ -332,6 +364,7 @@ export const ALERT_SOURCES: AlertSource<any>[] = [
   diskFull,
   chatHelp,
   courierEmergency,
+  unassigned,
   customerNoAnswer,
   pickupLate,
   deliveryLate,

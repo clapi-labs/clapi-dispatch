@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 
-import { db, schema } from "@dispatch/shared/db";
-import { estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, type TripPhase } from "@dispatch/shared";
+import { db, getBotConfig, schema } from "@dispatch/shared/db";
+import { estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
@@ -163,11 +163,15 @@ export const COURIER_CONTACT_NOTE = "Si necesitas algo del domiciliario, escríb
  * eficiencia del despacho no es suya. Solo el nombre del domiciliario,
  * nunca su número.
  */
-export function confirmedText(code: string, estimate: PickupEstimate, courierName?: string | null, fee?: string): string {
+export function confirmedText(code: string, estimate: PickupEstimate, courierName?: string | null, fee?: string, { unlocated = false } = {}): string {
   const price = fee ? ` · ${fee}` : "";
   const who = courierName ? `Va ${courierName}. ` : "";
-  return `✅ Servicio motorizado confirmado para el pedido ${code}${price}.\n\n🛵 ${who}${pickupEtaText(estimate)}\n\n${COURIER_CONTACT_NOTE}`;
+  const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
+  return `✅ Servicio motorizado confirmado para el pedido ${code}${price}.\n\n🛵 ${who}${pickupEtaText(estimate)}${note}\n\n${COURIER_CONTACT_NOTE}`;
 }
+
+/** La entrega no tiene punto en el mapa (la central aprobó la dirección escrita). */
+export const UNLOCATED_RESTAURANT_NOTE = "📍 Esa dirección no aparece en el mapa: el domiciliario va con la dirección tal cual la escribiste.";
 
 /** La moto se asignó después de confirmar: solo quién va. */
 export function courierAssignedText(code: string, courierName: string): string {
@@ -224,7 +228,7 @@ function onTheWayText(row: Row, where: string, courier: string, now = new Date()
  * si la moto todavía no ha recogido, pasa a la central para que la llame.
  */
 const DELAY_COMPLAINT =
-  /\b(?:no (?:ha )?llega(?:do)?|aun no llega|todavia no llega|no (?:ha )?venido|no viene|no vienen|no ha recogido|no lo han recogido|no han venido|no ha ido|no (?:ha )?pasado|no aparece|ya se demoro|se demoro mucho|se ha demorado|se esta demorando mucho|esta muy demorad[oa]|demorad[oa]sim[oa]|tarda(?:ndo)? mucho|se demora mucho|lleva(?:mos)? mucho|hace rato|mucho tiempo|que paso con (?:el )?(?:domi|domiciliario|moto|motorizado|pedido))\b/;
+  /\b(?:no (?:ha )?llega(?:do)?|aun no llega|todavia no llega|no (?:ha )?venido|no viene|no vienen|no ha recogido|no lo han recogido|no han venido|no ha ido|no (?:ha )?pasado|no aparece|ya se demoro|se demoro mucho|se ha demorado|se esta demorando mucho|esta muy demorad[oa]|demorad[oa]sim[oa]|tarda(?:ndo)? mucho|se demora mucho|lleva(?:mos)? mucho|hace rato|mucho tiempo|que paso con (?:el )?(?:domi|domiciliario|moto|motorizado|pedido)|demora (?:el|la) (?:domi|domiciliario|moto|motorizado|servicio|[a-z] ?\d{1,4})|^y (?:el|la) (?:domi|domiciliario|moto|motorizado)|donde (?:esta|va|viene) (?:el|la) (?:domi|domiciliario|moto|motorizado))\b/;
 
 export function looksLikeDelayComplaint(raw: string | null | undefined): boolean {
   if (!raw?.trim()) return false;
@@ -234,7 +238,7 @@ export function looksLikeDelayComplaint(raw: string | null | undefined): boolean
     .replace(/\p{M}/gu, "")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ");
-  return DELAY_COMPLAINT.test(text);
+  return DELAY_COMPLAINT.test(text.trim());
 }
 
 /** El motivo del chat que pasa a la central por un reclamo de demora. */
@@ -243,6 +247,13 @@ export function delayComplaintReason(codes: string[]): string {
 }
 
 export const DELAY_COMPLAINT_ACK = "Ya le aviso a la central para que lo llame y te confirmamos 🙏";
+
+/** Pregunta por un pedido que ya debería tener moto y no la tiene. */
+export function unassignedReason(codes: string[]): string {
+  return `Pregunta por ${codes.length === 1 ? `el ${codes[0]}` : codes.join(", ")}: sigue sin domiciliario. Asígnalo en Viajes y confírmale al restaurante.`;
+}
+
+export const UNASSIGNED_ACK = "Ya le aviso a la central para que te asigne el domiciliario y te confirmamos 🙏";
 
 /** Una línea por pedido: dónde va y quién lo lleva (solo el nombre). */
 function describe(row: Row, withAddress: boolean) {
@@ -258,7 +269,8 @@ function describe(row: Row, withAddress: boolean) {
   }
   switch (trip.status) {
     case "pending":
-      return `✅ ${trip.code}${where}: confirmado, el domiciliario estará ahí en ${PICKUP_WINDOW}.`;
+      // Sin moto todavía: no se promete un tiempo que nadie va a cumplir.
+      return `✅ ${trip.code}${where}: confirmado, ya estamos buscando el domiciliario 🛵`;
     case "assigned":
     case "en_route":
       return onTheWayText(row, where, courier);
@@ -281,9 +293,18 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
   // Un reclamo por demora de un pedido que la moto todavía no ha recogido (o
   // que sigue sin moto): además del estado, la central lo revisa.
   const late = opts.complaint ? rows.filter((r) => r.trip.status === "pending" || ((r.trip.status === "assigned" || r.trip.status === "en_route") && (isBeforePickup(phaseOf(r)) || phaseOf(r) === "at_pickup"))) : [];
-  const ack = late.length ? DELAY_COMPLAINT_ACK : null;
+  // Sin reclamo, igual: un pedido que ya debería tener moto (la misma hora de
+  // la alerta al celular) y no la tiene pasa a la central.
+  const { unassignedAlertMinutes } = await getBotConfig();
+  const now = Date.now();
+  const overdue = opts.complaint
+    ? []
+    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt(r.trip, unassignedAlertMinutes).getTime() <= now);
+  const ack = late.length ? DELAY_COMPLAINT_ACK : overdue.length ? UNASSIGNED_ACK : null;
   if (late.length) {
     await updateConversation(conversation.id, { botPaused: true, escalationReason: delayComplaintReason(late.map((r) => r.trip.code)), failedAttempts: 0 });
+  } else if (overdue.length) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: unassignedReason(overdue.map((r) => r.trip.code)), failedAttempts: 0 });
   }
 
   if (rows.length === 1) {

@@ -69,6 +69,9 @@ export type Trip = {
   dispatchNote?: string | null;
   dispatchAt?: string | null;
   pickupLocation?: { lat: number; lng: number } | null;
+  /** Nulo: la entrega no tiene punto en el mapa (la central aprobó la
+   *  dirección escrita). Se asigna igual, sin Waze ni GPS en la entrega. */
+  deliveryLocation?: { lat: number; lng: number } | null;
   /** La cancelación: cuándo, por qué y lo que se cobró (nulo si no se cobró). */
   cancelledAt?: string | null;
   cancelReason?: string | null;

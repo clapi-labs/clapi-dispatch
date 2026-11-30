@@ -210,6 +210,31 @@ export function tripBlockage(t: TripBlockageInput, c: TripBlockageConfig): TripB
   return { kind: "pickup_late", at: new Date(base + minutes(c.pickupLateMinutes)) };
 }
 
+/**
+ * Desde cuándo un pedido confirmado sin moto es un problema. El engine asigna
+ * cerca de la hora de listo (espera a propósito), así que un pedido para dentro
+ * de 40 minutos sin moto es normal: cuenta `minutes` antes de que la comida
+ * esté lista, y nunca antes de `minutes` después de crearlo.
+ */
+export function unassignedAlertAt(trip: { createdAt: Stamp; readyAt?: Stamp }, minutesBefore: number): Date {
+  const created = time(trip.createdAt) ?? 0;
+  const ready = time(trip.readyAt) ?? created;
+  return new Date(Math.max(created + minutes(minutesBefore), ready - minutes(minutesBefore)));
+}
+
+/** Un pedido confirmado sigue sin domiciliario (cualquiera sea la causa: sin
+ *  motos libres, sin punto en el mapa y nadie libre, una falla del engine). */
+export function unassignedMessage(trip: { id: number; code: string; restaurant: string; deliveryAddress: string; at: Date }): PushMessage {
+  return {
+    severity: "critical",
+    title: `${SEVERITY_PREFIX.critical} Sin domiciliario · ${trip.code}`,
+    body: clip(`${trip.restaurant} → ${trip.deliveryAddress}. Asígnalo en Viajes.`),
+    url: `/viajes#pedido=${trip.id}`,
+    tag: `pedido-${trip.id}`,
+    at: trip.at.getTime(),
+  };
+}
+
 /** Un datáfono lleva demasiado afuera desde que se entregó su pedido
  *  (pendientes de regreso). Solo avisa la demora: no cambia la asignación. */
 export function datafonoLateMessage(debt: { id: number; courierName: string; restaurant: string; tripCode: string | null; minutes: number; at: Date }): PushMessage {

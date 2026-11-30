@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  unassignedAlertAt,
   ALERT_FRESH_MS,
   chatHelpMessage,
   datafonoLateMessage,
@@ -233,5 +234,19 @@ describe("datafonoLateMessage", () => {
   it("sin pedido, sin código", () => {
     const m = datafonoLateMessage({ id: 8, courierName: "Carlos", restaurant: "Donde Lucho", tripCode: null, minutes: 5, at: AT });
     assert.equal(m.body, "Carlos lo tiene hace más de 5 min.");
+  });
+});
+
+describe("unassignedAlertAt: desde cuándo un pedido sin moto es un problema", () => {
+  const at = (iso: string) => new Date(`2026-11-29T${iso}:00-05:00`);
+  it("comida para dentro de 15 min: 5 min antes de que esté lista", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: at("22:24") }, 5), at("22:19"));
+  });
+  it("comida lista ya, o sin hora de listo: 5 min después de crearlo", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: at("22:10") }, 5), at("22:14"));
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: null }, 5), at("22:14"));
+  });
+  it("comida para dentro de una hora: no suena hasta 5 min antes", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("21:00"), readyAt: at("22:00") }, 5), at("21:55"));
   });
 });

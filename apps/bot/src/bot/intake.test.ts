@@ -7,6 +7,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 
+import { emptyDraft, type OrderDraft } from "@dispatch/shared";
 import { db, schema, setBusinessPaused, saveFareRanges, setServiceHours } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
@@ -291,6 +292,20 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"], "el «gracias» viejo no entra");
       const draft = (await conversationByPhone(phone)).draft as { actualizadoEn?: string } | null;
       assert.ok(draft?.actualizadoEn && Date.now() - Date.parse(draft.actualizadoEn) < 60_000, "el borrador lleva la hora de hoy");
+    });
+
+    it("lo que escribe mientras la central revisa una dirección del bot sí es para el bot: entra en el siguiente turno", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = { ...emptyDraft(), consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" } };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección", draft: consulta });
+      await intake.handleIncoming(text(phone, "y otro a la Calle 20 # 3-10"));
+      assert.equal((await conversationByPhone(phone)).processedThroughMessageId, null, "queda pendiente");
+
+      // La central responde y el chat vuelve al bot; el restaurante sigue.
+      await db.update(schema.conversations).set({ botPaused: false, escalationReason: null, draft: null }).where(eq(schema.conversations.phone, phone));
+      await intake.handleIncoming(text(phone, "Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["y otro a la Calle 20 # 3-10\nMarta Ríos 3001234567"]);
     });
 
     it("un mensaje viejo que quedó sin responder no entra en el turno de hoy", { timeout: 20_000 }, async () => {

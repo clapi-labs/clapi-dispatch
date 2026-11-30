@@ -1,4 +1,4 @@
-import { ESCALATION_MESSAGE, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { ESCALATION_MESSAGE, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, schema } from "@dispatch/shared/db";
@@ -148,9 +148,12 @@ export async function handleIncoming(incoming: IncomingMessage) {
 
   // Con un asesor al frente, el bot no contesta nada: escuchar y callar.
   // Tampoco marca leído: eso le toca al asesor. El mensaje queda atendido: al
-  // volver al bot no se cuela en el siguiente turno.
+  // volver al bot no se cuela en el siguiente turno. Si el bot solo espera que
+  // la central le responda una consulta (una dirección, la cobertura), lo que
+  // escriba el restaurante es para el bot: queda pendiente y entra en el
+  // siguiente turno («y otro a la Calle 5» mientras se revisa la primera).
   if (conversation.botPaused) {
-    await markHandled(conversation.id, messageId);
+    if (!normalizeDraft(conversation.draft).consultaAsesor) await markHandled(conversation.id, messageId);
     return;
   }
 

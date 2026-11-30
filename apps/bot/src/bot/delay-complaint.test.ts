@@ -14,13 +14,17 @@ describe("looksLikeDelayComplaint", () => {
       "qué pasó con el domi?",
       "lleva 20 minutos y no llega",
       "todavía no llega el motorizado",
+      "Demora el A-68?",
+      "¿se demora el domi?",
+      "y el domiciliario?",
+      "dónde está el domi?",
     ]) {
       assert.equal(looksLikeDelayComplaint(text), true, text);
     }
   });
 
   it("una pregunta de estado o el restaurante avisando de su comida no es un reclamo", () => {
-    for (const text of ["ya viene en camino?", "dime el estado del A61", "ya se entregó el A-61?", "se demora 5 más", "el pedido se demora 10 min", "ya está listo", "", null]) {
+    for (const text of ["ya viene en camino?", "dime el estado del A61", "ya se entregó el A-61?", "se demora 5 más", "el pedido se demora 10 min", "ya está listo", "Ya viene por el domicilio a-68?", "cuánto se demora el pedido en estar", "", null]) {
       assert.equal(looksLikeDelayComplaint(text), false, String(text));
     }
   });

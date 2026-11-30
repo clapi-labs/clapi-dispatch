@@ -180,3 +180,36 @@ describe("buildEvaluarRequest: regresos al restaurante", () => {
     assert.equal(built.request.pedido.restaurante_id, 9);
   });
 });
+
+describe("buildEvaluarRequest: entrega sin punto en el mapa (la central aprobó la dirección escrita)", () => {
+  const sinPunto: SnapshotTrip = { ...trip, deliveryLocation: null };
+
+  it("se le pregunta al engine como a cualquiera, pero sola: sin multipedido y con el cliente en el restaurante", () => {
+    const built = buildEvaluarRequest(sinPunto, [moto(1, ago(0))], now, settings);
+    assert.ok(built.ok);
+    assert.equal(built.request.multipedido, false);
+    assert.deepEqual(built.request.pedido.cliente, built.request.pedido.restaurante);
+  });
+
+  it("una entrega con punto sigue con multipedido", () => {
+    const built = buildEvaluarRequest(trip, [moto(1, ago(0))], now, settings);
+    assert.ok(built.ok);
+    assert.equal(built.request.multipedido, true);
+  });
+
+  it("la moto que lleva una entrega sin punto no recibe otro pedido hasta entregarla", () => {
+    const llevando = { ...moto(1, ago(0)), activeTrips: [{ ...sinPunto, id: 9, phase: "carrying" as const, customerWaitEndsAt: null }] };
+    const devolviendo = { ...moto(2, ago(0)), activeTrips: [{ ...sinPunto, id: 10, phase: "undelivered" as const, customerWaitEndsAt: null }] };
+    const built = buildEvaluarRequest(trip, [llevando, devolviendo, moto(3, ago(0))], now, settings);
+    assert.ok(built.ok);
+    assert.deepEqual(
+      built.request.motos.map((m) => m.id),
+      ["2", "3"],
+      "la que la está devolviendo al restaurante sí cuenta",
+    );
+  });
+
+  it("sin hora de listo o sin recogida sigue faltando lo que falta", () => {
+    assert.deepEqual(buildEvaluarRequest({ ...sinPunto, readyAt: null }, [], now, settings), { ok: false, missing: ["hora de listo"] });
+  });
+});

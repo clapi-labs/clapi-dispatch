@@ -148,18 +148,23 @@ export function buildEvaluarRequest(
   now: Date,
   settings: EngineSettings,
 ): { ok: true; request: EvaluarRequest } | { ok: false; missing: string[] } {
-  const missing = [
-    !trip.pickupLocation && "ubicación del restaurante",
-    !trip.deliveryLocation && "ubicación de la entrega",
-    !trip.readyAt && "hora de listo",
-  ].filter((m): m is string => Boolean(m));
-  if (missing.length || !trip.pickupLocation || !trip.deliveryLocation || !trip.readyAt) return { ok: false, missing };
+  const missing = [!trip.pickupLocation && "ubicación del restaurante", !trip.readyAt && "hora de listo"].filter((m): m is string => Boolean(m));
+  if (missing.length || !trip.pickupLocation || !trip.readyAt) return { ok: false, missing };
+
+  // Una entrega sin punto en el mapa (la central aprobó la dirección escrita):
+  // se asigna como las demás, pero sola. Sin saber a dónde va no se puede
+  // juntar con otros pedidos, así que solo la toma una moto libre, y una moto
+  // que lleva una de estas no recibe otro pedido hasta entregarla. Para el
+  // engine, el cliente queda en el restaurante: solo cuenta llegar a recoger.
+  const unlocated = !trip.deliveryLocation;
+  const carriesUnlocated = (c: SnapshotCourier) => c.activeTrips.some((t) => t.id !== trip.id && !t.deliveryLocation && t.phase !== "undelivered");
+  const eligible = couriers.filter((c) => !carriesUnlocated(c));
 
   // Sin reporte en los últimos 30 segundos (domain/gps.ts), el engine la excluye.
   const sinSenal = (c: SnapshotCourier) => !hasSignal(c, now);
 
-  const conSenal = couriers.filter((c) => !sinSenal(c));
-  const grupo = conSenal.length ? conSenal : couriers;
+  const conSenal = eligible.filter((c) => !sinSenal(c));
+  const grupo = conSenal.length ? conSenal : eligible;
   const cuota = grupo.length ? grupo.reduce((sum, c) => sum + c.deliveriesThisShift, 0) / grupo.length : 0;
 
   return {
@@ -168,16 +173,16 @@ export function buildEvaluarRequest(
       ahora: seconds(now),
       modo: settings.modo ?? modeForDemand(settings.demanda),
       demanda: settings.demanda,
-      multipedido: settings.multipedido,
+      multipedido: settings.multipedido && !unlocated,
       radio_km: settings.radioKm,
       pedido: {
         id: trip.id,
         restaurante: point(trip.pickupLocation),
-        cliente: point(trip.deliveryLocation),
+        cliente: point(trip.deliveryLocation ?? trip.pickupLocation),
         listo_ts: seconds(trip.readyAt),
         ...restaurantField(trip.restaurantId),
       },
-      motos: couriers.map((c) => {
+      motos: eligible.map((c) => {
         const desde = [c.lastDeliveredAt, c.shiftStartedAt].filter((d): d is Date => d !== null);
         return {
           id: String(c.id),
