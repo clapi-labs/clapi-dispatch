@@ -458,15 +458,11 @@ export const ADVISOR_QUERY_REASON = "Consulta de dirección:";
 type AdvisorWhy = "down" | "not_found" | "no_route";
 
 async function askAdvisor(ctx: Context, draft: OrderDraft, pending: DeliveryDraft[], why: AdvisorWhy) {
-  draft.consultaAsesor = { entregas: pending.map((d) => draft.entregas.indexOf(d)), desde: new Date().toISOString() };
   const list = pending.map((d) => `«${fullAddress(d)}»`).join(" y ");
   const reason = why === "down" ? "el mapa no respondió" : why === "no_route" ? "no puedo medirla por calle" : "no la encuentro en el mapa";
-  await updateConversation(ctx.conversation.id, {
-    botPaused: true,
-    escalationReason: `${ADVISOR_QUERY_REASON} ${reason}. ¿Es válida ${list} y cuánto vale el domicilio?`,
-    draft,
-    failedAttempts: 0,
-  });
+  const escalationReason = `${ADVISOR_QUERY_REASON} ${reason}. ¿Es válida ${list} y cuánto vale el domicilio?`;
+  draft.consultaAsesor = { entregas: pending.map((d) => draft.entregas.indexOf(d)), desde: new Date().toISOString(), razon: escalationReason };
+  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text =
     why === "down"
       ? `No puedo ubicar direcciones en este momento 🙏 Ya le pregunto a la central cuánto vale el domicilio a ${list}. Te aviso en un momento.`
@@ -487,18 +483,15 @@ type NearEdge = { delivery: DeliveryDraft; zone: string; meters: number; precio:
  * diga antes al restaurante (las entregas sin servicio).
  */
 async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], note: string) {
+  const escalationReason = coverageQueryReason(near.map((n) => ({ address: fullAddress(n.delivery), zone: n.zone, meters: n.meters })));
   draft.consultaAsesor = {
     entregas: near.map((n) => draft.entregas.indexOf(n.delivery)),
     desde: new Date().toISOString(),
     motivo: "cobertura",
     cobertura: near.map((n) => ({ indice: draft.entregas.indexOf(n.delivery), zona: n.zone, metros: n.meters, precio: n.precio, km: n.km, fuente: n.fuente, desglose: n.desglose })),
+    razon: escalationReason,
   };
-  await updateConversation(ctx.conversation.id, {
-    botPaused: true,
-    escalationReason: coverageQueryReason(near.map((n) => ({ address: fullAddress(n.delivery), zone: n.zone, meters: n.meters }))),
-    draft,
-    failedAttempts: 0,
-  });
+  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text = [note, nearEdgeText(near.map((n) => deliveryLabel(n.delivery)))].filter(Boolean).join("\n\n");
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }

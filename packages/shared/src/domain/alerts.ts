@@ -235,6 +235,20 @@ export function unassignedMessage(trip: { id: number; code: string; restaurant: 
   };
 }
 
+/** Una consulta del bot (dirección o cobertura) lleva demasiado sin respuesta
+ *  de la central, y el restaurante espera. */
+export function advisorQueryLateMessage(chat: { id: number; phone: string; name: string | null; minutes: number; at: Date }): PushMessage {
+  const who = chat.name?.trim() || `+${digits(chat.phone)}`;
+  return {
+    severity: "critical",
+    title: `${SEVERITY_PREFIX.critical} Consulta sin responder · ${who}`,
+    body: clip(`Lleva ${chat.minutes} min esperando que la central confirme la dirección.`),
+    url: `/conversaciones#tel=${digits(chat.phone)}`,
+    tag: `consulta-${chat.id}`,
+    at: chat.at.getTime(),
+  };
+}
+
 /** Un datáfono lleva demasiado afuera desde que se entregó su pedido
  *  (pendientes de regreso). Solo avisa la demora: no cambia la asignación. */
 export function datafonoLateMessage(debt: { id: number; courierName: string; restaurant: string; tripCode: string | null; minutes: number; at: Date }): PushMessage {

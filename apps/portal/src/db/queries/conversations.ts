@@ -254,21 +254,38 @@ export async function getThreadPage(conversationId: number, query: ThreadQuery =
   return { messages: await decorate(conversationId, page), hasOlder, reset: false };
 }
 
-/** "Intervenir": el operador toma el chat y el bot se calla en ese número. */
+/** El pedido a medio armar, solo si el bot espera la respuesta de la central a
+ *  una consulta (una dirección, la cobertura): ese no se pierde al intervenir. */
+async function openQuery(conversationId: number) {
+  const [row] = await db.select({ draft: schema.conversations.draft }).from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  const draft = row?.draft ? normalizeDraft(row.draft) : null;
+  return draft?.consultaAsesor ? { draft, query: draft.consultaAsesor } : null;
+}
+
+/** "Intervenir": el operador toma el chat y el bot se calla en ese número. El
+ *  pedido a medio armar se descarta, salvo que el bot esté esperando que la
+ *  central responda una consulta: ese se conserva, con su panel. */
 export async function takeOver(conversationId: number) {
+  const open = await openQuery(conversationId);
   await db
     .update(schema.conversations)
-    .set({ botPaused: true, escalationReason: TAKEOVER_REASON, draft: null, failedAttempts: 0 })
+    .set({ botPaused: true, escalationReason: TAKEOVER_REASON, draft: open ? open.draft : null, failedAttempts: 0 })
     .where(eq(schema.conversations.id, conversationId));
 }
 
 /** "Devolver al bot": el asesor terminó y el bot vuelve a atender ese chat.
  *  Con `onlyIfTakeover`, solo aplica si el bot fue pausado manualmente con
- *  "Intervenir", para no cerrar por error un escalado ni una emergencia. */
+ *  "Intervenir", para no cerrar por error un escalado ni una emergencia. Si
+ *  quedó una consulta del bot sin responder, el chat vuelve a esperar esa
+ *  respuesta (con su motivo y su panel) en vez de olvidar el pedido. */
 export async function resumeBot(conversationId: number, { onlyIfTakeover = false } = {}) {
+  const open = await openQuery(conversationId);
+  const patch = open
+    ? { botPaused: true, escalationReason: open.query.razon ?? "Consulta de dirección: sigue pendiente. Respóndela en el panel.", failedAttempts: 0 }
+    : { botPaused: false, escalationReason: null, draft: null, failedAttempts: 0 };
   await db
     .update(schema.conversations)
-    .set({ botPaused: false, escalationReason: null, draft: null, failedAttempts: 0 })
+    .set(patch)
     .where(
       onlyIfTakeover
         ? and(eq(schema.conversations.id, conversationId), eq(schema.conversations.escalationReason, TAKEOVER_REASON))

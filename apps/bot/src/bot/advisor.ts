@@ -1,10 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { fullAddress, normalizeDraft } from "@dispatch/shared";
 import { db, findRestaurantByPhone, getBotConfig, schema } from "@dispatch/shared/db";
 
 import { noServiceText } from "@/bot/coverage";
 import { say } from "@/bot/messaging";
+import { isBareThanks } from "@/bot/greeting";
 import { quoteMessage } from "@/bot/order";
 import { updateConversation } from "@/db/queries/conversation";
 
@@ -133,4 +134,42 @@ async function answerCoverage(conversation: ConversationRow, draft: ReturnType<t
   await updateConversation(conversation.id, { botPaused: false, escalationReason: null, failedAttempts: 0, draft });
   await say(conversation.id, conversation.phone, quote.text, { replyTo, buttons: quote.buttons });
   return { ok: true };
+}
+
+/** Lo que se le dice al restaurante si escribe mientras se espera a la central. */
+export function waitingForCentralText(draft: ReturnType<typeof normalizeDraft>): string | null {
+  const query = draft.consultaAsesor;
+  if (!query) return null;
+  const labels = query.entregas.map((i) => draft.entregas[i]).filter(Boolean).map((d) => `«${fullAddress(d)}»`);
+  const what = labels.length ? labels.join(" y ") : "la dirección";
+  return query.motivo === "cobertura"
+    ? `Sigo esperando que la central me confirme si llegamos a ${what} 🙏 Te aviso apenas me responda.`
+    : `Sigo esperando que la central me confirme ${what} 🙏 Te aviso apenas me responda.`;
+}
+
+/**
+ * El restaurante escribe mientras el bot espera que la central responda una
+ * consulta («¿aún nada?», «hola», un dato más): una sola vez por consulta se
+ * le dice que se sigue esperando, para que no crea que nadie lo atiende. Lo
+ * que escribe queda pendiente y entra en el siguiente turno cuando la central
+ * responde (`intake.ts`). Un «gracias» o un 👍 no se responde.
+ */
+export async function remindWaitingForCentral(conversationId: number, phone: string, text: string | null) {
+  if (text && isBareThanks(text)) return;
+  // Una vez por consulta, aunque lleguen varios mensajes a la vez.
+  const [claimed] = await db
+    .update(schema.conversations)
+    .set({ draft: sql`jsonb_set(${schema.conversations.draft}, '{consultaAsesor,avisado}', 'true'::jsonb)` })
+    .where(
+      and(
+        eq(schema.conversations.id, conversationId),
+        sql`${schema.conversations.draft} -> 'consultaAsesor' is not null`,
+        sql`jsonb_typeof(${schema.conversations.draft} -> 'consultaAsesor') = 'object'`,
+        sql`coalesce((${schema.conversations.draft} -> 'consultaAsesor' ->> 'avisado')::boolean, false) = false`,
+      ),
+    )
+    .returning({ draft: schema.conversations.draft });
+  if (!claimed) return;
+  const message = waitingForCentralText(normalizeDraft(claimed.draft));
+  if (message) await say(conversationId, phone, message);
 }

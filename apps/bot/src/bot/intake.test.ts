@@ -7,7 +7,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 
-import { emptyDraft, type OrderDraft } from "@dispatch/shared";
+import { TAKEOVER_REASON, emptyDelivery, emptyDraft, type OrderDraft } from "@dispatch/shared";
 import { db, schema, setBusinessPaused, saveFareRanges, setServiceHours } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
@@ -306,6 +306,32 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       await db.update(schema.conversations).set({ botPaused: false, escalationReason: null, draft: null }).where(eq(schema.conversations.phone, phone));
       await intake.handleIncoming(text(phone, "Marta Ríos 3001234567"));
       assert.deepEqual(modelCalls, ["y otro a la Calle 20 # 3-10\nMarta Ríos 3001234567"]);
+    });
+
+    it("mientras la central revisa una dirección, al restaurante se le dice una sola vez que se sigue esperando", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" },
+      };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta });
+      await intake.handleIncoming(text(phone, "Hola aún nada?"));
+      await intake.handleIncoming(text(phone, "hola?"));
+      await intake.handleIncoming(text(phone, "gracias"));
+      assert.equal(sentTo(phone).length, 1, "un solo aviso");
+      assert.match(plain(sentTo(phone)[0].text), /^Sigo esperando que la central me confirme «Callejón Los Robles 103» 🙏/);
+      assert.equal(modelCalls.length, 0);
+    });
+
+    it("si la central intervino, el bot no le dice nada al restaurante aunque haya una consulta abierta", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = { ...emptyDraft(), consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" } };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: TAKEOVER_REASON, draft: consulta });
+      await intake.handleIncoming(text(phone, "Hola aún nada?"));
+      assert.equal(sentTo(phone).length, 0);
     });
 
     it("un mensaje viejo que quedó sin responder no entra en el turno de hoy", { timeout: 20_000 }, async () => {

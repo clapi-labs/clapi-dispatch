@@ -382,6 +382,24 @@ describe("conversaciones del portal (Postgres)", { skip: integrationSkip }, () =
         assert.equal(((await (await needsHelp.GET()).json()) as { count: number }).count, 0);
       });
 
+      it("con una consulta del bot sin responder: intervenir no la borra, y al devolver el chat vuelve a esperar esa respuesta", async () => {
+        const consulta = {
+          etapa: "recibiendo",
+          origenRestaurante: "Donde Lucho",
+          entregas: [{ direccionEntrega: "Callejón Los Robles 103", nombreCliente: "Marta" }],
+          consultaAsesor: { entregas: [0], desde: new Date().toISOString(), razon: "Consulta de dirección: no la encuentro en el mapa." },
+        };
+        const chat = await createConversation({ botPaused: true, escalationReason: "Consulta de dirección: no la encuentro en el mapa.", draft: consulta as never });
+        await act(chat.id, { action: "pause" });
+        let row = await getConversation(chat.id);
+        assert.equal(row.escalationReason, TAKEOVER_REASON);
+        assert.equal((row.draft as { entregas: { direccionEntrega: string }[] }).entregas[0].direccionEntrega, "Callejón Los Robles 103", "el pedido sigue ahí");
+        await act(chat.id, { action: "resume", onlyIfTakeover: true });
+        row = await getConversation(chat.id);
+        assert.deepEqual([row.botPaused, row.escalationReason], [true, "Consulta de dirección: no la encuentro en el mapa."], "vuelve a esperar la respuesta del panel");
+        assert.ok((row.draft as { consultaAsesor?: unknown }).consultaAsesor);
+      });
+
       it("devolver y volver a intervenir es repetible", async () => {
         const chat = await createConversation();
         for (const action of ["pause", "resume", "pause", "resume"]) await act(chat.id, { action });
