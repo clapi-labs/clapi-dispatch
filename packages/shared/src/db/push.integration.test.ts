@@ -223,6 +223,41 @@ describe("alertas al celular (Postgres)", { skip }, () => {
     });
   });
 
+  describe("advisor_query_late: la central no responde una consulta del bot", () => {
+    async function consulta(minutesAgo: number, opts: { reason?: string; agentMinutesAgo?: number } = {}) {
+      const [conv] = await client.db
+        .insert(schema.conversations)
+        .values({
+          phone: `57300${String(++seq).padStart(7, "0")}`,
+          displayName: "Arepas de prueba",
+          botPaused: true,
+          escalationReason: opts.reason ?? "Consulta de dirección: no la encuentro en el mapa.",
+          lastMessageAt: ago(minutesAgo + 20),
+          draft: { etapa: "recibiendo", origenRestaurante: null, entregas: [], consultaAsesor: { entregas: [0], desde: ago(minutesAgo).toISOString() } },
+        })
+        .returning();
+      if (opts.agentMinutesAgo != null) await client.db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "ya miro", createdAt: ago(opts.agentMinutesAgo) });
+      return conv;
+    }
+    const lateAlerts = async () => (await run()).filter((a) => a.title.includes("Consulta sin responder"));
+
+    it("a los 5 minutos sin respuesta, roja, una sola vez", async () => {
+      const conv = await consulta(6);
+      const alerts = await lateAlerts();
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].severity, "critical");
+      assert.equal(alerts[0].tag, `consulta-${conv.id}`);
+      assert.deepEqual(await lateAlerts(), [], "no se repite");
+    });
+
+    it("no suena antes de tiempo, si la central ya escribió en el chat, ni si intervino", async () => {
+      await consulta(2);
+      await consulta(8, { agentMinutesAgo: 3 });
+      await consulta(8, { reason: "Un operador tomó la conversación." });
+      assert.deepEqual(await lateAlerts(), []);
+    });
+  });
+
   describe("chat_help: enfriamiento tras la central", () => {
     it("«ok gracias» a los 2 min de que el operador escribió no avisa", async () => {
       await chat("573001112233", {

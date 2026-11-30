@@ -2,6 +2,7 @@ import { and, desc, eq, gt, inArray, isNull, lt, notInArray, sql } from "drizzle
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
+  advisorQueryLateMessage,
   ALERT_TTL_S,
   CHAT_HELP_COOLDOWN_MIN,
   chatHelpMessage,
@@ -138,6 +139,46 @@ const chatHelp: AlertSource<{
   ref: (c) => c.id,
   at: (c) => c.at,
   message: (c) => chatHelpMessage({ id: c.id, phone: c.phone, name: c.courierName ?? c.restaurantName ?? c.displayName, reason: c.reason, lastText: c.lastText, at: c.at, courier: c.courierName !== null }),
+};
+
+/**
+ * El bot le preguntó algo a la central (una dirección que el mapa no ubica,
+ * una entrega cerca del borde) y nadie ha respondido: segunda alerta, roja. La
+ * primera es `chat_help`. Si la central ya escribió en el chat, la está
+ * atendiendo y no suena.
+ */
+const advisorQueryLate: AlertSource<{ id: number; phone: string; name: string | null; minutes: number; at: Date }> = {
+  kind: "advisor_query_late",
+  current: async () => {
+    const config = await getBotConfig();
+    const minutes = config.advisorAlertMinutes;
+    const since = sql`(${conversations.draft} -> 'consultaAsesor' ->> 'desde')::timestamptz`;
+    const rows = await db
+      .select({
+        id: conversations.id,
+        phone: conversations.phone,
+        displayName: conversations.displayName,
+        restaurantName: sql<string | null>`(select r.name from restaurants r
+          where r.active and r.phone is not null
+            and right(regexp_replace(r.phone, '\\D', '', 'g'), 10) = right(regexp_replace(conversations.phone, '\\D', '', 'g'), 10)
+          limit 1)`,
+        since: sql<Date>`${since}`,
+      })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.botPaused, true),
+          sql`${conversations.escalationReason} is distinct from ${TAKEOVER_REASON}`,
+          sql`jsonb_typeof(${conversations.draft} -> 'consultaAsesor') = 'object'`,
+          sql`${since} <= now() - make_interval(mins => ${minutes})`,
+          sql`not exists (select 1 from ${messages} m where m.conversation_id = ${conversations.id} and m.role = 'agent' and m.created_at > ${since})`,
+        ),
+      );
+    return rows.map((r) => ({ id: r.id, phone: r.phone, name: r.restaurantName ?? r.displayName, minutes, at: new Date(new Date(r.since).getTime() + minutes * 60_000) }));
+  },
+  ref: (c) => c.id,
+  at: (c) => c.at,
+  message: advisorQueryLateMessage,
 };
 
 const courierEmergency: AlertSource<{ id: number; name: string; at: Date }> = {
@@ -363,6 +404,7 @@ const diskFull: AlertSource<{ level: Exclude<DiskLevel, "ok">; disk: DiskUsage; 
 export const ALERT_SOURCES: AlertSource<any>[] = [
   diskFull,
   chatHelp,
+  advisorQueryLate,
   courierEmergency,
   unassigned,
   customerNoAnswer,

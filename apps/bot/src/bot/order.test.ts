@@ -17,6 +17,14 @@ import {
 
 import type { IncomingMessage } from "@/services/whatsapp/types";
 
+import { HELP_ASKS, SALUTATIONS, STILL_ON_ORDER, SURE } from "./greeting";
+
+/** Un saludo de la hora («Buenas tardes»…) y una de las formas de `asks`, sin el nombre del restaurante. */
+const greetedAsk = (text: string, part: keyof typeof SALUTATIONS, asks: readonly string[]) =>
+  SALUTATIONS[part].some((s) => asks.some((a) => text === `${s}, ${a}`));
+/** Las viñetas de los datos del pedido, con los campos por defecto. */
+const ORDER_DATA = "• La dirección de entrega (con torre y apartamento si es un conjunto)\n• El nombre y el teléfono del cliente\n• En cuánto tiempo está listo";
+
 /**
  * La máquina de estados del restaurante (`order.ts`), de punta a punta y sin
  * red: lo que se simula es lo que sale del proceso (OpenAI, WhatsApp, Google y
@@ -264,7 +272,7 @@ function chat(phone = PHONE) {
 const plain = (s: string) => s.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
 /** El saludo del día (#121) encabeza la primera respuesta de cada prueba. Las
  *  comparaciones de siempre lo quitan; las del saludo miran el texto completo. */
-const ungreeted = (s: string) => s.replace(/^¡Buen(os días|as tardes|as noches)! Gracias por confiar en Express Cali 🙌 /u, "");
+const ungreeted = (s: string) => s.replace(/^Buen(os días|as tardes|as noches)(, bienvenido a Express Cali)? /u, "");
 const texts = (sent: Sent[]) => sent.map((s) => ungreeted(plain(s.text)));
 
 const allTrips = () => db.select().from(schema.trips).orderBy(schema.trips.id);
@@ -832,8 +840,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("necesito un domi", understood([], { intent: "pedir" }));
-        // Ya lleva el saludo del día encima: no se repite el «¡Hola!».
-        assert.equal(c.reply, "Envíame la dirección de entrega y te cotizo 🛵");
+        // Ya lleva el saludo del día encima: no se repite el saludo.
+        assert.ok(SURE.some((s) => c.reply === `${s}, para hacer el pedido envíame:\n${ORDER_DATA}`.replace(/\s+/g, " ")), c.reply);
         assert.equal((await c.conversation()).failedAttempts, 0);
       });
 
@@ -1729,7 +1737,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       await c.photo("", understood([complete({ listoEnMinutos: null })]));
-      assert.match(c.reply, /^Esto leí en la imagen 👇 📍 Calle 10 # 5-20 👤 Marta Ríos · 📞 300 123 4567 Serían \$ ?5\.000 hasta Ciudad Jardín 🛵 ¿En cuánto tiempo está listo el pedido\?$/);
+      assert.match(c.reply, /^Por favor confírmame los datos de la imagen: 📍 Calle 10 # 5-20 👤 Marta Ríos · 📞 300 123 4567 Serían \$ ?5\.000 hasta Ciudad Jardín 🛵 ¿En cuánto tiempo está listo el pedido\?$/);
     });
 
     it("el texto junto a la foto («Las Palmas») no le hace preguntar a un restaurante conocido quién es", async () => {
@@ -1903,7 +1911,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       await c.raw((head) => ({ ...head, kind: "text", text: "Hola, buenas." }));
-      assert.match(c.reply, /¿Para dónde necesitas el servicio hoy\?/);
+      assert.ok(HELP_ASKS.some((a) => c.reply === `${a.charAt(0).toUpperCase()}${a.slice(1)}`), c.reply);
       assert.equal(modelCalls.length, 0, "un saludo suelto no pasa por el modelo");
       assert.equal((await c.conversation()).failedAttempts, 0);
       await c.say("Calle 10 # 5-20\nConjunto Bosques apto 301\n3001234567\nMarta Ríos\nEn 10", understood([complete({ detalleDireccion: "Apto 301" })]));
@@ -2011,7 +2019,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
   });
 
   describe("saludo del día y presentación (#121)", () => {
-    const AFTERNOON = "¡Buenas tardes! Gracias por confiar en Express Cali 🙌";
+    /** La primera vez que el número le escribe al bot: con la bienvenida. */
+    const AFTERNOON = "Buenas tardes, bienvenido a Express Cali";
     const IDENTITY =
       "Soy un asistente implementado por Clapi Solutions, una empresa líder en automatizaciones que ayuda a Express Cali a mejorar sus flujos y tiempos de trabajo, agilizando la toma de servicios y brindando la mejor atención posible.";
     const raw = (sent: Sent[]) => sent.map((s) => s.text.replace(/\u00a0/g, " "));
@@ -2034,7 +2043,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("domi a la calle 10 # 5-20", understood([complete()]));
       const second = await c.say("y otro a la carrera 5", understood([complete(), complete({ direccionEntrega: "Carrera 5 # 1-10" })]));
       assert.ok(second.sent.length > 0);
-      for (const t of raw(second.sent)) assert.ok(!t.includes("Gracias por confiar en Express Cali"), t);
+      for (const t of raw(second.sent)) assert.ok(!/^Buenas tardes/.test(t), t);
     });
 
     it("al otro día vuelve a saludar", async () => {
@@ -2043,29 +2052,83 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("domi a la calle 10 # 5-20", understood([complete()]));
       await yesterday();
       const next = await c.say("y otro a la carrera 5", understood([complete(), complete({ direccionEntrega: "Carrera 5 # 1-10" })]));
-      assert.ok(raw(next.sent)[0].startsWith(AFTERNOON));
+      assert.ok(raw(next.sent)[0].startsWith("Buenas tardes\n\n"), "al otro día solo el saludo: la bienvenida fue la primera vez");
     });
 
     it("de mañana dice «Buenos días», también si el mensaje es que todavía no abren", async () => {
       await registered();
       const c = chat();
       const r = await c.say("domi a la calle 10 # 5-20", understood([complete()]), { at: new Date(MORNING_AT) });
-      assert.ok(raw(r.sent)[0].startsWith("¡Buenos días! Gracias por confiar en Express Cali 🙌\n\n"), raw(r.sent)[0]);
+      assert.ok(raw(r.sent)[0].startsWith("Buenos días, bienvenido a Express Cali\n\n"), raw(r.sent)[0]);
     });
 
-    it("un «hola» suelto: saludo y para dónde es el servicio, sin el modelo, sin intentos y sin la central", async () => {
+    it("un «hola» suelto: saludo y en qué le ayudo, sin el modelo, sin intentos y sin la central", async () => {
       await registered();
       const c = chat();
       const r = await text(c, "Hola, buenas tardes 👋");
-      assert.deepEqual(raw(r.sent), [`${AFTERNOON}\n\n¿Para dónde necesitas el servicio hoy? 🛵`]);
+      assert.equal(raw(r.sent).length, 1);
+      assert.ok(HELP_ASKS.some((a) => raw(r.sent)[0] === `${AFTERNOON}\n\n${a.charAt(0).toUpperCase()}${a.slice(1)}`), raw(r.sent)[0]);
       assert.equal(modelCalls.length, 0);
       assert.equal((await c.conversation()).failedAttempts, 0);
       await assertNotEscalated(c);
-      // Otro «hola» el mismo día: sin saludo, y tampoco suma intentos.
+      // Otro «hola» el mismo día: sin la bienvenida, con un saludo de la hora y sin el nombre; tampoco suma intentos.
       const again = await text(c, "hola");
-      assert.deepEqual(raw(again.sent), ["¿Para dónde necesitas el servicio hoy? 🛵"]);
+      assert.ok(greetedAsk(raw(again.sent)[0], "tarde", HELP_ASKS), raw(again.sent)[0]);
       assert.equal((await c.conversation()).failedAttempts, 0);
       await assertNotEscalated(c);
+    });
+
+    it("«Muchas gracias» después de confirmar no se responde ni pasa por el modelo (antes pedía una dirección nueva)", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      const before = outbox.length;
+      const calls = modelCalls.length;
+      for (const t of ["Muchas gracias", "ok 👍", "👍", "listo, gracias", "Gracias, buenas noches"]) await text(c, t);
+      assert.equal(outbox.length, before, "ningún mensaje");
+      assert.equal(modelCalls.length, calls, "ni una llamada al modelo");
+      await assertNotEscalated(c);
+    });
+
+    it("con un pedido a medio armar, un «gracias» puro se calla, pero «dale» sigue al modelo (puede ser confirmar)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("domi a la calle 10", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
+      const before = outbox.length;
+      await text(c, "gracias");
+      assert.equal(outbox.length, before);
+      const calls = modelCalls.length;
+      await c.say("dale", understood([]));
+      assert.equal(modelCalls.length, calls + 1);
+    });
+
+    it("«quiero hacer un pedido» sin datos: los datos del pedido en viñetas, sin el nombre del restaurante ni «te cotizo»", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      await c.say("necesito un domi", understood([], { intent: "pedir" }));
+      const reply = raw(outbox.slice(-1))[0];
+      assert.ok(SURE.some((s) => reply === `${s}, para hacer el pedido envíame:\n${ORDER_DATA}`), reply);
+      assert.ok(!reply.includes("Pizza Nona") && !reply.includes("cotizo"));
+    });
+
+    it("«¿cuánto vale un domi?» sin dirección: solo la dirección", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      await c.say("cuanto vale un domi", understood([], { intent: "cotizar" }));
+      const reply = raw(outbox.slice(-1))[0];
+      assert.ok(SURE.some((s) => reply === `${s}, envíame la dirección de entrega y te digo cuánto cuesta 🛵`), reply);
+    });
+
+    it("«¿cómo hago un pedido?»: los datos en viñetas y que para cotizar basta la dirección, sin el modelo", async () => {
+      await registered();
+      const c = chat();
+      await placeOrder(c);
+      const calls = modelCalls.length;
+      const r = await text(c, "Hola, cómo hago un pedido?");
+      assert.deepEqual(raw(r.sent), [`Para hacer un pedido envíame:\n${ORDER_DATA}\n\nSi solo quieres cotizar, envíame la dirección y te digo cuánto cuesta 🛵`]);
+      assert.equal(modelCalls.length, calls);
     });
 
     it("un «hola» con un pedido a medio armar no lo borra ni suma intentos", async () => {
@@ -2074,7 +2137,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("domi a la calle 10", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
       const before = await c.draft();
       const r = await text(c, "holaa");
-      assert.deepEqual(raw(r.sent), ["¡Hola! 🙌 Aquí sigo con tu pedido."]);
+      assert.ok(greetedAsk(raw(r.sent)[0], "tarde", STILL_ON_ORDER.map((t) => `${t}.`)), raw(r.sent)[0]);
       assert.deepEqual(await c.draft(), before);
       assert.equal((await c.conversation()).failedAttempts, 0);
     });

@@ -1,8 +1,9 @@
-import { ESCALATION_MESSAGE, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { ESCALATION_MESSAGE, TAKEOVER_REASON, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, schema } from "@dispatch/shared/db";
 
+import { remindWaitingForCentral } from "@/bot/advisor";
 import { findCourier, findRemovedCourier, handleCourier } from "@/bot/courier";
 import { say } from "@/bot/messaging";
 import { parseCourierButton } from "@/bot/notify";
@@ -153,7 +154,15 @@ export async function handleIncoming(incoming: IncomingMessage) {
   // escriba el restaurante es para el bot: queda pendiente y entra en el
   // siguiente turno («y otro a la Calle 5» mientras se revisa la primera).
   if (conversation.botPaused) {
-    if (!normalizeDraft(conversation.draft).consultaAsesor) await markHandled(conversation.id, messageId);
+    if (!normalizeDraft(conversation.draft).consultaAsesor) {
+      await markHandled(conversation.id, messageId);
+      return;
+    }
+    // Espera la respuesta de la central a una consulta del bot: una vez se le
+    // dice al restaurante que se sigue esperando. Si la central intervino, ya
+    // está hablando con él: el bot no se mete.
+    const intervened = conversation.escalationReason === TAKEOVER_REASON;
+    if (!intervened && (await findRestaurantByPhone(message.phone))) await remindWaitingForCentral(conversation.id, message.phone, message.kind === "text" ? message.text : null);
     return;
   }
 

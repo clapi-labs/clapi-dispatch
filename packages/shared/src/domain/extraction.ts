@@ -119,7 +119,18 @@ export type CoverageQueryItem = {
  *  entrega quedó fuera de las zonas de servicio, cerca del borde (¿se hace?).
  *  `entregas`: las que pregunta, por posición. Mientras espera, el bot no
  *  responde en ese chat. */
-export type AdvisorQuery = { entregas: number[]; desde: string; motivo?: "direccion" | "cobertura"; cobertura?: CoverageQueryItem[] };
+export type AdvisorQuery = {
+  entregas: number[];
+  desde: string;
+  motivo?: "direccion" | "cobertura";
+  cobertura?: CoverageQueryItem[];
+  /** El motivo con que el chat pasó a la central: si la central lo toma con
+   *  «Intervenir» y lo devuelve sin responder, vuelve a quedar así. */
+  razon?: string;
+  /** Ya se le dijo al restaurante que se sigue esperando a la central: no se
+   *  repite (cada mensaje cuesta). */
+  avisado?: boolean;
+};
 
 /** En qué va el pedido: `cotizado` = ya se le mandó el precio y se espera la
  *  confirmación; `confirmado` = confirmó y se espera lo que falte. */

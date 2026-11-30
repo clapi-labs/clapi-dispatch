@@ -62,7 +62,20 @@ import {
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText, unitZoneAt } from "@/bot/coverage";
-import { ASK_DESTINATION, IDENTITY_QUESTION, IDENTITY_TEXT, asksWhoIAm, dayGreeting, firstOfDay, isBareGreeting, onlyAsksWhoIAm } from "@/bot/greeting";
+import {
+  IDENTITY_QUESTION,
+  IDENTITY_TEXT,
+  asksHowItWorks,
+  asksWhoIAm,
+  dayGreeting,
+  firstOfDay,
+  helpText,
+  isBareGreeting,
+  isBareThanks,
+  onlyAsksWhoIAm,
+  stillOnOrderText,
+  sure,
+} from "@/bot/greeting";
 import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
@@ -111,6 +124,29 @@ const FIELD_PHRASE: Record<OrderFieldKey, string> = {
   notas: "las indicaciones",
 };
 const FIELD_ORDER = Object.keys(FIELD_PHRASE) as OrderFieldKey[];
+
+/** Los datos de un pedido en viñetas, los que pide la agencia (`requiredFields`). */
+function orderDataList(config: BotConfig, restaurant: Restaurant | null): string {
+  const wants = (k: OrderFieldKey) => config.requiredFields.includes(k);
+  const lines = [
+    !restaurant && "El nombre y la dirección de tu restaurante",
+    wants("direccionEntrega") && "La dirección de entrega (con torre y apartamento si es un conjunto)",
+    wants("nombreCliente") && wants("telefonoCliente")
+      ? "El nombre y el teléfono del cliente"
+      : wants("nombreCliente")
+        ? "El nombre del cliente"
+        : wants("telefonoCliente") && "El teléfono del cliente",
+    wants("valorACobrar") && "Cuánto se le cobra al cliente",
+    wants("metodoPago") && "Cómo paga el cliente",
+    wants("listoEnMinutos") && "En cuánto tiempo está listo",
+  ].filter((l): l is string => !!l);
+  return lines.map((l) => `• ${l}`).join("\n");
+}
+
+/** Cómo se hace un pedido, si lo preguntan. */
+function howToText(config: BotConfig, restaurant: Restaurant | null): string {
+  return `Para hacer un pedido envíame:\n${orderDataList(config, restaurant)}\n\nSi solo quieres cotizar, envíame la dirección y te digo cuánto cuesta 🛵`;
+}
 
 /** «a, b y c». */
 function listEs(items: string[]) {
@@ -275,7 +311,7 @@ export function readBack(d: DeliveryDraft) {
 
 /** El resumen de todas las entregas, para revisar. */
 export function readBackAll(deliveries: DeliveryDraft[], fromImage: boolean) {
-  const intro = fromImage ? "Esto leí en la imagen 👇" : "Esto entendí del pedido 👇";
+  const intro = fromImage ? "Por favor confírmame los datos de la imagen:" : "Por favor confírmame los datos:";
   const body = deliveries.length === 1 ? readBack(deliveries[0]) : deliveries.map((d, i) => `*${i + 1}.* ${readBack(d)}`).join("\n\n");
   const legend = deliveries.some((d) => d.dudas?.length) ? "\n❓ = no estoy seguro de ese dato." : "";
   return `${intro}\n\n${body}${legend}`;
@@ -400,9 +436,9 @@ export function quoteMessage(
   }
 
   const price = several ? `Serían ${quoted.length} domicilios 🛵\n${list}\nTotal: ${cop(total)}` : `Serían ${cop(total)} 🛵`;
-  const ask = several ? `¿Confirmo los ${quoted.length} servicios?` : "¿Confirmo el servicio?";
+  // Sin «¿Confirmo el servicio?»: el botón ya lo pregunta.
   return {
-    text: join([opts.intro, readBackAll(quoted, !!opts.fromImage), `${price}\n${ask}\nSi algo no es, escríbeme el dato correcto.`, opts.coverageNote]),
+    text: join([opts.intro, readBackAll(quoted, !!opts.fromImage), `${price}\nSi algo no es, escríbeme el dato correcto.`, opts.coverageNote]),
     buttons: [{ id: CONFIRM_BUTTON_ID, title: several ? `Confirmar los ${quoted.length}` : "Confirmar servicio" }],
     summary: summaryOf(quoted),
   };
@@ -422,15 +458,11 @@ export const ADVISOR_QUERY_REASON = "Consulta de dirección:";
 type AdvisorWhy = "down" | "not_found" | "no_route";
 
 async function askAdvisor(ctx: Context, draft: OrderDraft, pending: DeliveryDraft[], why: AdvisorWhy) {
-  draft.consultaAsesor = { entregas: pending.map((d) => draft.entregas.indexOf(d)), desde: new Date().toISOString() };
   const list = pending.map((d) => `«${fullAddress(d)}»`).join(" y ");
   const reason = why === "down" ? "el mapa no respondió" : why === "no_route" ? "no puedo medirla por calle" : "no la encuentro en el mapa";
-  await updateConversation(ctx.conversation.id, {
-    botPaused: true,
-    escalationReason: `${ADVISOR_QUERY_REASON} ${reason}. ¿Es válida ${list} y cuánto vale el domicilio?`,
-    draft,
-    failedAttempts: 0,
-  });
+  const escalationReason = `${ADVISOR_QUERY_REASON} ${reason}. ¿Es válida ${list} y cuánto vale el domicilio?`;
+  draft.consultaAsesor = { entregas: pending.map((d) => draft.entregas.indexOf(d)), desde: new Date().toISOString(), razon: escalationReason };
+  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text =
     why === "down"
       ? `No puedo ubicar direcciones en este momento 🙏 Ya le pregunto a la central cuánto vale el domicilio a ${list}. Te aviso en un momento.`
@@ -451,18 +483,15 @@ type NearEdge = { delivery: DeliveryDraft; zone: string; meters: number; precio:
  * diga antes al restaurante (las entregas sin servicio).
  */
 async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], note: string) {
+  const escalationReason = coverageQueryReason(near.map((n) => ({ address: fullAddress(n.delivery), zone: n.zone, meters: n.meters })));
   draft.consultaAsesor = {
     entregas: near.map((n) => draft.entregas.indexOf(n.delivery)),
     desde: new Date().toISOString(),
     motivo: "cobertura",
     cobertura: near.map((n) => ({ indice: draft.entregas.indexOf(n.delivery), zona: n.zone, metros: n.meters, precio: n.precio, km: n.km, fuente: n.fuente, desglose: n.desglose })),
+    razon: escalationReason,
   };
-  await updateConversation(ctx.conversation.id, {
-    botPaused: true,
-    escalationReason: coverageQueryReason(near.map((n) => ({ address: fullAddress(n.delivery), zone: n.zone, meters: n.meters }))),
-    draft,
-    failedAttempts: 0,
-  });
+  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text = [note, nearEdgeText(near.map((n) => deliveryLabel(n.delivery)))].filter(Boolean).join("\n\n");
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
@@ -537,7 +566,9 @@ async function lastOutgoingAt(conversationId: number): Promise<Date | null> {
  */
 export async function handleRestaurant(ctx: Context) {
   const now = ctx.message.timestamp;
-  const greeting = firstOfDay(await lastOutgoingAt(ctx.conversation.id), now) ? dayGreeting(now) : null;
+  const last = await lastOutgoingAt(ctx.conversation.id);
+  // La bienvenida, solo la primera vez que este número le escribe al bot.
+  const greeting = firstOfDay(last, now) ? dayGreeting(now, { firstEver: !last }) : null;
   return inGreetingTurn(ctx.conversation.id, greeting, () => respond(ctx));
 }
 
@@ -609,9 +640,23 @@ async function respond(ctx: Context) {
       return;
     }
     const midOrder = known.entregas.some((d) => d.direccionEntrega);
-    await say(conversation.id, message.phone, midOrder ? "¡Hola! 🙌 Aquí sigo con tu pedido." : ASK_DESTINATION);
+    const greeted = greetingPending(conversation.id);
+    await say(conversation.id, message.phone, midOrder ? stillOnOrderText(now, conversation.id, { greeted }) : helpText(now, conversation.id, { greeted }));
     return;
   }
+
+  // «¿Cómo hago un pedido?»: qué datos mandar, en viñetas, y que para solo
+  // cotizar basta la dirección. Sin el modelo.
+  if (onlyText && !/\d/.test(text) && asksHowItWorks(text)) {
+    await say(conversation.id, message.phone, howToText(config, restaurant));
+    return;
+  }
+
+  // «Gracias», «muchas gracias», «ok 👍»: no pide nada. No se responde (cada
+  // mensaje cuesta y no aporta) ni pasa por el modelo. Con un pedido a medio
+  // armar, solo un agradecimiento puro: «dale» u «ok» pueden ser confirmar, y
+  // eso lo lee el modelo. Si se le preguntó quién es, se le escucha.
+  if (onlyText && !known.preguntaIdentidad && isBareThanks(text, { strict: known.entregas.length > 0 })) return;
 
   // «¿Quién eres?», «¿eres un bot?»: se presenta, solo si lo preguntan. Si el
   // mensaje además trae un pedido, el pedido sigue normal después.
@@ -930,11 +975,14 @@ async function respond(ctx: Context) {
   const deliveries = draft.entregas.filter((d) => d.direccionEntrega);
   if (!deliveries.length) {
     if (!progressed && countFields(known) <= (restaurant ? 1 : 0) && conversation.failedAttempts === 0) {
-      const name = restaurant ? `, ${restaurant.name}` : "";
       await save(ctx, draft);
-      // Con el saludo del día encima, un segundo «¡Hola!» sobra.
-      const ask = greetingPending(conversation.id) ? "Envíame la dirección de entrega y te cotizo 🛵" : `¡Hola${name}! 🛵 Envíame la dirección de entrega y te cotizo.`;
-      await say(conversation.id, message.phone, ask);
+      // Quiere pedir: de una los datos del pedido, sin hacerle creer que
+      // primero hay que cotizar. Si solo pregunta el precio, la dirección.
+      const reply =
+        intent === "cotizar"
+          ? `${sure(now, conversation.id)}, envíame la dirección de entrega y te digo cuánto cuesta 🛵`
+          : `${sure(now, conversation.id)}, para hacer el pedido envíame:\n${orderDataList(config, restaurant)}`;
+      await say(conversation.id, message.phone, reply);
       return;
     }
     if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de entrega.`)) {
