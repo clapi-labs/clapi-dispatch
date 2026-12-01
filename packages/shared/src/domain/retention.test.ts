@@ -5,7 +5,7 @@ import { RETENTION_DEFAULTS, retentionConfig, retentionCutoff } from "./retentio
 
 describe("retentionConfig", () => {
   it("sin variables: 14 días de webhooks, 30 de evaluaciones y un año de chats", () => {
-    assert.deepEqual(retentionConfig({}), { processedMessagesDays: 14, engineEvaluationsDays: 30, messagesDays: 365 });
+    assert.deepEqual(retentionConfig({}), { processedMessagesDays: 14, engineEvaluationsDays: 30, messagesDays: 365, usageEventsDays: 400 });
     assert.deepEqual(retentionConfig({}), { ...RETENTION_DEFAULTS });
   });
 
@@ -14,8 +14,9 @@ describe("retentionConfig", () => {
       RETENTION_PROCESSED_MESSAGES_DAYS: "7",
       RETENTION_ENGINE_EVALUATIONS_DAYS: " 60 ",
       RETENTION_MESSAGES_DAYS: "180",
+      RETENTION_USAGE_EVENTS_DAYS: "200",
     });
-    assert.deepEqual(config, { processedMessagesDays: 7, engineEvaluationsDays: 60, messagesDays: 180 });
+    assert.deepEqual(config, { processedMessagesDays: 7, engineEvaluationsDays: 60, messagesDays: 180, usageEventsDays: 200 });
   });
 
   it("0 u off la apaga: esa tabla no se borra", () => {

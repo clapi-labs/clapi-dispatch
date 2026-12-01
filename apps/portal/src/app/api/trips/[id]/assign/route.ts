@@ -1,4 +1,4 @@
-import { assignTripTo, db, returnTripToDispatch, schema } from "@dispatch/shared/db";
+import { assignTripTo, db, recordSignal, returnTripToDispatch, schema } from "@dispatch/shared/db";
 import { eq } from "drizzle-orm";
 
 import { notifyBot } from "@/lib/bot";
@@ -32,6 +32,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
 
   const assigned = typeof courierId === "number" ? await assignTripTo(tripId, courierId, { byHand: true }) : null;
+  // Quitárselo a una moto cuenta como reasignar, aunque no elija otra.
+  if (trip.status !== "pending") await recordSignal("reassigned", { tripId });
+  else if (assigned) await recordSignal("manual_assign", { tripId });
   await notifyBot({ unassigned, assigned: assigned ? [tripId] : [] });
   if (typeof courierId === "number" && !assigned) return Response.json({ error: "Esa moto ya no está disponible" }, { status: 409 });
   return Response.json({ ok: true });

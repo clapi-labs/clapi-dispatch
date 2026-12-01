@@ -68,7 +68,7 @@ export async function say(conversationId: number | null, phone: string, text: st
   // Queda en el hilo del portal y en los registros, para corregirlo.
   if (!simulatorEnabled() && leaksTestText(text)) {
     console.error(`[produccion] no se envió un mensaje con texto de pruebas: ${text.slice(0, 80)}`);
-    if (conversationId) await recordMessage(conversationId, "bot", `${text}\n\n⚠️ No se envió: es un texto de pruebas y esto es producción.`);
+    if (conversationId) await recordMessage(conversationId, "bot", `${text}\n\n⚠️ No se envió: es un texto de pruebas y esto es producción.`, { sent: false });
     return { ok: false, reason: "network_error", error: "texto de pruebas bloqueado en producción" };
   }
 
@@ -83,6 +83,7 @@ export async function say(conversationId: number | null, phone: string, text: st
       waMessageId: result.ok ? result.messageId : null,
       tripId: options.tripId ?? null,
       replyTo: options.replyTo ?? null,
+      sent: result.ok,
     });
   }
   return result;
@@ -98,7 +99,7 @@ export async function sayVideo(
 ): Promise<SendResult> {
   if (!simulatorEnabled() && caption && leaksTestText(caption)) {
     console.error(`[produccion] no se envió un video con texto de pruebas: ${caption.slice(0, 80)}`);
-    if (conversationId) await recordMessage(conversationId, "bot", `[Video] ${caption}\n\n⚠️ No se envió: es un texto de pruebas y esto es producción.`);
+    if (conversationId) await recordMessage(conversationId, "bot", `[Video] ${caption}\n\n⚠️ No se envió: es un texto de pruebas y esto es producción.`, { sent: false });
     return { ok: false, reason: "network_error", error: "texto de pruebas bloqueado en producción" };
   }
 
@@ -109,6 +110,7 @@ export async function sayVideo(
       waMessageId: result.ok ? result.messageId : null,
       tripId: options.tripId ?? null,
       replyTo: options.replyTo ?? null,
+      sent: result.ok,
     });
   }
   return result;

@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, sql } from "drizzle-orm";
 
-import { db, needsHelpCondition, schema } from "@dispatch/shared/db";
+import { db, meterTurn, needsHelpCondition, recordSignal, schema } from "@dispatch/shared/db";
 import { normalizeDraft } from "@dispatch/shared";
 import { mediaConfig } from "@dispatch/shared/media";
 
@@ -267,10 +267,15 @@ async function openQuery(conversationId: number) {
  *  central responda una consulta: ese se conserva, con su panel. */
 export async function takeOver(conversationId: number) {
   const open = await openQuery(conversationId);
-  await db
-    .update(schema.conversations)
-    .set({ botPaused: true, escalationReason: TAKEOVER_REASON, draft: open ? open.draft : null, failedAttempts: 0 })
-    .where(eq(schema.conversations.id, conversationId));
+  // La intervención se mide en el pedido del que se hablaba, que se deduce
+  // antes de borrar el borrador.
+  await meterTurn({ conversationId, infer: {} }, async () => {
+    await db
+      .update(schema.conversations)
+      .set({ botPaused: true, escalationReason: TAKEOVER_REASON, draft: open ? open.draft : null, failedAttempts: 0 })
+      .where(eq(schema.conversations.id, conversationId));
+    await recordSignal("takeover");
+  });
 }
 
 /** "Devolver al bot": el asesor terminó y el bot vuelve a atender ese chat.

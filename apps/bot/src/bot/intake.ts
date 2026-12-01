@@ -1,10 +1,11 @@
 import { ESCALATION_MESSAGE, TAKEOVER_REASON, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
-import { db, findRestaurantByPhone, getBusinessState, schema } from "@dispatch/shared/db";
+import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
 
 import { remindWaitingForCentral } from "@/bot/advisor";
 import { findCourier, findRemovedCourier, handleCourier } from "@/bot/courier";
+import { isBareThanks } from "@/bot/greeting";
 import { say } from "@/bot/messaging";
 import { parseCourierButton } from "@/bot/notify";
 import { handleRestaurant } from "@/bot/order";
@@ -112,6 +113,7 @@ function content(message: IncomingMessage): schema.IncomingPayload {
 }
 
 export async function handleIncoming(incoming: IncomingMessage) {
+  const receivedAt = new Date();
   // El motorizado va primero: sus botones tienen que funcionar
   // siempre, aunque la central haya tomado su chat. Solo leído: casi nunca
   // se le responde, y un «escribiendo…» sin respuesta confunde.
@@ -132,6 +134,12 @@ export async function handleIncoming(incoming: IncomingMessage) {
     media,
   });
 
+  // Con la central al frente del chat nadie interpreta el mensaje: para medir
+  // su costo se deduce de qué pedido habla (docs/METRICAS-Y-COSTOS.md). Un
+  // «gracias» suelto no es de ninguno.
+  const said = message.kind === "text" ? message.text : null;
+  const centralLed = conversation.botPaused && !(said && isBareThanks(said)) ? { infer: { text: said, replyTo: message.replyTo } } : {};
+
   // Pausa general: el bot no le responde a nadie. Solo sigue funcionando
   // lo que marca el motorizado con sus botones, para cerrar lo que ya está en la calle.
   if ((await getBusinessState()).paused) {
@@ -144,7 +152,9 @@ export async function handleIncoming(incoming: IncomingMessage) {
   }
   if (courier) {
     await markRead(message.waMessageId);
-    return handleCourier(courier, conversation, message);
+    return meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, () =>
+      handleCourier(courier, conversation, message),
+    );
   }
 
   // Con un asesor al frente, el bot no contesta nada: escuchar y callar.
@@ -155,14 +165,18 @@ export async function handleIncoming(incoming: IncomingMessage) {
   // siguiente turno («y otro a la Calle 5» mientras se revisa la primera).
   if (conversation.botPaused) {
     if (!normalizeDraft(conversation.draft).consultaAsesor) {
-      await markHandled(conversation.id, messageId);
+      await meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, () =>
+        markHandled(conversation.id, messageId),
+      );
       return;
     }
     // Espera la respuesta de la central a una consulta del bot: una vez se le
     // dice al restaurante que se sigue esperando. Si la central intervino, ya
     // está hablando con él: el bot no se mete.
     const intervened = conversation.escalationReason === TAKEOVER_REASON;
-    if (!intervened && (await findRestaurantByPhone(message.phone))) await remindWaitingForCentral(conversation.id, message.phone, message.kind === "text" ? message.text : null);
+    await meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, async () => {
+      if (!intervened && (await findRestaurantByPhone(message.phone))) await remindWaitingForCentral(conversation.id, message.phone, said);
+    });
     return;
   }
 

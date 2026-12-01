@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db, schema } from "@dispatch/shared/db";
+import { db, recordMessageUsage, schema } from "@dispatch/shared/db";
 
 import type { StoredMedia } from "@/services/media/store";
 
@@ -27,11 +27,13 @@ export async function updateConversation(id: number, patch: Partial<Conversation
   await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, id));
 }
 
+/** Anota el mensaje en el hilo y en las métricas (docs/METRICAS-Y-COSTOS.md).
+ *  `sent: false`: no salió por WhatsApp, así que no cuenta como enviado. */
 export async function recordMessage(
   conversationId: number,
   role: schema.MessageRole,
   text: string,
-  extra?: { waMessageId?: string | null; tripId?: number | null; replyTo?: string | null; incoming?: schema.IncomingPayload; extraction?: (typeof schema.messages.$inferInsert)["extraction"]; media?: StoredMedia | null },
+  extra?: { waMessageId?: string | null; tripId?: number | null; replyTo?: string | null; incoming?: schema.IncomingPayload; extraction?: (typeof schema.messages.$inferInsert)["extraction"]; media?: StoredMedia | null; sent?: boolean },
 ): Promise<number> {
   const [row] = await db
     .insert(schema.messages)
@@ -59,6 +61,13 @@ export async function recordMessage(
     .returning({ id: schema.messages.id });
 
   await db.update(schema.conversations).set({ lastMessageAt: new Date() }).where(eq(schema.conversations.id, conversationId));
+  await recordMessageUsage({
+    conversationId,
+    sender: role === "restaurant" ? "contact" : role,
+    waMessageId: extra?.waMessageId,
+    tripId: extra?.tripId,
+    ok: extra?.sent,
+  });
   return row.id;
 }
 

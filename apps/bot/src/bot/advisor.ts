@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import { fullAddress, normalizeDraft } from "@dispatch/shared";
-import { db, findRestaurantByPhone, getBotConfig, schema } from "@dispatch/shared/db";
+import { db, findRestaurantByPhone, getBotConfig, meterTurn, recordSignal, schema } from "@dispatch/shared/db";
 
 import { noServiceText } from "@/bot/coverage";
 import { say } from "@/bot/messaging";
@@ -35,7 +35,11 @@ export type AdvisorAnswer = {
 
 export type AdvisorResult = { ok: true } | { ok: false; status: number; error: string };
 
-export async function answerAdvisorQuery(conversationId: number, answers: AdvisorAnswer[]): Promise<AdvisorResult> {
+export function answerAdvisorQuery(conversationId: number, answers: AdvisorAnswer[]): Promise<AdvisorResult> {
+  return meterTurn({ conversationId }, () => applyAdvisorAnswer(conversationId, answers));
+}
+
+async function applyAdvisorAnswer(conversationId: number, answers: AdvisorAnswer[]): Promise<AdvisorResult> {
   const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   if (!conversation) return { ok: false, status: 404, error: "No existe la conversación" };
   const draft = normalizeDraft(conversation.draft);
@@ -56,8 +60,11 @@ export async function answerAdvisorQuery(conversationId: number, answers: Adviso
     const d = draft.entregas[i];
     const a = byIndex.get(i)!;
     if (!d) continue;
-    if (a.direccion?.trim()) d.direccionEntrega = a.direccion.trim();
+    const corrected = a.direccion?.trim();
+    if (corrected && corrected !== d.direccionEntrega) await recordSignal("central_address");
+    if (corrected) d.direccionEntrega = corrected;
     if (a.valida) {
+      await recordSignal("address_approved");
       Object.assign(d, { cotizacion: { precio: a.precio!, km: null }, direccionUbicada: d.direccionEntrega, validadaPorAsesor: true });
     } else {
       Object.assign(d, { cotizacion: null, direccionUbicada: null, validadaPorAsesor: false });
@@ -107,6 +114,7 @@ async function answerCoverage(conversation: ConversationRow, draft: ReturnType<t
     if (a.valida) {
       const item = query.cobertura?.find((c) => c.indice === i);
       // El desglose solo vale si la central dejó el precio que calculó el bot.
+      if (item && item.precio !== a.precio) await recordSignal("central_price");
       const desglose = item?.desglose && item.precio === a.precio ? item.desglose : null;
       d.cotizacion = { precio: a.precio!, km: item?.km ?? null, fuente: item?.fuente, desglose };
     } else {

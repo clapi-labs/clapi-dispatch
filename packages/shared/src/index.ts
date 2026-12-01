@@ -19,4 +19,6 @@ export * from "./domain/service-hours";
 export * from "./domain/alerts";
 export * from "./domain/demand";
 export * from "./domain/retention";
+export * from "./domain/metering";
+export * from "./domain/usage-stats";
 export * from "./domain/system-health";

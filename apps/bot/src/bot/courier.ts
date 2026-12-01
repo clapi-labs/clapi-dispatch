@@ -7,6 +7,7 @@ import {
   db,
   getReturnDebt,
   openReturnDebts,
+  noteTrips,
   openTripCondition,
   resolveReturnDebtGroup,
   schema,
@@ -252,6 +253,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   if (button?.kind === "debt_done") {
     const debt = await getReturnDebt(button.debtId);
     if (!debt || debt.courierId !== courier.id) return;
+    if (debt.tripId) noteTrips([debt.tripId]);
     // Ya estaba cerrado (otro toque, o lo cerró la central): no hay nada que decir.
     if (debt.resolvedAt) return;
     const closed = await resolveReturnDebtGroup(debt.id, { kind: "courier" });
@@ -261,6 +263,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   // «Ya volví» de antes de los pendientes: el servicio ya terminó al entregar.
   if (button?.kind === "back") return;
   if (button) {
+    noteTrips([button.tripId]);
     if (!(await isMine(courier.id, button.tripId))) {
       await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre 🙏", { tripId: button.tripId });
       return;

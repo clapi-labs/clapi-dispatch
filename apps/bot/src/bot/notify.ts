@@ -14,6 +14,7 @@ import {
   markReturnDebtsClaimed,
   markReturnDebtsClosingNotified,
   markReturnDebtsReminded,
+  noteTrips,
   openGroupOf,
   openReturnDebts,
   openReturnDebtsOfTrip,
@@ -680,6 +681,9 @@ export async function handleRestaurantDebtClaim(
   const [allDebts, demand] = await Promise.all([openReturnDebts(), getDemandLevel()]);
   const debts = allDebts.filter((d) => sameRestaurant(input, d));
   const groups = groupDebts(debts);
+  // Si solo puede ser de un pedido, el reclamo es de ese.
+  const claimed = [...new Set(debts.filter((d) => !input.claim.reason || d.reason === input.claim.reason).map((d) => d.tripId))];
+  if (claimed.length === 1 && claimed[0] !== null) noteTrips([claimed[0]]);
   const courierIds = [...new Set(groups.map((g) => g.courierId))];
   const couriers = courierIds.length
     ? await db.select().from(schema.couriers).where(inArray(schema.couriers.id, courierIds))
