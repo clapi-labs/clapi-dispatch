@@ -2,6 +2,7 @@ import { sql, type SQL } from "drizzle-orm";
 
 import { retentionConfig, retentionCutoff, type RetentionConfig } from "../domain/retention";
 import { db } from "./client";
+import { purgeUsageEvents } from "./usage-report";
 
 /**
  * Borra lo que ya pasó su tiempo de retención (domain/retention.ts). Lo corre
@@ -17,7 +18,7 @@ import { db } from "./client";
 export const RETENTION_BATCH = 5000;
 const MAX_BATCHES = 40;
 
-export type RetentionResult = { processedMessages: number; engineEvaluations: number; messages: number };
+export type RetentionResult = { processedMessages: number; engineEvaluations: number; messages: number; usageEvents: number };
 
 async function deleteInBatches(deleteOne: () => Promise<number>): Promise<number> {
   let total = 0;
@@ -37,7 +38,7 @@ async function count(query: SQL): Promise<number> {
 }
 
 export async function runRetention(now = new Date(), config: RetentionConfig = retentionConfig()): Promise<RetentionResult> {
-  const result: RetentionResult = { processedMessages: 0, engineEvaluations: 0, messages: 0 };
+  const result: RetentionResult = { processedMessages: 0, engineEvaluations: 0, messages: 0, usageEvents: 0 };
 
   if (config.processedMessagesDays !== null) {
     const cutoff = retentionCutoff(config.processedMessagesDays, now);
@@ -68,6 +69,10 @@ export async function runRetention(now = new Date(), config: RetentionConfig = r
         select id from messages where created_at < ${cutoff} order by id limit ${RETENTION_BATCH})`),
     );
   }
+
+  // Al final: si no se pueden cerrar los totales de esos días, esto falla sin
+  // frenar lo demás, y el detalle se queda.
+  if (config.usageEventsDays !== null) result.usageEvents = await purgeUsageEvents(retentionCutoff(config.usageEventsDays, now));
 
   return result;
 }

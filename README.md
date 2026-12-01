@@ -25,6 +25,7 @@ Automatización de domicilios para una agencia de logística B2B: los restaurant
 | [`docs/CONVERSACIONES-REALES.md`](docs/CONVERSACIONES-REALES.md) | Conversaciones reales del cliente, base de los casos de prueba |
 | [`docs/INFRAESTRUCTURA.md`](docs/INFRAESTRUCTURA.md) | Arquitectura, entornos y decisiones de infraestructura |
 | [`docs/OPERACION.md`](docs/OPERACION.md) | Servidor: desplegar, secretos, usuarios, simulador y diagnóstico |
+| [`docs/METRICAS-Y-COSTOS.md`](docs/METRICAS-Y-COSTOS.md) | Qué es un servicio, qué se mide, cuánto cuesta y cómo actualizar los precios |
 | [`docs/ACCESO-SERVIDOR.md`](docs/ACCESO-SERVIDOR.md) | Pedir acceso SSH al servidor de staging |
 | [`docs/SEGURIDAD.md`](docs/SEGURIDAD.md) | Reglas mínimas de seguridad, qué hacer si se filtra una llave y la rutina mensual |
 

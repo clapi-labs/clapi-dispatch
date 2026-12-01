@@ -13,6 +13,7 @@ import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 
 import { CANCEL_REQUEST_REASON_PREFIX } from "../domain/cancel-request";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
+import { CANCEL_REASONS } from "../domain/trip-cancel";
 import { db } from "./client";
 import { assignments, conversations, courierRoutes, couriers, engineEvaluations, trips } from "./schema";
 import { assignableByHand, dispatchableCourier } from "./simulator-flag";
@@ -159,7 +160,7 @@ export async function closeUndeliveredTrip(tripId: number): Promise<boolean> {
   const now = new Date();
   const [trip] = await db
     .update(trips)
-    .set({ status: "cancelled", cancelledAt: now, cancelReason: "El cliente no contestó", cancelFee: sql`nullif(${trips.deliveryFee}, 0)`, updatedAt: now })
+    .set({ status: "cancelled", cancelledAt: now, cancelReason: "El cliente no contestó", cancelledBy: "undelivered", cancelFee: sql`nullif(${trips.deliveryFee}, 0)`, updatedAt: now })
     .where(and(eq(trips.id, tripId), eq(trips.status, "en_route")))
     .returning({ id: trips.id });
   if (!trip) return false;
@@ -194,10 +195,12 @@ export async function cancelTrip(
 ): Promise<CancelledTrip | null> {
   const now = new Date();
   const [assignment] = await db.select().from(assignments).where(eq(assignments.tripId, tripId)).limit(1);
+  // Lo pidió el restaurante: se lo canceló el bot, o la central con ese motivo.
+  const byRestaurant = onlyBeforePickup || reason.trim() === CANCEL_REASONS[0];
   const fee = charge && assignment?.courierId ? sql`nullif(${trips.deliveryFee}, 0)` : null;
   const [trip] = await db
     .update(trips)
-    .set({ status: "cancelled", cancelledAt: now, cancelReason: reason.trim() || null, cancelFee: fee, updatedAt: now })
+    .set({ status: "cancelled", cancelledAt: now, cancelReason: reason.trim() || null, cancelledBy: byRestaurant ? "restaurant" : "central", cancelFee: fee, updatedAt: now })
     .where(
       and(
         eq(trips.id, tripId),

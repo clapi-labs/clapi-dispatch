@@ -7,6 +7,7 @@ import {
   MAX_CLARIFICATION_ATTEMPTS,
   closedMessage,
   closedNoticeDue,
+  correctedFields,
   countFields,
   DRAFT_DROPPED_TEXT,
   deliveryLabel,
@@ -45,12 +46,18 @@ import {
 import {
   cancelTrip,
   db,
+  detachTurn,
   getBotConfig,
   getServiceHours,
   hoursFor,
   linkRestaurantPhone,
   listServiceZones,
+  meterTurn,
+  newOrderKey,
+  noteInferredTrips,
+  noteTrips,
   quoteByDistance,
+  recordSignal,
   saveRestaurant,
   schema,
   type BotConfig,
@@ -257,6 +264,7 @@ async function cancelRequested(ctx: Context, quoted: Trip | null) {
       return;
     }
   }
+  noteTrips(trips.map((t) => t.id));
   const codes = trips.map((t) => t.code);
   await updateConversation(conversation.id, { botPaused: true, escalationReason: cancelReason(codes), failedAttempts: 0 });
   await say(conversation.id, message.phone, cancelReceivedText(codes), trips.length === 1 ? { replyTo: trips[0].sourceWaMessageId, tripId: trips[0].id } : undefined);
@@ -269,7 +277,10 @@ async function escalate(ctx: Context, reason: string) {
 
 /** Un mensaje que no aportó nada suma un intento; al tope, pasa a un asesor.
  *  Devuelve `false` si ya escaló. */
-async function countAttempt(ctx: Context, draft: OrderDraft, progressed: boolean, reason: string) {
+async function countAttempt(ctx: Context, draft: OrderDraft, progressed: boolean, reason: string, corrected = false) {
+  // Se le va a preguntar lo mismo, o pasa a la central. Corregir un dato no
+  // suma datos, pero sí cambia lo que se le responde.
+  if (!progressed && !corrected) await recordSignal("repeat_question");
   const attempts = progressed ? 0 : ctx.conversation.failedAttempts + 1;
   if (attempts >= MAX_CLARIFICATION_ATTEMPTS) {
     await escalate(ctx, reason);
@@ -501,7 +512,7 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
  * solo preguntar un precio, un pin suelto es un pedido aparte.
  */
 function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">): OrderDraft {
-  const next: OrderDraft = draft.soloPrecio ? { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, soloPrecio: false } : draft;
+  const next: OrderDraft = draft.soloPrecio ? { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, soloPrecio: false, claveMedicion: newOrderKey() } : draft;
   const last = next.entregas[next.entregas.length - 1];
   const target = last && !last.ubicacionEntrega ? last : emptyDelivery();
   if (target !== last) next.entregas.push(target);
@@ -564,6 +575,12 @@ async function lastOutgoingAt(conversationId: number): Promise<Date | null> {
  * el primer mensaje que se le envíe lleva el saludo encima (bot/greeting.ts).
  */
 export async function handleRestaurant(ctx: Context) {
+  const { message, conversation } = ctx;
+  // Todo lo que cueste este turno se mide junto (docs/METRICAS-Y-COSTOS.md).
+  return meterTurn({ conversationId: conversation.id, startedAt: message.timestamp, inbound: message.turnMessageIds ?? [message.waMessageId] }, () => greetAndRespond(ctx));
+}
+
+async function greetAndRespond(ctx: Context) {
   const now = ctx.message.timestamp;
   const last = await lastOutgoingAt(ctx.conversation.id);
   // La bienvenida, solo la primera vez que este número le escribe al bot.
@@ -587,7 +604,10 @@ async function respond(ctx: Context) {
   const known = stale ? emptyDraft() : rawKnown;
   if (restaurant) known.origenRestaurante = restaurant.name;
   let draft: OrderDraft = structuredClone(known);
+  // Desde su primer mensaje, lo que cueste este pedido va con esta clave.
+  draft.claveMedicion ??= newOrderKey();
   let confirms = false;
+  let corrected = false;
   let fromImage = false;
   let saidName: string | null = null;
   let query: "estado" | "cobertura" | null = null;
@@ -655,7 +675,10 @@ async function respond(ctx: Context) {
   // mensaje cuesta y no aporta) ni pasa por el modelo. Con un pedido a medio
   // armar, solo un agradecimiento puro: «dale» u «ok» pueden ser confirmar, y
   // eso lo lee el modelo. Si se le preguntó quién es, se le escucha.
-  if (onlyText && !known.preguntaIdentidad && isBareThanks(text, { strict: known.entregas.length > 0 })) return;
+  if (onlyText && !known.preguntaIdentidad && isBareThanks(text, { strict: known.entregas.length > 0 })) {
+    detachTurn();
+    return;
+  }
 
   // «¿Quién eres?», «¿eres un bot?»: se presenta, solo si lo preguntan. Si el
   // mensaje además trae un pedido, el pedido sigue normal después.
@@ -744,6 +767,8 @@ async function respond(ctx: Context) {
         await closedForOrders(ctx, hours.opensAt, now);
         return;
       }
+      // Sin un pedido a medio armar, puede ser un reclamo de uno ya hecho.
+      if (!before.entregas.length) await noteInferredTrips(conversation.id, { text, replyTo: message.replyTo });
       await escalate(ctx, "El restaurante dio datos confusos o pidió hablar con una persona.");
       return;
     }
@@ -773,6 +798,7 @@ async function respond(ctx: Context) {
         ? { restaurant }
         : await recognizeRestaurant({ byPhone: restaurant, saidName, profileName: conversation.displayName, reviewed: draft.nombresRevisados ?? [] });
       const rest = rec.restaurant ?? restaurant;
+      await noteInferredTrips(conversation.id, { text, replyTo: message.replyTo });
       const restName = rest?.name ?? draft.origenRestaurante ?? conversation.displayName ?? message.phone;
       await handleRestaurantDebtClaim(
         {
@@ -830,6 +856,7 @@ async function respond(ctx: Context) {
     const newAddress = !!changed?.incoming.direccionEntrega && changed.incoming.direccionEntrega !== changed.before.direccionEntrega;
     const updateCtx = { conversation, phone: message.phone };
     if (quoted && newAddress) {
+      noteTrips([quoted.id]);
       await escalate(ctx, `Pidió cambiar la dirección del pedido ${quoted.code}, que ya estaba creado.`);
       return;
     }
@@ -864,11 +891,17 @@ async function respond(ctx: Context) {
     if ((before.soloPrecio || priceOnly) && !extraction.confirms) {
       const fresh = fields.entregas.filter((e) => e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega));
       if (fresh.length) {
-        draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null };
+        // La cotización anterior no terminó en pedido: lo que costó no es de esta.
+        const again = before.entregas.length > 0;
+        draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, ...(again ? { claveMedicion: newOrderKey() } : {}) };
         fields = { ...fields, entregas: fresh, quitar: [] };
       }
     }
+    const stored = draft.entregas;
     draft = mergeTripFields(draft, fields);
+    // Antes de quitar entregas: después las posiciones ya no coinciden.
+    corrected = stored.some((d, i) => correctedFields(d, draft.entregas[i]).length > 0);
+    if (corrected) await recordSignal("restaurant_correction");
     // «Es una casa», «no es unidad»: a la que se le estaba pidiendo la torre y el apto por el punto.
     if (saysNotAUnit(text)) {
       for (const d of draft.entregas.filter((e) => e.pideUnidad && !e.detalleDireccion)) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
@@ -984,7 +1017,7 @@ async function respond(ctx: Context) {
       await say(conversation.id, message.phone, reply);
       return;
     }
-    if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de entrega.`)) {
+    if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de entrega.`, corrected)) {
       await say(conversation.id, message.phone, "Anotado ✅ ¿A qué dirección es la entrega?");
     }
     return;
@@ -1038,7 +1071,7 @@ async function respond(ctx: Context) {
     const asked = draft.origenRestaurante
       ? `No encuentro «${draft.origenRestaurante}» en el mapa 🗺️ ¿Me escribes la dirección de recogida con el número completo y el barrio?`
       : "¿Desde qué dirección se recoge? (con el número completo y el barrio)";
-    if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de recogida que se pueda ubicar.`)) {
+    if (await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos sin dirección de recogida que se pueda ubicar.`, corrected)) {
       await say(conversation.id, message.phone, asked, { replyTo: originQuote(ctx, draft) });
     }
     return;
@@ -1155,7 +1188,7 @@ async function respond(ctx: Context) {
     // Un precio nuevo siempre se muestra, sin contar intentos.
     const reason = reply.summary ? "sin confirmar el servicio" : "sin los datos que faltan";
     if (priceChanged) await save(ctx, draft);
-    else if (!(await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos ${reason}.`))) return;
+    else if (!(await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos ${reason}.`, corrected))) return;
     const replyText = !priceChanged && !reply.summary && progressed ? `Anotado ✅\n\n${reply.text}` : reply.text;
     await say(conversation.id, message.phone, replyText, { replyTo, buttons: reply.buttons });
     return;

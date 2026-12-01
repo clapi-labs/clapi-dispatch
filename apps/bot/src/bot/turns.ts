@@ -127,6 +127,7 @@ function combined(rows: Row[], from: Sender): IncomingMessage {
   }
   return {
     ...base(rows[0], from),
+    turnMessageIds: rows.map(idOf),
     replyTo,
     kind: "text",
     text: texts.join("\n"),

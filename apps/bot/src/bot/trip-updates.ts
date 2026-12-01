@@ -1,4 +1,6 @@
-import { fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripUpdate } from "@dispatch/shared";
+import { correctedFields, fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripUpdate } from "@dispatch/shared";
+
+import { newOrderKey, recordSignal, settleOrderKey, tagTurn } from "@dispatch/shared/db";
 
 import { say } from "@/bot/messaging";
 import { notifyTripUpdated } from "@/bot/notify";
@@ -69,6 +71,14 @@ export async function applyTripUpdate(ctx: Context, trip: Trip, update: TripUpda
     patch.requiresCashReturn = update.metodoPago === "efectivo";
   }
   await updateTrip(trip.id, patch);
+  const stored = {
+    detalleDireccion: trip.deliveryAddress.split(" · ")[1] ?? null,
+    telefonoCliente: trip.customerPhone,
+    nombreCliente: trip.customerName,
+    valorACobrar: trip.valueToCollect,
+    metodoPago: trip.paymentMethod,
+  };
+  if (correctedFields(stored, update).length) await recordSignal("restaurant_correction", { tripId: trip.id });
 
   const change = describe(update);
   await say(ctx.conversation.id, ctx.phone, `Anotado ✅ ${trip.code}: ${change}`, { replyTo: trip.sourceWaMessageId, tripId: trip.id });
@@ -90,7 +100,10 @@ export async function routeTripUpdate(ctx: Context, update: TripUpdate, draft: O
 
   // Varios abiertos: se guarda el cambio y se pregunta. Hasta 3 van como
   // botones (el tope de WhatsApp); con más, se le pide citar el pedido.
-  await updateConversation(ctx.conversation.id, { draft: { ...draft, actualizacionPendiente: update } });
+  // Su costo espera con él hasta saber de qué pedido habla.
+  const claveMedicion = newOrderKey();
+  tagTurn(claveMedicion);
+  await updateConversation(ctx.conversation.id, { draft: { ...draft, actualizacionPendiente: { ...update, claveMedicion } } });
   const list = trips.map((t) => `• ${t.code}: ${t.deliveryAddress}`).join("\n");
   if (trips.length <= 3) {
     await say(ctx.conversation.id, ctx.phone, `¿De cuál pedido hablas? 🤔\n\n${list}`, {
@@ -111,5 +124,6 @@ export async function pickTrip(ctx: Context, buttonId: string, draft: OrderDraft
     await say(ctx.conversation.id, ctx.phone, "No tengo ningún cambio pendiente 🤔 ¿Me lo repites?");
     return;
   }
+  await settleOrderKey(update.claveMedicion, [trip.id]);
   await applyTripUpdate(ctx, trip, update);
 }

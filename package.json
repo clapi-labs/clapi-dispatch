@@ -31,6 +31,7 @@
     "user:create": "npm run user:create --workspace=@dispatch/shared --",
     "zonas:importar": "npm run zonas:importar --workspace=@dispatch/shared --",
     "calles:comparar": "npm run calles:comparar --workspace=@dispatch/shared --",
+    "costos:historial": "npm run costos:historial --workspace=@dispatch/shared --",
     "restaurant:create": "npm run restaurant:create --workspace=@dispatch/bot --"
   },
   "devDependencies": {

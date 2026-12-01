@@ -13,6 +13,7 @@ import { and, eq, like } from "drizzle-orm";
 
 import { ERRAND_REASON_PREFIX, errandRequest } from "../domain/errand";
 import { db } from "./client";
+import { settleErrand } from "./metering";
 import { findRestaurantByPhone } from "./restaurants";
 import { conversations, trips } from "./schema";
 import { nextTripCode } from "./trip-code";
@@ -78,6 +79,7 @@ export async function createErrandTrip(conversationId: number, price: number): P
       deliveryFee: Math.max(0, Math.round(price)),
     })
     .returning();
+  await settleErrand(conversationId, trip.id);
   return { ok: true, value: trip };
 }
 

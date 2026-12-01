@@ -17,6 +17,7 @@ import {
 } from "@dispatch/shared";
 
 import { env } from "../../env";
+import { callOpenAi } from "./usage";
 import type { DownloadedImage } from "@/services/whatsapp/client";
 
 /** `confirms`: el restaurante aceptó el servicio cotizado (lo dice el modelo;
@@ -182,13 +183,8 @@ export async function interpretMessage(
     ],
   });
 
-  const call = () =>
-    fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.openai.apiKey}` },
-      body,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+  // Cada intento se mide aparte: el que se repite también se puede cobrar.
+  const call = () => callOpenAi({ body, signal: AbortSignal.timeout(TIMEOUT_MS) }, images.length);
 
   try {
     let response: Response;
