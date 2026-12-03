@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, like, sql } from "drizzle-orm";
 
 import {
   CLOSING_REMINDER_MINUTES,
@@ -11,13 +11,17 @@ import { db, getServiceHours, hoursFor, listRestaurants, normalizePhone, schema 
 
 import { say } from "@/bot/messaging";
 
+/** Cómo empieza el recordatorio (`closingReminderMessage`): con esto se sabe si ya se mandó. */
+const CLOSING_REMINDER_PREFIX = "⏰ Recibimos servicios hasta";
+
 /**
  * El cierre de cada restaurante (docs/BOT.md, «Horario»). Lo llama el tick:
  *
  * - Faltando `CLOSING_REMINDER_MINUTES` para su hora límite, a quien tiene un
  *   pedido a medio armar se le recuerda que lo confirme antes. Una vez por
- *   pedido: la marca va en el borrador y se pone con un UPDATE condicional,
- *   así que dos ticks a la vez no lo mandan dos veces.
+ *   jornada: con un pedido tras otro antes del cierre se mandaba en cada uno
+ *   (6 veces en 3 minutos el 2/12). La marca va en el borrador y se pone con un
+ *   UPDATE condicional, así que dos ticks a la vez no lo mandan dos veces.
  * - Pasada la hora límite, ese pedido se descarta: ya no se recibe, aunque
  *   haya empezado antes. Si el restaurante escribe, recibe el aviso de fuera
  *   de horario (`bot/order.ts`).
@@ -70,9 +74,28 @@ export async function handleClosing(now = new Date()): Promise<number[]> {
       )
       .returning({ id: schema.conversations.id });
     if (!claimed) continue;
+    // Ya se le dijo en esta jornada, con otro pedido: no se repite.
+    if (await remindedSince(c.id, opening)) continue;
 
     await say(c.id, c.phone, closingReminderMessage(restaurantHours.deadline), { replyTo: draft.mensajeOrigen });
     reminded.push(c.id);
   }
   return reminded;
+}
+
+/** ¿Ya recibió el recordatorio del cierre desde que abrió la jornada? */
+async function remindedSince(conversationId: number, opening: Date): Promise<boolean> {
+  const [row] = await db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(
+      and(
+        eq(schema.messages.conversationId, conversationId),
+        eq(schema.messages.role, "bot"),
+        gte(schema.messages.createdAt, opening),
+        like(schema.messages.text, `${CLOSING_REMINDER_PREFIX}%`),
+      ),
+    )
+    .limit(1);
+  return !!row;
 }

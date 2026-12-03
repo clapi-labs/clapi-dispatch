@@ -233,7 +233,7 @@ function onTheWayText(row: Row, where: string, courier: string, now = new Date()
     return `📦 ${trip.code}${where}: ${courier} ya lo recogió y va camino al cliente${eta ? `. Llega en unos ${eta} minutos` : ""}.`;
   }
   if (phase === "at_delivery") return `📍 ${trip.code}${where}: ${courier} ya llegó donde el cliente.`;
-  if (phase === "waiting_customer") return `⏰ ${trip.code}${where}: ${courier} está donde el cliente, pero el cliente no contesta. La central ya está al tanto.`;
+  if (phase === "waiting_customer") return `⏰ ${trip.code}${where}: ${courier} está donde el cliente, pero el cliente no contesta. Si hablas con él y te dice que ya sale, escríbeme y le aviso a ${courier}.`;
   if (phase === "undelivered") return `↩️ ${trip.code}${where}: el cliente no contestó y ${courier} lo está devolviendo al restaurante.`;
   return `🛵 ${trip.code}${where}: va ${courier}.`;
 }

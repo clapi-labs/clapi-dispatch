@@ -473,10 +473,43 @@ export async function notifyCustomerNoAnswer(tripId: number) {
     await say(
       restaurant.id,
       restaurant.phone,
-      `⚠️ Pedido ${row.trip.code}: el cliente no contesta${who ? ` (${who})` : ""}. El domiciliario lo espera hasta ${config.customerWaitMinutes} minutos. ¿Puedes contactarlo?`,
+      `⚠️ Pedido ${row.trip.code}: el cliente no contesta${who ? ` (${who})` : ""}. El domiciliario lo espera hasta ${config.customerWaitMinutes} minutos. ¿Puedes contactarlo? Si te dice que ya sale, escríbeme y le aviso al domiciliario.`,
       { replyTo: row.trip.sourceWaMessageId, tripId },
     );
   }
+}
+
+/**
+ * El restaurante habló con su cliente: «ya contestó», «ya baja». A la moto se
+ * le dice, y si lo estaba esperando la espera vuelve a contar desde ahora: sin
+ * esto el tick le mandaba devolver un pedido cuyo cliente ya venía. Devuelve
+ * en qué iba el viaje y quién lo lleva; `undelivered` si la espera ya se había
+ * cumplido (la moto va de regreso y no se le dice nada). `null` sin moto.
+ */
+export async function notifyCustomerComing(tripId: number): Promise<{ courierName: string | null; undelivered: boolean } | null> {
+  const [row, config] = await Promise.all([loadTrip(tripId), getBotConfig()]);
+  if (!row?.courier || !row.assignment) return null;
+  const courierName = row.assignment.courierName ?? row.courier.name;
+  const phase = tripPhase({ ...row.assignment, status: row.trip.status });
+  if (phase === "undelivered") return { courierName, undelivered: true };
+
+  const waiting = phase === "waiting_customer";
+  if (waiting) {
+    // Condicional, igual que `closeCustomerWaits`: si el tick ya cerró la espera, ganó él.
+    const [restarted] = await db
+      .update(schema.assignments)
+      .set({ customerWaitAt: new Date() })
+      .where(and(eq(schema.assignments.tripId, tripId), isNull(schema.assignments.undeliveredAt), isNull(schema.assignments.deliveredAt)))
+      .returning({ tripId: schema.assignments.tripId });
+    if (!restarted) return { courierName, undelivered: true };
+  }
+  await courierSay(
+    row.courier.id,
+    row.courier.phone,
+    `📢 ${row.trip.code}: el restaurante habló con el cliente y ya sale. Espéralo${waiting ? ` (hasta ${config.customerWaitMinutes} minutos más)` : ""} y marca la entrega.`,
+    { replyTo: await lastBotMessageAbout(tripId, row.courier.phone), tripId, buttons: deliveryButtons(tripId, { waiting }) },
+  );
+  return { courierName, undelivered: false };
 }
 
 /** Le quitaron el pedido para dárselo a otra moto. */
