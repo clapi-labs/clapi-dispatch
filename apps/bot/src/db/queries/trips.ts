@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { db, nextTripCode, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
-import { fullAddress, requiresCashReturn, type DeliveryDraft, type FareSplit } from "@dispatch/shared";
+import { fullAddress, requiresCashReturn, tripPhase, type DeliveryDraft, type FareSplit, type TripPhase } from "@dispatch/shared";
 
 /** La recogida de un restaurante registrado, con su detalle ("Local 12") si lo tiene. */
 function restaurantPickup(restaurant: Restaurant | null) {
@@ -174,4 +174,61 @@ export async function knownUnitNear(point: { lat: number; lng: number }): Promis
     )
     .limit(1);
   return !!row;
+}
+
+/** Los pedidos abiertos con su moto y en qué van (`domain/phase.ts`), del más nuevo al más viejo. */
+export async function openTripsWithPhase(conversationId: number): Promise<{ trip: Trip; phase: TripPhase }[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments })
+    .from(schema.trips)
+    .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .where(
+      and(
+        eq(schema.trips.conversationId, conversationId),
+        inArray(schema.trips.status, ["pending", "assigned", "en_route"]),
+        gt(schema.trips.createdAt, new Date(Date.now() - 12 * 60 * 60_000)),
+      ),
+    )
+    .orderBy(desc(schema.trips.createdAt));
+  return rows.map(({ trip, assignment }) => ({ trip, phase: tripPhase({ ...(assignment ?? {}), status: trip.status }) }));
+}
+
+/** La dirección sin la puerta, en minúsculas, sin tildes ni signos: para reconocer la misma dirección escrita igual. */
+export function addressKey(address: string): string {
+  return address
+    .split(" · ")[0]
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Cuánto atrás se recuerda una dirección a la que ya se le llevó a un restaurante. */
+const KNOWN_DELIVERY_DAYS = 60;
+
+/**
+ * A esta misma dirección ya se le llevó a este restaurante: con su punto en el
+ * mapa, o sin punto y con el precio que aprobó la central. Así no se le vuelve
+ * a preguntar a la central lo mismo (pruebas del 2/12: «Carrera 102 # 42-65,
+ * Unidad Cali Alto» se consultó 3 veces el mismo día). Solo del mismo
+ * restaurante: el precio de la central depende de dónde se recoge. El más reciente.
+ */
+export async function knownDelivery(restaurantId: number, address: string): Promise<{ location: { lat: number; lng: number } | null; fee: number } | null> {
+  const key = addressKey(address);
+  if (!key) return null;
+  const rows = await db
+    .select({ address: schema.trips.deliveryAddress, location: schema.trips.deliveryLocation, fee: schema.trips.deliveryFee })
+    .from(schema.trips)
+    .where(
+      and(
+        eq(schema.trips.restaurantId, restaurantId),
+        eq(schema.trips.kind, "delivery"),
+        gt(schema.trips.createdAt, new Date(Date.now() - KNOWN_DELIVERY_DAYS * 24 * 60 * 60_000)),
+      ),
+    )
+    .orderBy(desc(schema.trips.createdAt))
+    .limit(500);
+  const hit = rows.find((r) => addressKey(r.address) === key);
+  return hit ? { location: hit.location ?? null, fee: hit.fee } : null;
 }

@@ -367,7 +367,7 @@ Cómo se enciende y se usa: [OPERACION.md](OPERACION.md), «Simulador».
 
 ### Cliente que no contesta
 
-La lista de entrega también trae «Cliente no contesta». El domiciliario espera hasta 10 minutos (`customerWaitMinutes`) sin recibir pedidos, y el restaurante recibe el aviso para contactar al cliente, porque la agencia nunca le escribe. Si el cliente sale, marca la entrega. Si no, le llega «Devolví el pedido», el restaurante se entera y, al tocarlo, el viaje se cancela. Hoy un pedido devuelto no suma al arqueo.
+La lista de entrega también trae «Cliente no contesta». El domiciliario espera hasta 10 minutos (`customerWaitMinutes`) sin recibir pedidos, y el restaurante recibe el aviso para contactar al cliente, porque la agencia nunca le escribe. Si el restaurante logra hablar con su cliente y escribe «ya contestó», «ya sale» o «ya baja», el bot se lo pasa a la moto («el restaurante habló con el cliente y ya sale») y la espera vuelve a contar desde ahí; si la espera ya se había cumplido y la moto va de regreso, el chat pasa a la central para decidir si vuelve (`routeCustomerComing` en `apps/bot/src/bot/trip-updates.ts`). Si el cliente sale, marca la entrega. Si no, le llega «Devolví el pedido», el restaurante se entera y, al tocarlo, el viaje se cancela. Hoy un pedido devuelto no suma al arqueo.
 
 ### Cuando la central interviene
 

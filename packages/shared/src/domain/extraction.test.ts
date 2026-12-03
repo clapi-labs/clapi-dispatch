@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  dropLastOf,
+  notResidential,
+  saysNotAUnit,
   ambiguousAddress,
   DRAFT_TTL_MS,
   emptyDelivery,
+  missingFields,
+  DEFAULT_REQUIRED_FIELDS,
   emptyDraft,
   fixPaymentMethod,
   isStaleDraft,
@@ -277,5 +282,38 @@ describe("shouldStaySilentAfterQuote", () => {
       shouldStaySilentAfterQuote({ hadPriceBefore: true, priceChanged: false, progressed: false, query: null, intent: null, text: "Hola.." }),
       false,
     );
+  });
+});
+
+describe("saysNotAUnit y notResidential: torre y apto donde no aplica (pruebas del 2/12)", () => {
+  it("«Casa» a secas, «es una clínica», «no lleva torre» dicen que no es una unidad", () => {
+    for (const t of ["Casa", "casa.", "Es una casa", "No hay torre y apartamento, es una clínica", "no lleva torre", "es una universidad"]) assert.equal(saysNotAUnit(t), true, t);
+    for (const t of ["Casa 14", "Torre 1-202", "casa campestre los pinos 3", "no se"]) assert.equal(saysNotAUnit(t), false, t);
+  });
+
+  it("una clínica o una universidad no es de vivienda; un conjunto sí", () => {
+    for (const a of ["Clínica Los Robles, entrada de urgencias", "Universidad Autónoma, portería 3", "Centro Comercial Jardín Plaza"]) assert.equal(notResidential(a), true, a);
+    for (const a of ["Conjunto Residencial Los Almendros", "Calle 5 # 10-20", "Unidad Las Palmas"]) assert.equal(notResidential(a), false, a);
+  });
+});
+
+describe("dropLastOf: «ya ese no» quita la última entrega (2/12)", () => {
+  const two = [{}, {}];
+  it("las formas de decirlo", () => {
+    for (const t of ["Ya ese no", "ese no", "Esa ya no", "el último no", "quita ese", "bórrame el último", "no, ese no"]) assert.deepEqual(dropLastOf(t, two), [2], t);
+  });
+  it("con una sola entrega, u otra frase, no", () => {
+    assert.deepEqual(dropLastOf("Ya ese no", [{}]), []);
+    for (const t of ["ese no es el teléfono, es 3001234567", "no cancelalo", "ya no gracias"]) assert.deepEqual(dropLastOf(t, two), [], t);
+  });
+});
+
+describe("missingFields: la puerta sin número no basta (3/12)", () => {
+  const base = { ...emptyDelivery(), direccionEntrega: "Carrera 9A # 8-76, Conjunto Los Pinos", nombreCliente: "Ana", telefonoCliente: "3001234567", listoEnMinutos: 10 };
+  it("«Torre» sola pide la torre y el apartamento", () => {
+    assert.ok(missingFields({ ...base, detalleDireccion: "Torre" }, DEFAULT_REQUIRED_FIELDS).includes("detalleDireccion"));
+  });
+  it("con número, o la portería, está completa", () => {
+    for (const door of ["Torre 3 apto 702", "C202", "Portería"]) assert.ok(!missingFields({ ...base, detalleDireccion: door, esConjunto: true }, DEFAULT_REQUIRED_FIELDS).includes("detalleDireccion"), door);
   });
 });

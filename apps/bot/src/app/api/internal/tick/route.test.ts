@@ -457,6 +457,19 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
         assert.equal(sentTo(w.restaurantConversation.phone).length, 1, "el siguiente tick no lo repite");
       });
 
+      it("con otro pedido después del primero, en la misma jornada, no se repite (6 avisos en 3 minutos el 2/12)", async () => {
+        const w = await world();
+        await hours(5);
+        await halfOrder(w);
+        await run();
+        assert.equal(sentTo(w.restaurantConversation.phone).length, 1);
+        // Confirmó ese y empezó otro: borrador nuevo, sin la marca.
+        await db.update(schema.conversations).set({ draft: null }).where(eq(schema.conversations.id, w.restaurantConversation.id));
+        await halfOrder(w);
+        await run();
+        assert.equal(sentTo(w.restaurantConversation.phone).length, 1, "un solo aviso en la jornada");
+      });
+
       it("tres ticks a la vez no lo mandan más de una vez", async () => {
         const w = await world();
         await hours(5);

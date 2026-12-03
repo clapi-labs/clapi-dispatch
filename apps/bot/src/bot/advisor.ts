@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 
-import { fullAddress, normalizeDraft } from "@dispatch/shared";
+import { TAKEOVER_REASON, fullAddress, normalizeDraft } from "@dispatch/shared";
 import { db, findRestaurantByPhone, getBotConfig, schema } from "@dispatch/shared/db";
 
 import { noServiceText } from "@/bot/coverage";
@@ -33,7 +33,8 @@ export type AdvisorAnswer = {
   direccion?: string | null;
 };
 
-export type AdvisorResult = { ok: true } | { ok: false; status: number; error: string };
+/** `rejected`: la central dijo que no encuentra alguna dirección y se le pidió corregirla. */
+export type AdvisorResult = { ok: true; rejected?: boolean } | { ok: false; status: number; error: string };
 
 export async function answerAdvisorQuery(conversationId: number, answers: AdvisorAnswer[]): Promise<AdvisorResult> {
   const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
@@ -60,7 +61,7 @@ export async function answerAdvisorQuery(conversationId: number, answers: Adviso
     if (a.valida) {
       Object.assign(d, { cotizacion: { precio: a.precio!, km: null }, direccionUbicada: d.direccionEntrega, validadaPorAsesor: true });
     } else {
-      Object.assign(d, { cotizacion: null, direccionUbicada: null, validadaPorAsesor: false });
+      Object.assign(d, { cotizacion: null, direccionUbicada: null, validadaPorAsesor: false, direccionRechazada: d.direccionEntrega });
       invalid.push(`«${fullAddress(d)}»`);
     }
   }
@@ -75,7 +76,7 @@ export async function answerAdvisorQuery(conversationId: number, answers: Adviso
       `La central no encuentra ${invalid.join(" ni ")} 🙏 ¿Me confirmas la dirección con el número completo y el barrio? También puedes enviarme la ubicación.`,
       { replyTo },
     );
-    return { ok: true };
+    return { ok: true, rejected: true };
   }
 
   // Un precio nuevo siempre se muestra: con lo que falte, o completo para confirmar.
@@ -154,6 +155,9 @@ export function waitingForCentralText(draft: ReturnType<typeof normalizeDraft>):
  * que escribe queda pendiente y entra en el siguiente turno cuando la central
  * responde (`intake.ts`). Un «gracias» o un 👍 no se responde.
  */
+/** Una consulta más nueva que esto no se recuerda: el restaurante aún no ha leído el primer aviso. */
+const FRESH_QUERY_SECONDS = 60;
+
 export async function remindWaitingForCentral(conversationId: number, phone: string, text: string | null) {
   if (text && isBareThanks(text)) return;
   // Una vez por consulta, aunque lleguen varios mensajes a la vez.
@@ -166,10 +170,35 @@ export async function remindWaitingForCentral(conversationId: number, phone: str
         sql`${schema.conversations.draft} -> 'consultaAsesor' is not null`,
         sql`jsonb_typeof(${schema.conversations.draft} -> 'consultaAsesor') = 'object'`,
         sql`coalesce((${schema.conversations.draft} -> 'consultaAsesor' ->> 'avisado')::boolean, false) = false`,
+        // Recién preguntada (el mensaje llegó en la misma ráfaga): el «no logro
+        // ubicar… te aviso» acaba de salir; repetirlo en el mismo segundo sobra.
+        sql`coalesce((${schema.conversations.draft} -> 'consultaAsesor' ->> 'desde')::timestamptz, 'epoch') < now() - interval '${sql.raw(String(FRESH_QUERY_SECONDS))} seconds'`,
       ),
     )
     .returning({ draft: schema.conversations.draft });
   if (!claimed) return;
   const message = waitingForCentralText(normalizeDraft(claimed.draft));
   if (message) await say(conversationId, phone, message);
+}
+
+/**
+ * El restaurante desistió mientras la central revisaba su dirección: se borra
+ * el pedido y la consulta, y el bot vuelve a atender. Solo si la consulta sigue
+ * abierta (la central no respondió ni intervino en el mismo instante).
+ */
+export async function withdrawAdvisorQuery(conversationId: number): Promise<boolean> {
+  const [withdrawn] = await db
+    .update(schema.conversations)
+    .set({ draft: null, botPaused: false, escalationReason: null, failedAttempts: 0 })
+    .where(
+      and(
+        eq(schema.conversations.id, conversationId),
+        eq(schema.conversations.botPaused, true),
+        sql`${schema.conversations.draft} -> 'consultaAsesor' is not null`,
+        sql`jsonb_typeof(${schema.conversations.draft} -> 'consultaAsesor') = 'object'`,
+        sql`${schema.conversations.escalationReason} is distinct from ${TAKEOVER_REASON}`,
+      ),
+    )
+    .returning({ id: schema.conversations.id });
+  return !!withdrawn;
 }

@@ -39,6 +39,15 @@ export type WaImageMessage = {
   image: { id: string; mime_type?: string; caption?: string };
 };
 
+/** Un contacto compartido: el restaurante manda la tarjeta de su cliente. */
+export type WaContactsMessage = {
+  id: string;
+  from: string;
+  timestamp: string;
+  type: "contacts";
+  contacts: { name?: { formatted_name?: string; first_name?: string; last_name?: string }; phones?: { phone?: string; wa_id?: string }[] }[];
+};
+
 export type WaOtherMessage = {
   id: string;
   from: string;
@@ -47,7 +56,7 @@ export type WaOtherMessage = {
 };
 
 /** Cuando el restaurante responde citando un mensaje, llega `context.id`. */
-export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaOtherMessage) & {
+export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaContactsMessage | WaOtherMessage) & {
   context?: { id?: string; from?: string };
 };
 
