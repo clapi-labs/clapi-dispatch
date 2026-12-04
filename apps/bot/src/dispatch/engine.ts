@@ -91,6 +91,8 @@ const EXCLUSION: Record<string, string> = {
   ocupada_sin_multipedido: "ocupadas",
   capacidad: "con el cupo lleno",
   retraso: "retrasarían otro pedido",
+  desvio: "con mucho desvío",
+  comida_espera: "harían esperar la comida",
 };
 
 /** "sin GPS: 4, lejos: 1": por qué ninguna moto fue elegible. Lo lee la central. */

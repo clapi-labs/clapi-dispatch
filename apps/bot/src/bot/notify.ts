@@ -28,6 +28,7 @@ import {
   type ReturnStopView,
 } from "@dispatch/shared/db";
 import {
+  aboardBefore,
   courierCancelledText,
   courierRemovedText,
   customerWaitEndsAt,
@@ -46,6 +47,7 @@ import {
   joinCodes,
   matchRestaurant,
   minutesLeft,
+  normalizeName,
   pickupLateAt,
   restaurantCancelledText,
   sameRestaurant,
@@ -169,12 +171,17 @@ const unlocated = (trip: Trip) => trip.kind !== "errand" && !trip.deliveryLocati
 
 /** Mensaje 1: solo para ir a recoger. El cobro va aquí porque tiene que saber
  *  antes de salir si necesita base o datáfono. */
-export function pickupTicket(trip: Trip, courierName?: string | null, { sameTrip = null as string | null } = {}) {
+export function pickupTicket(
+  trip: Trip,
+  courierName?: string | null,
+  { sameTrip = null as string | null, returnFirst = null as string | null } = {},
+) {
   const first = firstName(courierName);
   const pickup = trip.pickupAddress ? `${trip.originRestaurantName} · ${trip.pickupAddress}` : trip.originRestaurantName;
   return paragraphs([
     `🛵 *${first ? `${first}, tienes` : "Tienes"} un nuevo pedido ${trip.code}*`,
     `*Recoge en:* ${pickup}`,
+    returnFirst,
     trip.readyAt && trip.readyAt.getTime() > Date.now() ? `*Está listo a las:* ${hour(trip.readyAt)}` : null,
     trip.deliveryZone && `*Va para:* ${trip.deliveryZone}`,
     moneyLine(trip),
@@ -185,6 +192,38 @@ export function pickupTicket(trip: Trip, courierName?: string | null, { sameTrip
     `*Ruta en Waze:* ${wazeLink(trip.pickupLocation ?? null, trip.pickupAddress ?? trip.originRestaurantName)}`,
     "Toca «Recogí» cuando tengas el pedido: ahí te mando a dónde va. Si te llevas el datáfono del restaurante o quedas debiendo la comida, toca ese botón en vez de «Recogí».",
   ]);
+}
+
+/**
+ * La ruta lo devuelve a recoger este pedido con comida de otro cliente encima
+ * (`aboardBefore`). Es una sugerencia, no una orden: se le dice por qué
+ * conviene (mismo restaurante, ya está listo, cuánto se demora el que lleva) y
+ * que, si está por entregar, entregue primero.
+ */
+export function returnFirstText({
+  aboard,
+  restaurant,
+  readyAt,
+  minutes,
+  now = new Date(),
+}: {
+  aboard: { code: string; restaurant: string }[];
+  restaurant: string;
+  readyAt: Date | null;
+  minutes: number | null;
+  now?: Date;
+}): string | null {
+  if (!aboard.length) return null;
+  const codes = aboard.map((a) => a.code).join(" y ");
+  const same = aboard.every((a) => normalizeName(a.restaurant) === normalizeName(restaurant));
+  const where = same ? `es del mismo restaurante donde recogiste ${codes}` : `es en ${restaurant}, cerca de tu ruta`;
+  const ready = !readyAt || readyAt.getTime() <= now.getTime() ? "ya está listo" : `está listo a las ${hour(readyAt)}`;
+  const cost = minutes !== null && minutes >= 0.5 ? `: ${codes} llega unos ${Math.max(1, Math.round(minutes))} min después` : "";
+  return [
+    `💡 *Sugerencia de ruta:* este pedido ${where} y ${ready}.`,
+    `Te conviene devolverte por él y entregar los dos seguidos${cost}.`,
+    `Si ya estás por entregar ${codes}, entrégalo primero y luego vienes.`,
+  ].join(" ");
 }
 
 /** Mensaje 2: lo necesario para entregar, al tocar «Recogí». `byGps`: la
@@ -263,9 +302,35 @@ export async function sendCourierTicket(
   if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
   if (!isBeforePickup(phase)) return courierSay(courierId, phone, deliveryTicket(trip), { tripId: trip.id, buttons: deliveryButtons(trip.id, { waiting: phase === "waiting_customer" }) });
   const here = courierId ? await returnsAt(courierId, trip) : [];
-  return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName) }), {
+  const returnFirst = courierId ? await returnFirstFor(courierId, trip) : null;
+  return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName), returnFirst }), {
     tripId: trip.id,
     buttons: pickupButtons(trip.id),
+  });
+}
+
+/** La sugerencia de devolverse por este pedido, si su ruta lo pone antes de
+ *  entregar lo que ya lleva. Los minutos son los que calculó el engine. */
+async function returnFirstFor(courierId: number, trip: Trip): Promise<string | null> {
+  const route = await courierRoute(courierId);
+  const aboard = aboardBefore(route, trip.id);
+  if (!aboard.length) return null;
+  const lines = aboard.flatMap((id) => {
+    const line = route.find((s) => s.tipo === "C" && s.pedido === id)?.line;
+    return line && line.tipo !== "B" ? [{ code: line.code, restaurant: line.restaurant }] : [];
+  });
+  const [evaluation] = await db
+    .select({ response: schema.engineEvaluations.response })
+    .from(schema.engineEvaluations)
+    .where(and(eq(schema.engineEvaluations.tripId, trip.id), eq(schema.engineEvaluations.courierId, courierId)))
+    .limit(1);
+  const motos = (evaluation?.response as { motos?: { id?: unknown; retraso_a_bordo_min?: unknown }[] } | null)?.motos ?? [];
+  const delay = motos.find((m) => String(m.id) === String(courierId))?.retraso_a_bordo_min;
+  return returnFirstText({
+    aboard: lines,
+    restaurant: trip.originRestaurantName,
+    readyAt: trip.readyAt,
+    minutes: typeof delay === "number" ? delay : null,
   });
 }
 

@@ -1950,13 +1950,28 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await assertNotEscalated(c);
       });
 
-      it("aunque falle varias veces seguidas, nunca escala", async () => {
+      it("si falla dos veces seguidas (OpenAI sin crédito, 4/12), pasa a la central con el borrador intacto", async () => {
         await registered();
         const c = chat();
-        for (let i = 0; i < MAX_CLARIFICATION_ATTEMPTS + 2; i++) await c.say("pedido", understood([], { failed: true }));
+        await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
+        const draftBefore = await c.conversation().then((r) => r.draft);
+        await c.say("Humberto", understood([], { failed: true }));
         await assertNotEscalated(c);
-        assert.equal((await c.conversation()).failedAttempts, 0);
-        assert.equal(outbox.filter((m) => /problema técnico/.test(m.text)).length, MAX_CLARIFICATION_ATTEMPTS + 2);
+        await c.say("Humberto", understood([], { failed: true }));
+        const row = await c.conversation();
+        assert.equal(row.botPaused, true);
+        assert.match(row.escalationReason ?? "", /no pudo leer dos mensajes seguidos/);
+        assert.deepEqual(row.draft, draftBefore, "la central ve lo que ya se tenía");
+        assert.equal(outbox.filter((m) => /problema técnico/.test(m.text)).length, 1, "no le pide reenviar dos veces");
+      });
+
+      it("una falla suelta en medio no escala: lo que cuenta es seguida", async () => {
+        await registered();
+        const c = chat();
+        await c.say("pedido", understood([], { failed: true }));
+        await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
+        await c.say("pedido", understood([], { failed: true }));
+        await assertNotEscalated(c);
       });
 
       it("pasada la falla, el pedido sigue donde iba", async () => {

@@ -73,6 +73,19 @@ function firstEmptyHanded(route: RouteStop[]): number {
   return route.length;
 }
 
+/**
+ * Los pedidos que ya lleva en la maleta (en la ruta solo queda su entrega) y
+ * que entrega después de recoger `tripId`: la ruta lo devuelve a recoger con
+ * comida encima. El engine solo lo propone si a ese cliente le cuesta poco
+ * (`R_MAX_A_BORDO_MIN`), y al domiciliario se le dice como sugerencia.
+ */
+export function aboardBefore(route: RouteStop[], tripId: number): number[] {
+  const pickup = route.findIndex((s) => s.tipo === "R" && s.pedido === tripId);
+  if (pickup < 0) return [];
+  const picks = new Set(route.filter((s) => s.tipo === "R").map((s) => s.pedido));
+  return route.slice(pickup + 1).filter((s) => s.tipo === "C" && !picks.has(s.pedido)).map((s) => s.pedido);
+}
+
 /** El regreso es al restaurante donde recoge: por su id si los dos lo tienen,
  *  si no por el nombre, sin tildes ni mayúsculas. */
 export function sameRestaurant(

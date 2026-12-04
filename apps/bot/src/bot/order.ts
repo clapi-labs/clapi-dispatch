@@ -290,6 +290,17 @@ async function cancelRequested(ctx: Context, quoted: Trip | null) {
   await say(conversation.id, message.phone, cancelReceivedText(codes), trips.length === 1 ? { replyTo: trips[0].sourceWaMessageId, tripId: trips[0].id } : undefined);
 }
 
+/** El último mensaje del bot en el chat fue este texto. */
+async function lastBotSaid(conversationId: number, text: string) {
+  const [last] = await db
+    .select({ text: schema.messages.text })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "bot")))
+    .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
+    .limit(1);
+  return last?.text === text;
+}
+
 async function escalate(ctx: Context, reason: string) {
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
   await say(ctx.conversation.id, ctx.message.phone, ESCALATION_MESSAGE);
@@ -787,6 +798,13 @@ async function respond(ctx: Context) {
     // OpenAI falló: no es culpa del restaurante, así que no suma intentos, no
     // escala y el borrador queda como estaba. Si era un reclamo claro, igual se atiende.
     if (extraction.failed && !claim) {
+      // La segunda vez seguida ya no es un tropiezo (OpenAI caído o sin
+      // crédito, 4/12): pedirle que reenvíe otra vez no sirve, así que el chat
+      // pasa a la central con el borrador intacto.
+      if (await lastBotSaid(conversation.id, TECHNICAL_ERROR_MESSAGE)) {
+        await escalateIdentity(ctx, draft, "El bot no pudo leer dos mensajes seguidos (OpenAI no responde o se quedó sin crédito). Atiende el pedido a mano.");
+        return;
+      }
       await say(conversation.id, message.phone, TECHNICAL_ERROR_MESSAGE);
       return;
     }
