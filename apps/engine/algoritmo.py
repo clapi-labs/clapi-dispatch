@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.11.4"
+ENGINE_VERSION = "2026.12.1"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -31,6 +31,18 @@ DEFAULTS = {
     # F_ruta
     "D50_MIN": 4.0,               # desvío con el que una moto ocupada queda igual que una libre
     "R_MAX_MIN": 10.0,            # retraso máximo permitido al pedido que la moto ya lleva
+    # Si ese pedido ya va en la maleta, el límite es menor: devolverse por otra recogida con comida
+    # encima se acepta si le cuesta poco al cliente que espera (a 200 m de entregar, no; recién
+    # salido del restaurante, sí). Al domiciliario se le dice como sugerencia, con el porqué.
+    "R_MAX_A_BORDO_MIN": 4.0,
+    # Desvío máximo de una moto ocupada cuando hay otra libre o con menos desvío que esto: en demanda
+    # baja la equidad pesa 60 % y podía dar una vuelta de 10 min teniendo una moto sin desvío al lado.
+    # Si todas las elegibles se desvían más, se queda la mejor de ellas.
+    "DESVIO_MAX_MIN": 7.0,
+    # La comida no espera por repartir parejo: no se elige una moto que llegue tarde al restaurante
+    # más de esto por encima de la que llegaría primero (en demanda baja la equidad pesa 60 % y una
+    # moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado).
+    "ESPERA_COMIDA_MAX_MIN": 5.0,
     "F_RUTA_LIBRE": 50.0,
     "MAX_PEDIDOS": {"pico": 3, "valle": 2},  # pico: dato del cliente; valle: pendiente de confirmar
 
@@ -213,6 +225,8 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     llegadas_base, viaje_base = recorrer(pos, paradas, tiempo)
     malos_base = regresos_con_comida(paradas, c)
     entrega_base = {p["pedido"]: t for p, t in zip(paradas, llegadas_base) if p["tipo"] == "C"}
+    # Lo que ya recogió: su entrega está en la ruta y su recogida no.
+    a_bordo = {p["pedido"] for p in paradas if p["tipo"] == "C"} - {p["pedido"] for p in paradas if p["tipo"] == "R"}
     t_b = tiempo(restaurante, cliente) if cliente else 0.0
 
     mejor = None
@@ -229,14 +243,18 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
         for j in (range(i + 1 + len(de_paso), len(con_r) + 1) if nueva_c else [None]):
             secuencia = con_r if j is None else con_r[:j] + [nueva_c] + con_r[j:]
             llegadas, viaje = recorrer(pos, secuencia, tiempo)
-            retraso = max((t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
-                           if p["tipo"] == "C" and p["pedido"] in entrega_base), default=0.0)
-            if retraso > c["R_MAX_MIN"] or (mejor and llegadas[-1] >= mejor["fin"]):
+            retrasos = {p["pedido"]: t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
+                        if p["tipo"] == "C" and p["pedido"] in entrega_base}
+            retraso = max(retrasos.values(), default=0.0)
+            retraso_a_bordo = max((v for k, v in retrasos.items() if k in a_bordo), default=0.0)
+            if retraso > c["R_MAX_MIN"] or retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]:
+                continue
+            if mejor and llegadas[-1] >= mejor["fin"]:
                 continue
             if regresos_con_comida(secuencia, c) > malos_base:
                 continue
             mejor = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
-                     "t_a": llegadas[secuencia.index(nueva_r)]}
+                     "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)]}
     if mejor is None:
         return None
     sec = mejor["secuencia"]
@@ -253,6 +271,8 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
         "t_a": mejor["t_a"],
         "desvio_min": max(0.0, mejor["viaje"] - viaje_base - t_b),
         "retraso_actual_min": mejor["retraso"],
+        # Cuánto se demora lo que ya lleva en la maleta por devolverse a recoger el nuevo (0 si no se devuelve).
+        "retraso_a_bordo_min": mejor["retraso_a_bordo"],
         "plan": mejor["secuencia"],  # paradas en el orden elegido; las del pedido nuevo tienen pedido=None
         "aprovecha": aprovecha,
         "aplazados": aplazados,
@@ -308,9 +328,29 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
         ruta = mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo, c, demanda=demanda,
                                pendientes=m.get("pendientes") or (), restaurante_id=restaurante_id)
         if ruta is None:
-            excluir("retraso", f"Retrasaría más de {c['R_MAX_MIN']:g} min un pedido que ya lleva")
+            excluir("retraso", f"Retrasaría más de {c['R_MAX_MIN']:g} min un pedido que ya lleva "
+                               f"(o más de {c['R_MAX_A_BORDO_MIN']:g} min uno que ya recogió)")
             continue
         candidatas.append((m, r, ruta))
+
+    # Un desvío grande solo vale si no hay otra moto libre o con menos desvío.
+    sin_vuelta = [x for x in candidatas if not x[0]["paradas"] or x[2]["desvio_min"] <= c["DESVIO_MAX_MIN"]]
+    if sin_vuelta:
+        for m, r, ruta in candidatas:
+            if m["paradas"] and ruta["desvio_min"] > c["DESVIO_MAX_MIN"]:
+                r.update(motivo="desvio", motivo_texto=f"Se desviaría {ruta['desvio_min']:.0f} min "
+                                                        f"y hay otra moto con menos de {c['DESVIO_MAX_MIN']:g}")
+        candidatas = sin_vuelta
+
+    # Ni por equidad ni por ruta la comida espera de más: minutos que la comida esperaría a cada moto.
+    tarde = [max(0.0, ruta["t_a"] - t_listo) for _, _, ruta in candidatas]
+    if candidatas:
+        tope = min(tarde) + c["ESPERA_COMIDA_MAX_MIN"]
+        for (m, r, ruta), t in zip(candidatas, tarde):
+            if t > tope:
+                r.update(motivo="comida_espera", motivo_texto=f"La comida la esperaría {t:.0f} min; "
+                                                               f"otra moto llega {t - min(tarde):.0f} min antes")
+        candidatas = [x for x, t in zip(candidatas, tarde) if t <= tope]
 
     # Asignación diferida: el pedido se despacha cuando a la moto libre más rápida le toca salir
     # para llegar MARGEN_DESPACHO_MIN antes de que la comida esté lista. Las motos libres esperan
@@ -360,6 +400,7 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
             "min_sin_pedido": round(sin_pedido, 1),
             "secuencia": ruta["secuencia"], "ruta_puntos": ruta["ruta_puntos"],
             "desvio_min": round(ruta["desvio_min"], 1) if ruta["desvio_min"] is not None else None,
+            "retraso_a_bordo_min": round(ruta["retraso_a_bordo_min"], 1),
         })
 
     elegibles = sorted((r for r in resultados if r["elegible"]), key=lambda r: -r["score"])

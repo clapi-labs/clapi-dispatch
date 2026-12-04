@@ -1,0 +1,91 @@
+{
+  "nombre": "Con comida a bordo y recién salido del restaurante: se devuelve",
+  "descripcion": "Carlos acaba de salir del restaurante A con un pedido. Sale otro del mismo restaurante, ya listo, para un vecino del primer cliente. Devolverse le cuesta al primer cliente cerca de 1 min y entrega los dos juntos: se le sugiere volver.",
+  "config": {
+    "modo": "valle"
+  },
+  "motos": [
+    {
+      "id": "Carlos",
+      "lat": 3.3735,
+      "lon": -76.518,
+      "entregas": 3,
+      "min_sin_pedido": 0,
+      "pedidos_en_curso": [
+        {
+          "restaurante": [
+            3.372216,
+            -76.518819
+          ],
+          "cliente": [
+            3.379,
+            -76.515
+          ],
+          "recogido": true
+        }
+      ]
+    },
+    {
+      "id": "Ana",
+      "lat": 3.385,
+      "lon": -76.525,
+      "entregas": 3,
+      "min_sin_pedido": 0,
+      "pedidos_en_curso": [
+        {
+          "restaurante": [
+            3.38,
+            -76.53
+          ],
+          "cliente": [
+            3.39,
+            -76.53
+          ],
+          "recogido": true
+        }
+      ]
+    },
+    {
+      "id": "Beto",
+      "lat": 3.365,
+      "lon": -76.53,
+      "entregas": 3,
+      "min_sin_pedido": 0,
+      "pedidos_en_curso": [
+        {
+          "restaurante": [
+            3.362,
+            -76.532
+          ],
+          "cliente": [
+            3.36,
+            -76.535
+          ],
+          "recogido": true
+        }
+      ]
+    }
+  ],
+  "pedidos": [
+    {
+      "nombre": "Restaurante A → vecino del primer cliente",
+      "restaurante": [
+        3.372216,
+        -76.518819
+      ],
+      "cliente": [
+        3.38,
+        -76.5135
+      ],
+      "listo_en": 0
+    }
+  ],
+  "esperado": [
+    {
+      "pedido": 1,
+      "moto": "Carlos",
+      "orden": "R C C",
+      "por": "Se devuelve: el primer cliente apenas espera y los dos van juntos"
+    }
+  ]
+}

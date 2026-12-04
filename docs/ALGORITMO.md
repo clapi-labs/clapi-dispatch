@@ -135,7 +135,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.11.4",
+  "engine_version": "2026.12.1",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -156,6 +156,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
     "distancia_km": 1.2, "score": 82.4,
     "f_tiempo": 91.0, "f_ruta": 70.7, "f_equidad": 55.1, "f_carga": 54.0, "f_espera": 60.0,
     "t_a_min": 6.1, "g_min": -1.9, "desvio_min": 2.0, "min_sin_pedido": 0.0,
+    "retraso_a_bordo_min": 0.0,    // cuánto se demora lo que ya lleva en la maleta por devolverse a recoger el nuevo
     "aprovecha": [],               // pendientes que hace en la misma vuelta: [{ "pendiente": 32, "motivo": "plata" }]
     "ventaja_pendiente": 0.0,      // los puntos que eso le sumó
     "ventaja_admin": 0.0,          // VENTAJA_ADMIN si la moto es admin; si no, 0
@@ -168,7 +169,21 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 }
 ```
 
-Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`.
+Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`, `desvio`, `comida_espera` (ver «Rutas sin vueltas raras»).
+
+### Rutas sin vueltas raras
+
+Tres límites, desde la versión `2026.12.1`, para que el score no proponga rutas que suman bien en minutos pero no tienen sentido en la calle. Se ajustan en `config` como las demás constantes:
+
+| Constante | Valor | Qué evita |
+|---|---|---|
+| `R_MAX_A_BORDO_MIN` | 4 | Devolverse a recoger otro pedido con comida encima si eso le retrasa más de 4 min al cliente que ya va en la maleta. Recién salido del restaurante se devuelve (1 min); a 200 m de entregar, entrega primero (casos 27 y 28). El límite general de `R_MAX_MIN` (10) sigue para los pedidos que aún no recoge |
+| `DESVIO_MAX_MIN` | 7 | Una moto ocupada que se desviaría más de 7 min queda fuera si hay otra libre o con menos desvío (`motivo: desvio`). Si todas se desvían más, se queda la mejor (caso 29) |
+| `ESPERA_COMIDA_MAX_MIN` | 5 | Una moto que haría esperar la comida más de 5 min por encima de la que llega primero queda fuera (`motivo: comida_espera`). En demanda baja la equidad pesa 60 % y una moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado (caso 30) |
+
+Cuando la ruta lo devuelve con comida encima, al domiciliario se le dice como **sugerencia**, no como orden, en la ficha del pedido nuevo: «💡 *Sugerencia de ruta:* este pedido es del mismo restaurante donde recogiste A-07 y ya está listo. Te conviene devolverte por él y entregar los dos seguidos: A-07 llega unos 3 min después. Si ya estás por entregar A-07, entrégalo primero y luego vienes.» (`returnFirstText` en `apps/bot/src/bot/notify.ts`; los minutos son `retraso_a_bordo_min`).
+
+Repetidas con esta versión las 42 decisiones de staging que se podían reproducir (4/12/2026), cambiaron 2, las dos para bien: una moto con 4,8 min de desvío en vez de 8,7, y una que llega en 30 s en vez de hacer esperar la comida 6 min.
 
 **Entrega sin punto en el mapa** (la central aprobó la dirección escrita): el bot la manda como un pedido más, pero con `multipedido: false` y el `cliente` en el restaurante (`buildEvaluarRequest` en `apps/bot/src/dispatch/engine-request.ts`). Solo cuenta llegar a recoger, y solo la toma una moto libre. Una moto que lleva una de estas no se manda en las siguientes evaluaciones hasta entregarla: sin destino no se le puede calcular la ruta.
 
