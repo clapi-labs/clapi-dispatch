@@ -16,7 +16,7 @@
 - **Un predio con su placa como `GEOMETRIC_CENTER`** también vale (es el centro del predio, no de una calle) si el resultado trae los mismos números escritos; y con la vía y la placa exactas, otro conjunto de la misma carrera en otra cuadra ya no vuelve dudosa la dirección (solo otro predio con la misma placa). Por esas dos reglas, «Carrera 96 # 47-31» y «Carrera 118b # 52-101, Hacienda» pasaban a la central.
 - **Preguntar el precio a un conjunto por su nombre** («hola buenas que cuesta hasta la unidad de reserva campestre ?») es una cotización, no un mensaje confuso: el prompt lo explica con ese ejemplo y, si el modelo igual lo marca confuso o no devuelve la dirección, el código la toma del mensaje (`rescuePriceQuestion`). Antes escalaba a la central.
 - **Pin de WhatsApp:** coordenadas exactas, sin costo.
-- **Recogida:** la del restaurante registrado, sin volver a geocodificar. Si no está registrado, hoy se ubica lo que escribió como origen. **Decidido:** la recogida de un restaurante nuevo la verifica la central a mano, no Google ni Places; el flujo está por definir ([PLAN](PLAN.md) B-3).
+- **Recogida:** la del restaurante registrado, sin volver a geocodificar. Si no está registrado, hoy se ubica lo que escribió como origen. **Decidido:** la recogida de un restaurante nuevo la verifica la central a mano, no Google ni Places; el flujo está por definir ([PLAN](PLAN.md), «Mejoras sin fecha»).
 - **Registrar restaurantes:** en el portal, menú **Restaurantes** (nombre, WhatsApp, dirección, detalle para el motorizado y coordenadas). La dirección y las coordenadas se copian de Google Maps: se busca el local por su nombre, la dirección es la de su ficha y las coordenadas salen del clic derecho sobre el pin (en el celular, manteniendo presionado). También acepta el enlace largo de Google Maps. No usa la API de Google: el punto es el que se marca, y el formulario no guarda coordenadas fuera de Cali y Jamundí.
 - **El precio** es la tabla por km del portal (menú **Tarifas**) más el ajuste fijo de la zona de servicio donde queda la entrega, salvo que una **regla de precio** de ese restaurante a esa zona lo fije. Ver «Precio del domicilio», «Reglas de precio» y «Distancia por calle», abajo. Sin ubicación no hay precio.
 - **Si Google no ubica la entrega, o no responde**, el bot le pregunta a la central si la dirección es válida y cuánto vale, y le dice al restaurante que ya le avisa. La central responde desde el panel de la conversación en el portal ([BOT.md](BOT.md), «La dirección»).
@@ -27,7 +27,7 @@
 
 **Google:** la facturación está activa y staging geocodifica de verdad. La llave está restringida a la IP del servidor, así que desde un computador del equipo responde `REQUEST_DENIED`: en local se usa la ubicación simulada, y lo que necesite Google de verdad se prueba en el servidor. Costos: 1 geocodificación por dirección; Geocoding es SKU Essentials, 10.000 gratis al mes.
 
-**Por medir** ([PLAN](PLAN.md) B-3): si Google ubica mejor una recogida con el nombre del restaurante delante de la dirección, o sin él. Se compara desde el servidor, mirando `location_type` (solo `ROOFTOP` o `RANGE_INTERPOLATED` cuentan) y si el punto cae en Cali.
+**Por medir** (con la recogida verificada, [PLAN](PLAN.md)): si Google ubica mejor una recogida con el nombre del restaurante delante de la dirección, o sin él. Se compara desde el servidor, mirando `location_type` (solo `ROOFTOP` o `RANGE_INTERPOLATED` cuentan) y si el punto cae en Cali.
 
 Idea para después (no decidida): un geocodificador propio con los datos de OpenStreetMap del mapa de zonas, y Google solo cuando el propio no encuentre.
 
@@ -132,6 +132,8 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 - **El total nunca baja de 0.**
 
 **Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
+
+**Qué devuelve:** los `km` y su fuente (`calle` o `linea_recta`), si se puede cotizar (`routable`: `false` si la entrega queda fuera de las zonas o del mapa de calles, o no hay ruta), dónde cayó (`coverage`: `ok`, `cerca`, `fuera` o `sin_zonas`), el `price` (`null` si no se puede cotizar o la tabla está vacía) y el desglose (`breakdown`). Sin precio, el bot pasa la entrega a la central.
 
 **Cuándo aplica un cambio:** desde la siguiente cotización. Los pedidos que ya tienen precio no cambian: el viaje guarda el total (`trips.delivery_fee`) y su desglose (`fare_table_price`, `fare_adjustment`, `fare_zone_name` y `fare_rule_name`), congelados.
 

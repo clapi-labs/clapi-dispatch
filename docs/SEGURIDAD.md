@@ -28,7 +28,7 @@ Toda persona con acceso a una de estas cuentas tiene **2FA activado** (app de au
 
 - Los secretos viven **solo** en `/opt/dispatch/.env` del servidor (y en la máquina de quien los genera, mientras los genera). **Nunca** en el repositorio, en un chat, en un issue, en una captura de pantalla ni en el historial de la terminal. Cómo cambiarlos: [OPERACION.md](OPERACION.md), «Secretos y configuración».
 - Cada PR pasa por **gitleaks** (job «Secretos» del CI, reglas en `.gitleaks.toml`). Además, GitHub tiene activos el **escaneo de secretos** y el **bloqueo de llaves al hacer push**. Si alguno avisa, no se ignora: se sigue [«Si se filtra una llave»](#si-se-filtra-una-llave). Solo un falso positivo comprobado se excluye, con su *fingerprint* en `.gitleaksignore`.
-- Mientras el repositorio sea público: nada de teléfonos, nombres, direcciones ni coordenadas reales en el código, las pruebas, los commits o los documentos ([PLAN.md](PLAN.md), I-6).
+- Mientras el repositorio sea público: nada de teléfonos, nombres, direcciones ni coordenadas reales en el código, las pruebas, los commits o los documentos ([PLAN.md](PLAN.md), «Decisiones tomadas»).
 
 ### 3. Backups
 
@@ -36,7 +36,7 @@ Toda persona con acceso a una de estas cuentas tiene **2FA activado** (app de au
 - **Restauración probada** al menos una vez al mes (rutina mensual): una copia que nunca se restauró no cuenta como backup.
 - Se guardan al menos 30 días.
 
-> **Estado: pendiente.** Hoy no hay backups. Falta decidir adónde van las copias (issue #32).
+> **Estado (producción):** copia diaria de la base en el mismo servidor (`backup-db.sh`, 7 días) más los backups de Hetzner del servidor completo, guardados por Hetzner fuera de él. Restauración probada el 21/11 ([OPERACION.md](OPERACION.md), «Desplegar a producción»). Falta que la copia de la base salga cifrada a otro lugar y guardar 30 días.
 
 ### 4. Gasto: límites y alertas
 
