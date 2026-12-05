@@ -10,15 +10,15 @@ Todo corre en un VPS de Hetzner, sin Vercel. Este documento describe **qué hay 
 | HTTPS automático (Caddy + Let's Encrypt) | Hecho |
 | Portal con login, bot, worker, Postgres | Hecho, funcionando en staging |
 | Migraciones versionadas (Drizzle) | Hecho |
-| CI (lint, tipos, pruebas, build, migraciones) | Hecho, corre en todo PR hacia `dev` y `main`, y `dev` exige que pasen sus tres jobs para mezclar ([PLAN](PLAN.md) I-4) |
+| CI (lint, tipos, pruebas, build, migraciones) | Hecho, corre en todo PR hacia `dev` y `main`, y `dev` exige que pasen sus jobs para mezclar |
 | Publicación de imágenes en GHCR | Hecho, en cada push a `dev` y `main` |
 | Despliegue automático desde GitHub | Hecho en staging (`deploy-staging.yml` al merge a `dev`); producción es manual por botón (`deploy-prod.yml` solo desde `main`) |
-| Servidor de producción (separado de staging) | Hecho (`dispatch-prod`, `116.203.152.235`, `infra/prod`, desplegado y verificado con HTTPS y 77 zonas) |
+| Servidor de producción (separado de staging) | Hecho (`dispatch-prod`, `116.203.152.235`, `infra/prod`). Corre una versión anterior a `dev` y el bot está apagado hasta la salida ([PLAN](PLAN.md)) |
 | Backups | Hecho en producción: `backup-db.sh` nocturno por cron (3:30 a. m. Colombia, retención 7 días, simulacro `pg_restore` verificado en 780 ms) + backups de Hetzner (`backups = true`) |
-| Aviso de caídas | Configurado en staging (HetrixTools → Telegram); pendiente pasar los 2 monitores a producción |
-| Motor de asignación (`engine`) | En staging asigna en modo `auto` con motos simuladas. Con motos reales falta el GPS: sin él no elige a nadie |
-| Simulador (solo staging) | Encendido: motos simuladas que se mueven y reportan GPS, y números de prueba que reciben sus mensajes (`OPERACION.md`, «Simulador») |
-| GPS (Traccar Client) | Receptor en el bot (`/api/gps`), usado por el simulador. Falta instalar la app en los celulares y la autorización por escrito ([PLAN](PLAN.md) D-1) |
+| Aviso de caídas | Hecho en staging y producción (HetrixTools → Telegram) |
+| Motor de asignación (`engine`) | Hecho. En staging asigna en modo `auto` con motos simuladas; en producción el modo lo decide el cliente ([PLAN](PLAN.md)) |
+| Simulador (solo staging) | Encendido mientras los restaurantes prueban: motos simuladas que se mueven y reportan GPS, y números de prueba que reciben sus mensajes (`OPERACION.md`, «Simulador») |
+| GPS (Traccar Client) | Hecho: receptor en el bot (`/api/gps`) y activación con autorización por WhatsApp; los domiciliarios de producción ya tienen la app configurada |
 
 ## Arquitectura de un entorno
 
@@ -51,35 +51,36 @@ flowchart TB
             PG[(Postgres)]
             ENGINE[engine - algoritmo]
             SIM[simulator - solo staging]
+            OSRM[osrm - mapa de calles]
         end
     end
 
     WA -- webhook --> CADDY
-    TR -.-> CADDY
+    TR -- posiciones --> CADDY
     DESP -- HTTPS --> CADDY
     CADDY -- "solo /api/webhook/whatsapp, /api/health y /api/gps" --> BOT
     CADDY --> PORTAL
 
     BOT --> WA
     BOT --> OAI
-    BOT -- geocoding --> GM
+    BOT -- "direcciones y km" --> GM
     BOT --> PG
     PORTAL --> PG
     PORTAL -- "/api/internal" --> BOT
     WORKER -- "/api/internal/tick" --> BOT
     BOT -- "POST /evaluar" --> ENGINE
     SIM -- "posiciones simuladas" --> BOT
-    ENGINE -.-> GM
+    ENGINE -- km por calle --> OSRM
+    BOT -- km por calle --> OSRM
 
     REPO --> GHCR
     GHCR -- pull --> VPS
     REPO -- "deploy-staging.yml: deploy.sh por SSH" --> VPS
     DEV -- "SSH personal" --> VPS
 
-    classDef pendiente stroke-dasharray: 5 5
 ```
 
-Las líneas punteadas son lo que falta: el GPS de motos reales y los tiempos de Google en el engine. El despliegue a staging ya es automático al hacer merge a `dev` (producción sigue siendo manual). Cada entorno usa su propio número de WhatsApp, su propia base y su propio `.env`. El restaurante y el motorizado solo hablan con WhatsApp.
+El despliegue a staging es automático al hacer merge a `dev`; producción es manual, por botón. Cada entorno usa su propio número de WhatsApp, su propia base y su propio `.env`. El restaurante y el motorizado solo hablan con WhatsApp.
 
 ## Entornos y flujo de cambios
 
@@ -136,6 +137,8 @@ Reglas del flujo:
 | `postgres` | Base de datos, volumen `pgdata` | `postgres:17-alpine` |
 | `migrate` | Solo al desplegar: aplica las migraciones y termina | `dispatch-migrate` |
 | `engine` | Algoritmo de asignación (`POST /evaluar`), sin estado y sin base de datos. Sin puerto público. Ver `ALGORITMO.md` | `dispatch-engine` |
+| `osrm` | Mapa de calles de Cali propio: km por calle para el precio y el algoritmo, sin costo por consulta. Sin puerto público. Ver `OPERACION.md`, «Mapa de calles» | `dispatch-osrm` |
+| `simulator` | Solo staging: mueve las motos simuladas y reporta su GPS | `dispatch-worker` |
 
 Volúmenes: `pgdata` (la base), `media` (las fotos de los chats: la escribe y la limpia el bot, el portal la monta en solo lectura; **no entra en el `pg_dump`**, ver [OPERACION.md](OPERACION.md), «Fotos de los chats») y los de Caddy.
 
@@ -272,25 +275,25 @@ Dentro de `en_route` y `delivered`, la fase (sin leer, va a recoger, en recogida
 
 ### Hosting
 - **Un VPS de Hetzner, fuera de Vercel.** El receptor de GPS necesita un proceso siempre encendido, y los pendientes no pueden depender de una pestaña abierta del portal.
-- **CX23** (2 vCPU, 4 GB, ~6,49 €/mes). Suficiente sin OSRM. Se sube de plan sin reinstalar.
+- **CX23** (2 vCPU, 4 GB, ~6,49 €/mes). Aguanta 10 veces la hora pico de 500 servicios al día, con OSRM incluido ([CAPACIDAD.md](CAPACIDAD.md), sección 4). Se sube de plan sin reinstalar.
 - **Región `nbg1` (Núremberg).** El CX23 solo existe en Europa; en Ashburn solo hay CPX, más caros. La latencia no importa: cada mensaje espera a Meta y OpenAI.
 - **Dominios** (DNS en GoDaddy, registros A a la IP del servidor):
 
   | Entorno | Portal | Bot |
   |---|---|---|
   | Staging | `staging.dispatch.clapi.solutions` | `bot.staging.dispatch.clapi.solutions` |
-  | Prod (futuro) | `dispatch.clapi.solutions` | `bot.dispatch.clapi.solutions` |
+  | Producción | `dispatch.clapi.solutions` | `bot.dispatch.clapi.solutions` |
 
 - **Node 22.23.4** y **Next 16.4.2** fijados (`.nvmrc`, `Dockerfile`).
 
 ### Entornos
 - **Staging y producción son servidores separados.** Cada uno con su Postgres, su `.env`, su número de WhatsApp y su estado de OpenTofu (`infra/staging`, `infra/prod`). Un error o una prueba en staging no puede afectar a producción.
 - Staging usa un número de prueba de Meta, nunca el del cliente.
-- Producción se crea copiando `infra/staging`; ver `OPERACION.md`.
+- Producción se creó copiando `infra/staging` (`infra/prod`).
 
 ### Infraestructura como código (`infra/`)
 - **OpenTofu** con el proveedor `hetznercloud/hcloud` (OpenTofu y no Terraform: misma sintaxis, licencia abierta).
-- `infra/modules/server`: servidor, firewall, IP fija, llave de despliegue y `cloud-init`. `infra/staging`: los valores de ese entorno; prod será otra carpeta con su propio estado.
+- `infra/modules/server`: servidor, firewall, IP fija, llave de despliegue y `cloud-init`. `infra/staging` e `infra/prod`: los valores de cada entorno, cada uno con su propio estado.
 - **`cloud-init`** deja el servidor listo al primer arranque: un usuario por administrador, SSH endurecido, Docker, fail2ban, swap y límites de logs de Docker.
 - `ignore_changes` en `user_data`, imagen y llaves: cambiar esos datos en el código nunca recrea el servidor.
 - **La infraestructura la toca una sola persona**: el token de Hetzner y `terraform.tfstate` viven en su equipo (el estado no se sube al repo). El resto del equipo cambia el repo y entra por SSH.
@@ -299,7 +302,7 @@ Dentro de `en_route` y `delivered`, la fase (sin leer, va a recoger, en recogida
 - **Firewall de Hetzner**, no `ufw`: Docker escribe sus propias reglas y se salta `ufw`. Solo 22, 80 y 443.
 - SSH solo con llave, un usuario por persona (`infra/access/admins.json`), sin `root` ni contraseña, grupo `dispatch-admins`.
 - **Llave de despliegue restringida**: la cuenta `deploy` solo puede ejecutar `/opt/dispatch/deploy.sh` (`command="..."` en `authorized_keys`), que a su vez solo acepta `deploy <sha>`. `deploy.sh` pertenece a root: esa cuenta no puede modificarlo.
-- En Caddy, el bot expone solo `/api/webhook/whatsapp` y `/api/health`. `/api/internal/*` queda dentro de la red de Docker.
+- En Caddy, el bot expone solo `/api/webhook/whatsapp`, `/api/health` y `/api/gps`. `/api/internal/*` queda dentro de la red de Docker.
 - Webhook de WhatsApp con verificación de firma. Portal con login (scrypt, 5 intentos por correo e IP) y sesiones en la base (`portal_sessions`): cookie firmada de 12 h en el navegador y de 30 días en el portal instalado en un celular, cada una se puede cerrar a distancia.
 - Cabeceras de seguridad en Caddy (HSTS, nosniff, referrer, sin `Server`).
 
@@ -317,7 +320,7 @@ Dentro de `en_route` y `delivered`, la fase (sin leer, va a recoger, en recogida
 | `SESSION_SECRET` | Firma las sesiones del portal (cambiarlo las cierra todas). Las llaves de las alertas al celular no son una variable: se crean solas en `settings` |
 | `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | WhatsApp Cloud API |
 | `OPENAI_API_KEY` | Extracción de pedidos |
-| `GOOGLE_MAPS_API_KEY` | Ubicar la dirección de entrega (Geocoding API). Sin ella no hay precio: el bot le pregunta a la central. La llave está restringida a la IP del servidor |
+| `GOOGLE_MAPS_API_KEY` | Ubicar la dirección de entrega (Geocoding y Places) y medir los km (Routes). Sin ella no hay precio: el bot le pregunta a la central. La llave está restringida a la IP de cada servidor |
 | `BOT_ACTIVE` | `true` para que el bot responda |
 | `SIMULATOR_ENABLED` | `1` enciende el simulador (solo staging). Vacío en producción |
 | `AUTH_DISABLED` | `1` deja entrar al portal sin login. Nunca en un servidor con datos reales |
@@ -328,7 +331,7 @@ Dentro de `en_route` y `delivered`, la fase (sin leer, va a recoger, en recogida
 - **Por hash de commit**: `deploy.sh deploy <sha>` descarga el `compose.yml` y el `Caddyfile` de *ese* commit, baja las imágenes, aplica migraciones **antes** de tocar las apps (si fallan, no cambia nada), arranca con `up --wait` y, si algo no queda sano, vuelve solo a la versión anterior.
 - Un solo despliegue a la vez (`flock`). La versión activa queda en `/opt/dispatch/.tag`.
 - Volver atrás es desplegar el hash anterior.
-- Staging usa este despliegue simple (las apps se recrean en segundos). El azul/verde sin corte queda para prod.
+- Staging y producción usan este mismo despliegue: las apps se recrean en segundos.
 - Las migraciones deben ser compatibles con la versión anterior de la app (cambios en dos pasos), porque corren antes del cambio.
 
 ### CI/CD
@@ -346,8 +349,8 @@ flowchart LR
 
 | Workflow | Cuándo corre | Qué hace |
 |---|---|---|
-| `ci.yml` | PR hacia `dev` o `main`, y push a `main` | Tres jobs: `checks` (lint, typecheck, `npm test` con las pruebas de `packages/shared`, `apps/bot` y `apps/portal`, y build), `engine` (los casos y las pruebas del contrato, en Python) y `migrations` (base vacía aplicada dos veces, que `schema.ts` no tenga cambios sin migración, y el seed). Sin red ni secretos. Al hacer merge en `dev` corre `images.yml`, no CI ([PLAN](PLAN.md) I-4) |
-| `images.yml` | Push a `dev` y `main`, o manual | Construye `bot`, `portal`, `migrate`, `worker`, `engine` y los publica en GHCR con el hash y el nombre de la rama |
+| `ci.yml` | PR hacia `dev` o `main`, y push a `main` | Tres jobs: `checks` (lint, typecheck, `npm test` con las pruebas de `packages/shared`, `apps/bot` y `apps/portal`, y build), `engine` (los casos y las pruebas del contrato, en Python) y `migrations` (base vacía aplicada dos veces, que `schema.ts` no tenga cambios sin migración, y el seed). Sin red ni secretos. Al hacer merge en `dev` corre `images.yml`, no CI |
+| `images.yml` | Push a `dev` y `main`, o manual | Construye `bot`, `portal`, `migrate`, `worker`, `engine` y `osrm` y los publica en GHCR con el hash y el nombre de la rama |
 | `deploy-staging.yml` | Lo llama `images.yml` al publicar las imágenes de un push a `dev`; también manual (con un hash opcional) | Entra por SSH como `deploy` (llave restringida) a staging y ejecuta `deploy <hash>`; después comprueba que `https://bot.staging.dispatch.clapi.solutions/api/health` responda 200 `{"ok":true}`. Un despliegue a la vez (`concurrency`) y, si `deploy.sh` falla, el trabajo falla y staging vuelve a la versión anterior |
 | `deploy-prod.yml` | Únicamente manual (`workflow_dispatch`, nunca en push) | Exige que el hash pertenezca a `main`, entra como `deploy@dispatch.clapi.solutions` (`PROD_SSH_KEY` / `PROD_SSH_KNOWN_HOSTS`), ejecuta `deploy <hash>` con `DEPLOY_ENV=production` y comprueba `/api/health` (200 `{"ok":true}`) y `/login` (200) |
 
@@ -357,12 +360,7 @@ Secretos del despliegue (en el repositorio o en el entorno `staging`): `STAGING_
 
 La marca del portal (`NEXT_PUBLIC_*`) se incrusta al construir la imagen, desde las variables del repositorio `CLIENT_NAME`, `CLIENT_INITIALS` y `CLIENT_COLOR`. Dependabot propone actualizaciones con espera de 7 días.
 
-Plan de prod: despliegue por botón (`workflow_dispatch`) con un hash ya probado en staging, sin reconstruir la imagen.
 
 ## Lo que falta
 
-Las tareas, con su criterio de éxito, están en [PLAN.md](PLAN.md), objetivo **I**: backups (I-1), aviso de caídas (I-2), despliegue automático a staging (I-3), CI en `dev` con pruebas (I-4), servidor de producción (I-5), repositorio privado (I-6, aplazada: el repositorio sigue público) y recuperación tras una caída (I-7). Además:
-
-- Copia de seguridad de `terraform.tfstate`; sin él OpenTofu no sabe qué recursos le pertenecen.
-- Token permanente de WhatsApp (usuario del sistema) para producción; el de pruebas dura ~24 h.
-- Datos de ubicación: autorización por escrito (Ley 1581 de 2012) y retención definida antes de usar GPS real ([PLAN](PLAN.md) D-1).
+Está en [PLAN.md](PLAN.md). En infraestructura queda guardar aparte una copia de `terraform.tfstate` de cada entorno: sin él, OpenTofu no sabe qué recursos le pertenecen.

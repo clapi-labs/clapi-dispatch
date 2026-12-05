@@ -572,6 +572,9 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
       /** Una moto simulada con un pedido ya entregado y su plata sin pagar. Con demanda alta, la plata no entra
        *  en la ruta (con demanda baja el tick le pide pasar a pagar, y esa la cierra la moto al llegar). */
       async function simulatedDebt(deliveredMinutesAgo: number) {
+        // Lejos del cierre: cerca de las 23:30 (el cierre por defecto) el aviso de cierre mete la plata en la
+        // ruta, y la moto ya no la paga sola.
+        await hours(240);
         await db.insert(schema.demandState).values({ id: 1, level: "alta" }).onConflictDoNothing();
         const w = await world();
         const sim = await createCourier({ name: "Moto sim 1", status: "available", simulated: true, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date() });

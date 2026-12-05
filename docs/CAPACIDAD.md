@@ -1,11 +1,6 @@
-# Conversaciones: capacidad, imágenes y carga del servidor
+# Capacidad: conversaciones, imágenes y carga del servidor
 
-Informe de diagnóstico (issue #82). Solo análisis y mediciones: no se implementó nada de lo que aquí se recomienda, salvo el arreglo de la caja de texto (sección 1). Lo que sigue queda como base para issues aparte.
-
-Qué está medido y qué no:
-
-- **Medido:** el comportamiento de las consultas de Conversaciones con datos sintéticos, en una base Postgres 17 local y desechable (nunca contra staging ni producción).
-- **No medido:** el consumo real de cada contenedor en staging. Desde esta máquina no hubo acceso SSH al servidor (`Permission denied (publickey)`), así que esa sección lleva estimaciones y el comando para completarla (sección 4).
+Cuánto aguanta el sistema y por qué. Mediciones de Conversaciones a 500 chats al día (issue #82, con una base Postgres local y datos sintéticos), la decisión de dónde guardar las imágenes (#102) y la prueba de carga del despacho en staging (sección 4).
 
 ---
 
@@ -111,18 +106,18 @@ Esa máquina tiene muchos más núcleos que el CX23 (2 vCPU compartidos con todo
 - **Hacer, en issues aparte, por orden:**
   1. ✅ Último mensaje por chat con `LATERAL` en `listConversations` (H1, #103).
   2. ✅ Hilo paginado (últimos 50 mensajes, «Cargar anteriores») y refresco incremental: se pide solo desde unos mensajes antes del último (`?after=`, así se ven también los que cambiaron) y solo cuando el aviso es del chat abierto. Los avisos de `messages` ahora dicen de qué chats son: `messages:12,15` (migración 0026) (H2, #103).
-  3. Buscador y «cargar más» en la bandeja (H4): pendiente.
+  3. Buscador y «cargar más» en la bandeja (H4): sin hacer ([PLAN](PLAN.md), «Mejoras sin fecha»).
   4. ✅ Retención automática de mensajes (365 días por defecto, `RETENTION_MESSAGES_DAYS`), junto con la de webhooks atendidos y decisiones del engine (#103; ver `docs/OPERACION.md`, «Salud del sistema y retención»).
 
 ---
 
 ## 3. Imágenes en los chats
 
-### Qué pasa hoy
+### Cómo era antes de #102
 
-- Llega un mensaje de imagen: el webhook lo normaliza a `{ kind: "image", mediaId, caption }` (`services/whatsapp/normalize.ts`) y en `messages.text` queda solo `[Imagen] <pie>` (`bot/intake.ts`, `asText`). **La foto no se guarda en ningún lado.**
+- Llega un mensaje de imagen: el webhook lo normaliza a `{ kind: "image", mediaId, caption }` (`services/whatsapp/normalize.ts`) y en `messages.text` queda solo `[Imagen] <pie>` (`bot/intake.ts`, `asText`). **La foto no se guardaba en ningún lado.**
 - Si el pedido se arma con foto, `order.ts` la descarga de Meta en ese momento (`downloadImage`: primero pide la URL del archivo, luego el archivo, ambos con el token), la pasa a OpenAI en base64 y la descarta. Tope de 5 MB; si falla, el turno sigue con el texto.
-- El portal solo muestra `[Imagen]`. Los avisos y fotos que la central quisiera enviar no existen (PLAN.md C-3, fases siguientes).
+- El portal solo mostraba `[Imagen]`.
 
 ### Cuánto pesaría guardarlas (estimado, no medido)
 
@@ -151,18 +146,18 @@ Regla práctica: no dedicarle más de ~10 GB al disco de fotos, para dejar sitio
 ### Recomendación (la que se redactó al medir)
 
 1. Guardar las fotos en un almacenamiento de objetos (R2 o equivalente), con la ruta del archivo en la fila del mensaje, no los bytes. Así `pg_dump` sigue siendo del tamaño del texto.
-2. Antes de pagar nada, mirar si Meta conserva el archivo un tiempo y se puede pedir a demanda con el `mediaId` (hoy el id ya queda guardado en `messages.incoming`). Si fuera así, un primer paso sin almacenamiento propio sería pedirla a Meta al abrir el chat. **Hay que confirmar el plazo y las condiciones en la documentación de Meta antes de apoyarse en esto**, y también que cambia con la coexistencia con WhatsApp Business (pendiente del dueño, ver PLAN.md).
+2. Antes de pagar nada, mirar si Meta conserva el archivo un tiempo y se puede pedir a demanda con el `mediaId` (hoy el id ya queda guardado en `messages.incoming`). Si fuera así, un primer paso sin almacenamiento propio sería pedirla a Meta al abrir el chat. **Hay que confirmar el plazo y las condiciones en la documentación de Meta antes de apoyarse en esto**, y también si cambia con la coexistencia con WhatsApp Business.
 3. Reducir el peso al guardar (redimensionar a ~1.600 px y recomprimir) y definir retención (p. ej. 90 días).
-4. Esto es la issue de C-3; no entra aquí.
+4. Lo resolvió el #102 (abajo).
 
-### Decisión tomada en C-3 (#102): disco del VPS, sin almacenamiento externo
+### Decisión tomada en #102: disco del VPS, sin almacenamiento externo
 
 Se descartó R2 y cualquier almacenamiento de objetos externo. Las fotos van al **disco del mismo VPS**, fuera de PostgreSQL, y la fila del mensaje guarda solo la referencia (`messages.media_*`). Para que sea seguro con 800–1.000 servicios al día:
 
 - **Comprimir al entrar:** lado mayor de 1.200 px y WebP calidad ~70, unos 40–120 kB por foto en lugar de los 150 kB estimados arriba (y sin los datos de la cámara). Entrada máxima de 5 MB; de a 2 fotos a la vez para no disparar la memoria (el bot sube de 512 a 768 MB).
 - **Doble candado de limpieza**, cada hora: se borra lo de más de **30 días**, y si la carpeta pasa de **3 GB** o el disco del servidor de **75 %**, se borra lo más viejo hasta bajar.
 - **Cuentas:** a 800 fotos/día de ~80 kB, 30 días son ≈ 1,9 GB: caben bajo el tope de 3 GB, que queda como red de seguridad para días de muchas fotos. Con el disco de 38 GB (~24 GB libres en staging) sobra margen.
-- **Qué se acepta a cambio:** el servidor es la única copia. Un VPS perdido pierde las fotos de los últimos 30 días; los backups de la base (I-1) no las incluyen. Es el trato de una retención corta y efímera; si algún día hiciera falta más, el siguiente paso sería el almacenamiento de objetos de la recomendación de arriba.
+- **Qué se acepta a cambio:** el servidor es la única copia. Un VPS perdido pierde las fotos de los últimos 30 días; los respaldos de la base no las incluyen. Es el trato de una retención corta y efímera; si algún día hiciera falta más, el siguiente paso sería el almacenamiento de objetos de la recomendación de arriba.
 - La opción 2 (pedirlas a Meta al abrir el chat) no se tomó: depende de plazos de Meta sin confirmar.
 
 Operación, variables y comandos: [OPERACION.md](OPERACION.md), «Fotos de los chats».
@@ -171,12 +166,46 @@ Operación, variables y comandos: [OPERACION.md](OPERACION.md), «Fotos de los c
 
 ## 4. Carga del servidor
 
+### Prueba de carga del despacho (1 de diciembre de 2026, staging)
+
+Se midió si el servidor aguanta el despacho en hora pico: pedidos entrando, el algoritmo asignando, las motos reportando GPS y el portal abierto. Staging es un CX23 igual al de producción (2 vCPU, 4 GB), así que los números valen para los dos.
+
+**Cómo se hizo:**
+- Pedidos del simulador (`/api/internal/simulator`, acción `order`), sin WhatsApp ni OpenAI. Llegadas al azar (Poisson), entregas a 0,8–4 km del restaurante, comida lista en 5–25 min.
+- 10 restaurantes y 33 motos temporales, más las 7 simuladas de siempre: 40 motos con GPS cada 2 s. Traccar reporta cada 10 s, así que equivalen a unas **200 motos reales**.
+- Tres corridas de ritmo creciente. 100 pedidos por hora es la hora pico de un día de 500 servicios.
+- Al terminar se borró solo lo creado por la prueba y se devolvió el contador de códigos.
+
+| | 100/h (pico real) | 500/h (5×) | 1.000/h (10×) |
+|---|---|---|---|
+| Pedidos creados | 22 | 131 | 121 |
+| Fuera de zona (rechazados bien) | 4 | 50 | 56 |
+| **Errores / asignados dos veces** | **0 / 0** | **0 / 0** | **0 / 0** |
+| Crear un pedido (normal / peor) | 0,25 / 0,66 s | 0,35 / 1,0 s | 0,6 / 1,6 s |
+| Pendientes a la vez (normal / máx.) | 9 / 16 | 52 / 83 | 100 / 114 |
+| **Segundos entre vueltas de asignación** (normal / peor) | **4 / 7** | **7 / 23** | **23 / 85** |
+| Portal | 0,1 s | 0,1 s | 0,1 s |
+| CPU de OSRM | hasta 70 % | 63–96 % | 77–126 % |
+| Memoria del bot (límite 768 MB) | 99 MB | 103 MB | 104 MB |
+
+**Lectura:**
+- **En la hora pico real sobra margen**: el ciclo de 5 s se cumple y el portal responde al instante.
+- **A 5× aguanta bien**; las vueltas se alargan a 20 y pico segundos en los peores momentos.
+- **A 10× se degrada pero no se cae**: con unos 110 pendientes una vuelta pasa de 30 s, el worker la corta y sigue solo. Ningún pedido se perdió ni se duplicó.
+- **El cuello de botella** es OSRM (mide los km de cada moto contra cada pedido) junto con la vuelta que recorre los pendientes uno por uno (`runEngine`): más pendientes, más larga la vuelta.
+- **La memoria no es problema:** ningún contenedor pasó del 15 % de su límite (engine 20 de 128 MB, Postgres 101 MB de 1 GB).
+- Parte de la acumulación a 5× y 10× fue falta de motos, no del servidor: 40 motos no alcanzan 500 pedidos por hora. En la operación real pasa lo mismo: muchos pedidos «sin moto» en Viajes es primero una señal de pocas motos conectadas.
+
+**No se probó** la mitad del restaurante (WhatsApp y OpenAI): casi todo su tiempo es esperar a OpenAI, que no gasta servidor, y el límite de la cuenta es unas 100 veces lo necesario.
+
+**Conclusión:** para 150–500 servicios al día no hace falta un servidor más grande. Pasados unos 300 servicios al día, o con más de 50 pendientes a la vez de forma habitual, conviene que la vuelta de asignación no se alargue con los pendientes. Si algún día falta máquina, lo primero es darle más CPU a OSRM.
+
 ### Reparto de memoria (límites de `deploy/compose.yml`)
 
 | Contenedor | Límite |
 |---|---|
 | postgres | 1 GB |
-| bot | 768 MB (era 512 MB; sube por procesar fotos, C-3) |
+| bot | 768 MB (procesa las fotos de los chats) |
 | portal | 512 MB |
 | osrm | 512 MB |
 | caddy | 128 MB |
@@ -185,64 +214,30 @@ Operación, variables y comandos: [OPERACION.md](OPERACION.md), «Fotos de los c
 | simulator (solo staging) | 128 MB |
 | **Suma** | **≈ 3,25 GB** de los 4 GB del CX23 |
 
-Quedan ~1 GB para el sistema, Docker y el caché de disco. Sin imprevistos, cabe; con todos los contenedores cerca de su límite, el margen es corto.
+En la prueba de carga ninguno pasó del 15 % de su límite.
 
-### Consumo en reposo (referencia local, no es staging)
-
-Del stack de desarrollo en esta máquina, parado y con el simulador activo, sin OSRM:
-
-| Contenedor | CPU | RAM |
-|---|---|---|
-| portal | 0,0 % | 65 MiB |
-| bot | 0,0 % | 60 MiB |
-| simulator | 0,0 % | 30 MiB |
-| worker | 0,0 % | 25 MiB |
-| engine | 0,0 % | 17 MiB |
-
-Estas apps usan una fracción de su límite en reposo. Falta lo que no se pudo medir aquí: **Postgres real, OSRM (el grafo de Cali ocupa memoria fija) y Caddy**. En la prueba de carga de la sección 2, Postgres llegó a 580 MB bajo presión.
-
-### Estimación en pico
-
-- **Postgres** es el que más sube con la actividad (580 MB medidos bajo carga fuerte, límite 1 GB) y el que más CPU pide si el portal sigue descargando hilos enteros (H2).
-- **OSRM** tiene un consumo fijo alto (su grafo) pero casi sin CPU salvo cuando el bot cotiza.
-- Bot, portal, engine y worker: decenas de MB cada uno en reposo; en pico crecen con las respuestas a OpenAI y las consultas, y siguen muy por debajo de sus límites mientras no haya fugas.
-- El `worker` llama a `tick` cada 5 s: es CPU constante pero pequeña, y no depende del número de chats.
-
-### Cómo completar la medición en staging
-
-Con acceso al servidor, en reposo y otra vez durante una hora de actividad (o con el simulador encendido):
+### Cómo medir otra vez
 
 ```bash
-ssh -i ~/.ssh/clapi_ed25519 <tu_usuario>@staging.dispatch.clapi.solutions
 nproc; free -m; df -h /; uptime
 docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}"
 docker exec dispatch-postgres-1 psql -U dispatch -d dispatch -Atc \
   "select pg_size_pretty(pg_database_size('dispatch')); select count(*) from messages;"
 ```
 
-Pegar el resultado en esta sección. Sin eso, la conclusión sobre «cuánto margen tiene el CX23» es una estimación: los límites suman 3 GB de 4, y la RAM es el recurso a vigilar.
+La salud en vivo (disco, base, memoria) también se ve en el portal, en **Salud del sistema** ([OPERACION.md](OPERACION.md), «Salud del sistema y retención»).
 
 ### Cuándo escalar
 
-- **RAM:** si `free -m` en pico deja menos de ~500 MB disponibles, subir de plan (se sube sin reinstalar, según `INFRAESTRUCTURA.md`) antes de mover nada.
-- **Disco:** solo si se guardan fotos en el mismo VPS (sección 3). Con el texto solo, no hay presión.
-- **CPU:** si Postgres se queda con más de un núcleo sostenido, resolver primero H2 (paginar el hilo) y recién después pagar más máquina.
+- **RAM:** si `free -m` en pico deja menos de ~500 MB disponibles, subir de plan (se sube sin reinstalar).
+- **CPU:** si las vueltas de asignación pasan de 10–15 s de forma habitual, primero la mejora de la vuelta y más CPU para OSRM; después, más máquina.
+- **Disco:** lo vigila la alerta de disco (75 % y 85 %); las fotos se limpian solas (sección 3).
 
 ---
 
 ## Resumen
 
-- Escribir en Conversaciones ya no repinta la bandeja ni el hilo, y el envío nunca bloquea la caja (implementado).
-- A 500 chats al día, el almacenamiento y las consultas aguantan; lo primero que falla es la vista previa de la bandeja (H1) y el hilo completo descargado en cada aviso (H2). Ambos son arreglos pequeños y van en issues aparte.
-- Las imágenes son lo que cambiaría el disco y los backups: no se guardan en Postgres. Decisión de C-3 (#102): disco del VPS, comprimidas al entrar y con retención de 30 días y tope de 3 GB / 75 % de disco (sección 3).
-- La carga real de los contenedores en staging queda por medir (sin acceso SSH desde esta máquina); el comando está arriba.
-
----
-
-## Pendiente de verificar (no se pudo hacer al cerrar el #82)
-
-Quedan dos cosas sin hacer. Se anotan aquí con el paso exacto para cerrarlas.
-
-**1. Prueba en celular y con escritura a mano.** Se midió en Chrome de escritorio (sección 1.1), pero no en un celular ni con una persona escribiendo. Para cerrarlo: abrir un chat largo en el celular, con el teclado en pantalla, escribir un párrafo largo y rápido, y confirmar que se siente instantáneo; repetir con la red en «Slow 3G».
-
-**2. Carga real de los contenedores en staging.** El SSH a staging fue rechazado (`Permission denied (publickey)`) desde la máquina donde se hizo el informe. Los comandos están en la sección 4; falta pegar la salida en reposo y en una hora de actividad.
+- Escribir en Conversaciones ya no repinta la bandeja ni el hilo, y el envío nunca bloquea la caja.
+- A 500 chats al día, el almacenamiento y las consultas aguantan; la vista previa de la bandeja (H1) y el hilo paginado (H2) ya se corrigieron (#103). Falta el buscador de la bandeja (H4).
+- Las imágenes no se guardan en Postgres: disco del VPS, comprimidas al entrar, con retención de 30 días y tope de 3 GB / 75 % de disco (sección 3).
+- El despacho aguanta 10 veces la hora pico sin perder ni duplicar pedidos (sección 4).

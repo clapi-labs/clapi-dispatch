@@ -1,6 +1,6 @@
-# Acceso al servidor de staging
+# Acceso al servidor
 
-Guía para alguien nuevo del equipo: crear tu llave SSH, pedir acceso y entrar al servidor. Lo que se hace una vez adentro (desplegar, secretos, registros) está en [OPERACION.md](OPERACION.md).
+Guía para alguien nuevo del equipo: crear tu llave SSH, pedir acceso y entrar al servidor de staging. Producción tiene el mismo esquema (`dispatch.clapi.solutions`), pero allí entra solo quien lo necesita. Lo que se hace una vez adentro (desplegar, secretos, registros) está en [OPERACION.md](OPERACION.md).
 
 - Servidor: `staging.dispatch.clapi.solutions` (IP `2.31.0.79`)
 - Se entra solo con llave SSH: no hay contraseña ni `root`.

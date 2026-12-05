@@ -18,7 +18,7 @@ Los mensajes de commit y de PR se escriben como si los hubiera escrito el equipo
 
 ## Comandos
 
-Monorepo con npm workspaces (Node según `.nvmrc`). Se trabaja en una rama desde `dev` y se vuelve con un PR a `dev`; las tareas pendientes y su criterio de éxito están en `docs/PLAN.md`. La verificación es lint + tipos + build + migraciones (lo mismo que corre CI en `.github/workflows/ci.yml`), más las pruebas unitarias de `npm test`.
+Monorepo con npm workspaces (Node según `.nvmrc`). Se trabaja en una rama desde `dev` y se vuelve con un PR a `dev`; lo que falta está en `docs/PLAN.md` (el único lugar de pendientes) y cada tarea, con su criterio de éxito, en su issue. La verificación es lint + tipos + build + migraciones (lo mismo que corre CI en `.github/workflows/ci.yml`), más las pruebas unitarias de `npm test`.
 
 ```bash
 docker compose up --build          # Postgres + migraciones + bot (:3001) + portal (:3002)
@@ -58,5 +58,5 @@ Cambios de esquema: editar `schema.ts`, correr `db:generate` y commitear la migr
 
 - VPS Hetzner (OpenTofu en `infra/`), Caddy delante (`deploy/caddy/Caddyfile`); solo `/api/webhook/whatsapp`, `/api/health` y `/api/gps` del bot son públicos.
 - `images.yml` publica `ghcr.io/clapi-labs/dispatch-*:<hash>` en cada push a `dev`/`main`; se despliega por hash con `deploy/deploy.sh` (nunca `latest`). Rama `dev` → staging; `main` → producción, solo vía PR desde `dev`.
-- Bot: `docs/BOT.md` (principios y flujo) y `docs/CONTRATO-BOT-DESPACHO.md` (interfaz con el despacho) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
-- Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.
+- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
+- Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/CAPACIDAD.md` (cuánto aguanta), `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.

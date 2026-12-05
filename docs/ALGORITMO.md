@@ -6,14 +6,14 @@ Cómo se conecta al sistema el algoritmo de `algoritmoDeli` (score multi-factor 
 
 El algoritmo se ejecuta como un servicio aparte, **`engine`**, con un solo endpoint: `POST /evaluar`. Recibe una foto del momento (motos, paradas pendientes, pedido nuevo, configuración) y devuelve el ranking con la explicación. No toca la base de datos ni WhatsApp y no guarda estado.
 
-El código actual (`simulador/algoritmo.py`, ~210 líneas, solo librería estándar) ya es una función pura con la función de tiempo intercambiable, así que no hay que reescribirlo, solo envolverlo.
+El algoritmo es una función pura en Python, solo con la librería estándar (`apps/engine/algoritmo.py`); `api.py` la expone por HTTP y `calles.py` mide los tramos con OSRM.
 
 ```mermaid
 flowchart LR
     W[worker - tick cada 5 s] --> B[bot]
     B -- "lee motos, paradas, pedido" --> PG[(Postgres)]
     B -- "POST /evaluar" --> E[engine]
-    E -. "matriz de tiempos, solo las 3 mejores" .-> G[Google Maps]
+    E -. "km por calle" .-> O[OSRM]
     E -- "ranking + explicación" --> B
     B -- "según engine_config.mode" --> D{modo}
     D -- manual --> S["no corre: asigna la central"]
@@ -21,7 +21,7 @@ flowchart LR
 ```
 
 - **El bot arma la foto y decide qué hacer con el resultado.** El engine solo calcula. Ofertas, reintentos y WhatsApp quedan fuera del algoritmo.
-- **El mapa solo mide** (km y minutos). El algoritmo decide. Hoy mide el OSRM propio (km por calle) cuando está encendido `settings.routing_config.porCalle`; si no, Haversine × 1,3. Google para las finalistas queda pendiente ([PLAN](PLAN.md) D-3).
+- **El mapa solo mide** (km y minutos). El algoritmo decide. Mide el OSRM propio (km por calle) cuando está encendido `settings.routing_config.porCalle`; si no, Haversine × 1,3. Usar Google para las finalistas está por decidir ([PLAN](PLAN.md), «Mejoras sin fecha»).
 - El modo (`auto | manual`) va en `settings.engine_config`, cambiable sin redesplegar. Por defecto es `auto`: el engine es el único que asigna en automático, y lo que no pueda asignar lo asigna la central a mano. `manual` lo apaga y asigna solo la central. La cola round-robin que asignaba antes ya no existe; las filas viejas con `queue` o `shadow` se leen como `auto` (`normalizeEngineConfig`, `packages/shared/src/db/engine-config.ts`).
 
 ## Cómo calcula los tiempos
@@ -32,7 +32,7 @@ La función `tiempo(a, b)` es intercambiable:
 |---|---|
 | `haversine`: línea recta × 1,3 a 25 km/h | Con el interruptor apagado (por defecto), y en las pruebas automáticas y CI: gratis, sin red, reproducible |
 | `osrm`: km por calle del OSRM propio a 25 km/h | Con `settings.routing_config.porCalle` encendido. Los mismos km con que el bot cobra el domicilio: precio y asignación miden igual |
-| Google Maps | Pendiente: solo para las finalistas ([PLAN](PLAN.md) D-3) |
+| Google Maps | No se usa. Para las finalistas, por decidir ([PLAN](PLAN.md), «Mejoras sin fecha») |
 
 **Por calle con OSRM** (`apps/engine/calles.py`). El bot manda `tiempos: "osrm"` cuando el interruptor está encendido. El engine pide a OSRM, en **una sola consulta** (`/table`), la distancia por calle entre todos los puntos de la evaluación: el restaurante, el cliente y, de cada moto con señal dentro del radio, su posición y sus paradas pendientes. Cada tramo pasa a minutos con la misma `VELOCIDAD_KMH` de siempre: solo cambia la distancia, no la fórmula del score ni los pesos. El filtro por radio sigue en línea recta.
 
@@ -50,30 +50,32 @@ La función `tiempo(a, b)` es intercambiable:
 
   Con `tiempos: "haversine"` es `{"pedido": "haversine", "fuente": "haversine", "respaldo": null}` y la decisión es idéntica a la de antes (`tests/test_calles.py`). La caída también queda en el registro del contenedor (`[calles] …`, ver [OPERACION](OPERACION.md), «Mapa de calles»).
 
-Flujo por pedido para gastar poco en Google:
-1. Filtro por radio con Haversine (gratis).
-2. Preselección de candidatas, no solo por cercanía, para no dejar fuera a quien la equidad favorece.
-3. **Una** matriz a Google para las 3 mejores (`FINALISTAS_GOOGLE`, ajustable en `config`). Con 2 elegibles, para esas 2; con una sola no se consulta: se le asigna directo.
-4. El algoritmo puntúa.
+## El bot y el engine
 
-Si Google falla o se supera el tope diario, se usa el cálculo por calle de OSRM, y si este falla, Haversine.
+| | Bot | Engine |
+|---|---|---|
+| Habla con restaurantes y motorizados, entiende los mensajes | Sí | No |
+| Ubica la dirección y cotiza (`quoteByDistance`, [DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Precio del domicilio») | Sí | No |
+| Crea el viaje (`pending`) | Sí | No |
+| Arma la foto del momento (motos, paradas, pedido) y llama a `/evaluar` | Sí | No |
+| Elige la moto y cuándo despacharla | No | Sí |
+| Guarda la asignación y avisa por WhatsApp | Sí, con la respuesta | No |
 
-*Por verificar antes de construir:* si Google ofrece modo moto (`TWO_WHEELER`) en Colombia, el costo con volumen real y los límites de caché de sus términos.
+La base de datos es el único estado: el engine no guarda nada y nunca escribe por WhatsApp; el bot nunca decide qué moto va.
 
-## Cambios necesarios en el algoritmo
+**Lo que el bot deja en la base para armar la foto:**
 
-Sobre `simulador/algoritmo.py`, sin cambiar la fórmula del score:
+| Dato | Dónde | Cuándo |
+|---|---|---|
+| Ubicación del restaurante | `restaurants.known_pickup_location` | Al registrar el restaurante |
+| Ubicación de la entrega | `trips.delivery_location` | Al crear el viaje |
+| Hora en que la comida está lista | `trips.ready_at` (de `listoEnMinutos`, contado desde el mensaje que lo dijo) | Al crear el viaje |
+| Recogido, entregado, terminado | `assignments.picked_up_at`, `delivered_at` y `delivery_place`, `finished_at` | Con los botones del motorizado o el GPS |
+| Pendientes de regreso | `return_debts` (paradas `B`, ver «Regresos al restaurante») | Cuando el motorizado los declara |
+| Conexión y posición de la moto | `couriers.status`, `lat`, `lng`, `location_updated_at` | Con «hola» y con cada reporte de GPS |
+| Ruta de cada moto | `courier_routes` | Con cada asignación |
 
-1. **Recibir `ahora` como parámetro.** Hoy `evaluar` llama a `time.time()` y el resultado depende del reloj; así los casos no son reproducibles.
-2. **Entrada y salida en JSON.** La función `tiempo` no viaja por HTTP: el engine la construye por dentro según `tiempos`.
-3. **Tiempos absolutos.** El pedido y las paradas traen `listo_ts` (hora exacta); el engine calcula los minutos que faltan con `ahora`, como ya hace `para_evaluar` en el simulador.
-4. **El modo lo decide la demanda, no la hora.** Antes salía de un horario fijo (pico de 7:00 a 9:30 p.m., hora de Cali). Ahora el bot mide la demanda y manda `modo` en cada petición: alta = `pico`, baja = `valle` (ver «Demanda»). Sin `modo`, el engine usa `valle`; la hora no cuenta.
-5. **Cuota justa recibida por moto** (`especificaciones.md`, sección 4.A), en vez del promedio de entregas del grupo, que asume que todas las motos llevan el mismo tiempo conectadas.
-6. **Minutos sin pedido desde `disponible_desde_ts`**: la última entrega o la conexión, lo más reciente (sección 4.C). Reemplaza `ultimo_pedido_ts`, que falla si la moto nunca ha recibido un pedido.
-7. **Devolver el `plan` de la ganadora**: sus paradas en orden, como datos. Hoy `evaluar` solo da la secuencia como texto y el simulador vuelve a llamar a `mejor_insercion` para obtenerlo.
-8. **Motivo de exclusión con código**, además del texto, para que el bot y las estadísticas no dependan de una frase.
-9. **Constantes configurables**: todas las del inicio del archivo (`PESOS`, `BETA`, `TAU_MIN`, `D50_MIN`, `R_MAX_MIN`, `MARGEN_DESPACHO_MIN`, `MAX_PEDIDOS`, `S_EQUIDAD`, `T_MAX_ESPERA_MIN`...) en el campo opcional `config`. Por defecto, los valores actuales.
-10. **`engine_version` en la respuesta**, y se guarda con cada asignación para poder comparar versiones después.
+**En el código:** `dispatchTrip` (`apps/bot/src/dispatch/engine.ts`) evalúa un viaje al confirmarse; `runEngine` recorre los pendientes en cada tick; `assignTripTo` y `returnTripToDispatch` (`packages/shared/src/db/trip-lifecycle.ts`) son asignar a mano y quitarle un pedido sin recoger a una moto; `notifyAssigned` (`apps/bot/src/bot/notify.ts`) arma los avisos. La foto se arma en `apps/bot/src/dispatch/engine-request.ts`.
 
 ## Contrato
 
@@ -244,23 +246,10 @@ Se cambia en el campo `config` de la petición, como las demás constantes.
 
 ### Qué hace el bot con la respuesta
 
-- **`faltan_min = 0`**: asigna a `ganador`, guarda el `plan` y arma la ficha del motorizado con ese orden.
-- **`faltan_min > 0`**: no asigna, gane una moto libre u ocupada (la espera es del pedido, como en el simulador). Programa una revisión unos 2 min antes de `despachar_ts`, para dar tiempo a que el motorizado acepte la oferta.
-- **Mientras espera**, recalcula con `haversine` en cada tick del worker (cada 5 s), con las posiciones actuales del GPS. No cuesta nada y cubre que una moto libre se aleje: el engine supone que las libres esperan quietas, y en la calle no es así. Si el resultado adelanta `despachar_ts`, adelanta la revisión; si ya llegó, asigna en ese tick.
-- **En la revisión**, una sola consulta con `google` para las finalistas y asigna a la que gane en ese momento, aunque vaya un poco tarde: no se vuelve a preguntar. Si la ganadora no acepta, se ofrece a la siguiente con los mismos tiempos; solo si ninguna de las finalistas acepta se consulta otra vez.
-- Al restaurante solo se le informa el costo del domicilio (`especificaciones.md`, sección 1), así que la espera no cambia nada para él.
-
-### Lo que el bot tiene que aportar
-
-Hoy no existe y el engine lo necesita:
-
-1. ~~Exigir y extraer el tiempo de preparación (`services/openai/extract.ts`) y guardarlo como hora exacta en el viaje.~~ Hecho: es un dato obligatorio más (`listoEnMinutos`) y se guarda en `trips.ready_at`, contado desde el mensaje que lo dijo.
-2. ~~Geocodificar la dirección del cliente y no evaluar sin coordenadas.~~ Hecho con Google Geocoding (`services/google/geocode.ts`): si no la ubica con precisión, se le pide corregir al restaurante y luego pasa a un asesor. Sin `GOOGLE_MAPS_API_KEY`, o si Google falla, el viaje sale sin coordenadas.
-3. ~~Botón «Recogí» para el motorizado.~~ Hecho (ver [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md)).
-4. ~~Guardar el `plan` de cada asignación, para armar las `paradas`.~~ Hecho: `courier_routes` guarda el orden y lo pendiente sale de la fase de cada viaje.
-5. Llevar la `cuota` por moto y la hora de la última entrega o conexión. Pendiente ([PLAN](PLAN.md) D-2): hoy se manda el promedio de entregas del grupo.
-6. ~~Recibir las posiciones y marcar `sin_senal` tras 30 s sin reporte.~~ Hecho (issue #42). La app debe reportar aunque la moto esté quieta, o la moto cuenta como sin señal.
-7. ~~El modo, `radio_km` y `multipedido` en `settings`.~~ Hecho: `settings.engine_config` (ver «Cómo corre»).
+- **`faltan_min = 0`**: asigna a `ganador` directo, sin oferta ni rechazo, guarda el `plan` y arma el mensaje del motorizado con ese orden.
+- **`faltan_min > 0`**: no asigna, gane una moto libre u ocupada: la espera es del pedido. Recalcula en cada tick (cada 5 s) con las posiciones actuales del GPS, porque una moto libre se mueve; cuando el engine diría «ya», asigna en ese tick.
+- Al restaurante solo se le informa el precio y el tiempo, así que la espera no cambia nada para él.
+- **Pendiente:** la `cuota` por moto todavía es el promedio de entregas del grupo, no la cuota 1/N del turno ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
 ## Cómo corre
 
@@ -284,11 +273,10 @@ where e.status = 'decided'
 order by e.decided_at desc;
 ```
 
-Lo que todavía se aproxima, hasta que el bot aporte el dato:
+Lo que todavía se aproxima:
 
 | Falta | Mientras tanto |
 |---|---|
-| Posición real de las motos (Traccar) | Sin GPS reciente toda moto cuenta como `sin_senal`: el engine no elige a nadie y la fila queda `waiting` con «Sin motos elegibles» |
 | Cuota 1/N del turno | Promedio de entregas del grupo |
 | Decisiones encadenadas | Cada viaje se evalúa contra las asignaciones reales: lo que el engine «habría asignado» antes no ocupa a esa moto para el siguiente |
 
@@ -301,7 +289,7 @@ El engine asigna de verdad, en cada tick, los pedidos pendientes, del más viejo
 - **Sin ganadora o con el engine caído:** sigue pendiente con el motivo a la vista en el tablero («Sin motos elegibles (sin GPS: 6)»), y la central lo asigna a mano.
 - **Encargos** (`trips.kind = errand`, ver [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md), «Encargos»): nunca se evalúan ni se asignan solos; los asigna la central. La moto que tiene uno abierto no entra en la foto de la flota hasta que lo entregue, y la demanda no cuenta los encargos (ni esperando ni como llegadas).
 
-Hoy se asigna directo, sin oferta ni rechazo. Cómo activarlo, cuando llegue el momento:
+Se asigna directo, sin oferta ni rechazo. El modo se cambia sin redesplegar (`manual` para apagarlo):
 
 ```sql
 insert into settings (key, value) values ('engine_config', '{"mode":"auto"}')
@@ -388,40 +376,26 @@ from engine_evaluations where updated_at > now() - interval '1 day' group by 1, 
 Tres capas, de la más barata a la más real:
 
 1. **Casos con `assert` en CI.** Cada caso es un JSON en `casos/` con motos, pedidos y, opcionalmente, qué moto debería ganar. Corren con Haversine, sin red ni Google, en cada PR. Si un cambio de pesos rompe un caso, el PR falla. Agregar un escenario (hora pico, valle, moto sin señal, multipedido, equidad) es agregar un archivo, sin código.
-2. **Simulador contra el engine.** El simulador deja de importar `algoritmo.py` y llama a `POST /evaluar`, igual que producción: lo que se ve ahí es el mismo código del sistema. Puede usar Google para calibrar con tiempos reales.
-3. **Staging con el simulador, luego replay.** El engine asigna sobre pedidos de prueba y se compara con lo que corrige el despachador a mano. Después, replay con historial real del cliente y piloto.
+2. **Pruebas del tick contra el engine de verdad** (`apps/bot/src/dispatch/engine.real.test.ts`): el mismo tick del bot llama a `apps/engine/api.py`.
+3. **Staging con el simulador:** motos simuladas que el engine asigna en `auto` con pedidos de verdad ([OPERACION.md](OPERACION.md), «Simulador»). Después, el piloto en producción, comparando con lo que la central corrige a mano ([PLAN](PLAN.md), «Después de salir»).
 
 ## Ubicación en el repo
 
 ```
 apps/engine/
-  algoritmo.py     # el actual, casi sin cambios
+  algoritmo.py     # la función de evaluación
   api.py           # /evaluar y /health
+  calles.py        # km por calle con OSRM, con respaldo a Haversine
   casos/           # los JSON de prueba
-  tests/           # asserts sobre los casos
+  casos.py         # corre los casos
+  tests/           # asserts sobre los casos y el contrato
   Dockerfile
-simulador/         # interfaz web; apunta al engine
 ```
 
-Mismo repo para tener un solo CI, un solo despliegue por commit y el contrato versionado junto a quien lo consume. En despliegue es una imagen más (`dispatch-engine:<hash>`) y un servicio en `compose.yml` **sin puerto público**: solo el bot lo alcanza por la red interna. Repo aparte solo si el ciclo de cambios fuera muy distinto.
+En despliegue es una imagen más (`dispatch-engine:<hash>`) y un servicio de `compose.yml` **sin puerto público**: solo el bot lo alcanza por la red interna.
 
-## Orden de implementación
+## Decisiones
 
-1. ~~Escribir y acordar el contrato JSON.~~ Hecho (ver «Contrato»).
-2. ~~`engine` con Haversine y los casos como tests en CI (sin Google).~~ Hecho: `apps/engine`, imagen `dispatch-engine` y job en `ci.yml`.
-3. ~~El bot llama al engine y guarda el ranking.~~ Hecho (ver «Cómo corre»). Decide de verdad cuando haya GPS.
-4. ~~Km por calle con OSRM propio, con respaldo a Haversine.~~ Hecho (`apps/engine/calles.py`, interruptor `settings.routing_config.porCalle`).
-5. Google Maps para las 3 mejores, con respaldo a OSRM ([PLAN](PLAN.md) D-3).
-6. ~~GPS: identificadores aleatorios por moto; el receptor descarta los no registrados.~~ Hecho (`/api/gps`). Falta instalarlo en los celulares ([PLAN](PLAN.md) D-1).
-7. ~~Modo `auto`.~~ Hecho (`apps/bot/src/dispatch/engine.ts`). Probado en staging con el simulador; falta probarlo en la calle.
-8. Comparar con la realidad y pasar a `auto` cuando los números convenzan ([PLAN](PLAN.md) D-4).
-
-## Pendientes por decidir
-
-- Si el simulador sigue con OSRM o pasa a Google para calibrar.
-- Si una oferta que vence sin respuesta cuenta en la equidad (`especificaciones.md`, 4.B, dice que sí). Se decide con el flujo de ofertas, que el bot todavía no tiene: hoy asigna directo.
-- Los pendientes con el cliente de la sección 7 de `especificaciones.md` (base de efectivo, zonas por domiciliario, reasignaciones, capacidad en valle).
-
-Resuelto: los rechazos justificados no cuentan en la equidad (`p_r = 0`), como dice `especificaciones.md`.
-
-Resuelto: la cola round-robin en TypeScript se eliminó; el engine es el único asignador automático y la central asigna a mano lo que él no pueda.
+- Se asigna directo, sin ofertas: no hay rechazo ni oferta que venza. Los rechazos justificados no cuentan en la equidad (`p_r = 0`).
+- La cola round-robin en TypeScript se eliminó (#76): el engine es el único asignador automático y la central asigna a mano lo que él no pueda.
+- Lo que falta en el algoritmo está en [PLAN.md](PLAN.md).
