@@ -72,7 +72,7 @@ Sobre `simulador/algoritmo.py`, sin cambiar la fórmula del score:
 6. **Minutos sin pedido desde `disponible_desde_ts`**: la última entrega o la conexión, lo más reciente (sección 4.C). Reemplaza `ultimo_pedido_ts`, que falla si la moto nunca ha recibido un pedido.
 7. **Devolver el `plan` de la ganadora**: sus paradas en orden, como datos. Hoy `evaluar` solo da la secuencia como texto y el simulador vuelve a llamar a `mejor_insercion` para obtenerlo.
 8. **Motivo de exclusión con código**, además del texto, para que el bot y las estadísticas no dependan de una frase.
-9. **Constantes configurables**: todas las del inicio del archivo (`PESOS`, `BETA`, `TAU_MIN`, `D50_MIN`, `R_MAX_MIN`, `MARGEN_DESPACHO_MIN`, `MAX_PEDIDOS`, `S_EQUIDAD`, `T_MAX_ESPERA_MIN`...) en el campo opcional `config`. Por defecto, los valores actuales.
+9. **Constantes configurables**: todas las del inicio del archivo (`PESOS`, `BETA`, `TAU_MIN`, `D50_MIN`, `R_MAX_MIN`, `MARGEN_DESPACHO_MIN`, `T_PARADA_MIN`, `MAX_PEDIDOS`, `S_EQUIDAD`, `T_MAX_ESPERA_MIN`...) en el campo opcional `config`. Por defecto, los valores actuales.
 10. **`engine_version` en la respuesta**, y se guarda con cada asignación para poder comparar versiones después.
 
 ## Contrato
@@ -135,7 +135,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.12.1",
+  "engine_version": "2026.12.2",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -188,6 +188,24 @@ Repetidas con esta versión las 42 decisiones de staging que se podían reproduc
 **Entrega sin punto en el mapa** (la central aprobó la dirección escrita): el bot la manda como un pedido más, pero con `multipedido: false` y el `cliente` en el restaurante (`buildEvaluarRequest` en `apps/bot/src/dispatch/engine-request.ts`). Solo cuenta llegar a recoger, y solo la toma una moto libre. Una moto que lleva una de estas no se manda en las siguientes evaluaciones hasta entregarla: sin destino no se le puede calcular la ruta.
 
 Si pesó un pendiente, la `explicacion` lo dice al final: «…; recoge donde tiene un pendiente y paga en la misma vuelta (+8)» o «…; el regreso del datáfono se aplaza por demanda alta». Si la ganadora es admin, también: «Servicio asignado a 17 por prioridad admin (…); es admin (+3.5)» cuando eso la definió, o solo «…; es admin (+3.5)» si ganó por otro factor. Se ve en el mapa del simulador y queda en `engine_evaluations.response`.
+
+### Margen de despacho y tiempo por parada
+
+Issue #159, desde la versión `2026.12.2`.
+
+**Margen de despacho.** El pedido se asigna cuando a la moto libre que llega primero le toca salir para estar en el restaurante un poco antes que la comida. Ese margen depende de su viaje hasta el restaurante: en uno largo, un trancón o tardar en arrancar pesa más.
+
+| Viaje hasta el restaurante | Margen |
+|---|---|
+| 5 min o menos (`VIAJE_CORTO_MIN`) | 2 min |
+| Hasta 10 min (`VIAJE_MEDIO_MIN`) | 3 min |
+| Más de 10 min | 4 min, nunca más |
+
+Por ejemplo, con la comida en 10 min y la moto a 3, se le asigna en 5 y llega en 8. Con la comida en 20 y la moto a 12, se le asigna en 4 y llega en 16. Llegar antes que la comida hasta ese margen no le resta en `F_tiempo`: es lo buscado. Se cambia por tramo en `config`, por ejemplo `{"MARGEN_DESPACHO_MIN": {"largo": 3}}`.
+
+**Tiempo por parada** (`T_PARADA_MIN`, 2 min). En cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo parqueando, recogiendo o entregando y cobrando. Cuenta en la hora de llegada a las paradas que siguen, así que una moto con 2 entregas pendientes llega al restaurante nuevo 4 min más tarde que sin contarlo. Si llega antes de que la comida esté lista, la parada pasa mientras espera y no se suma. No cuenta en el desvío (`desvio_min`), que sigue siendo solo lo que se mueve. La espera a un cliente que no contesta (`W`) ya tiene su hora y no suma la parada.
+
+Los cortes, los márgenes y el tiempo por parada se ajustarán con lo prometido contra lo real (#163). Pruebas: `tests/test_margen_y_paradas.py`.
 
 ### Administradores
 
