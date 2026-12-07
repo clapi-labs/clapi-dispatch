@@ -28,6 +28,8 @@ export async function createTrip(
   /** La recogida de un restaurante sin registrar, ubicada desde lo que escribió. */
   pickup: { address: string; location: { lat: number; lng: number } } | null,
   restaurant: Restaurant | null,
+  /** Lo que se le dijo antes de confirmar (#160): en cuántos minutos llegaba el domiciliario y desde cuándo. */
+  promised: { minutes: number; from: Date } | null = null,
 ) {
   const readyAt = readyAtOf(draft);
 
@@ -55,6 +57,9 @@ export async function createTrip(
       // La foto o el mensaje con los datos de esta entrega; si no, el del pedido.
       sourceWaMessageId: draft.mensajeOrigen ?? order.mensajeOrigen,
       readyAt,
+      // La hora prometida al restaurante (#161): el engine no deja que un pedido nuevo la pase.
+      promisedPickupMin: promised?.minutes ?? null,
+      promisedPickupAt: promised ? new Date(promised.from.getTime() + promised.minutes * 60_000) : null,
       deliveryFee: price,
       // Los km con que se cotizó, para que el portal muestre los mismos.
       routeKm: draft.cotizacion?.km ?? null,

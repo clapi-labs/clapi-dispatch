@@ -93,6 +93,7 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "restaurante": [3.4516, -76.5320],
     "cliente": [3.4372, -76.5225], // obligatorio: el bot no evalúa sin ubicación
     "listo_ts": 1790001200,        // hora en que la comida está lista
+    "prometido_ts": 1790001500,    // opcional: la hora prometida al restaurante (#161)
     "restaurante_id": 12           // opcional: para reconocer el mismo restaurante
   },
   "motos": [{
@@ -103,7 +104,7 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "cuota": 3.6,                  // cuota justa acumulada (sección 4.A)
     "disponible_desde_ts": 1789998000,
     "paradas": [                   // pendientes, en el orden en que las hará
-      { "tipo": "R", "punto": [3.44, -76.52], "pedido": 101, "listo_ts": 1790000300, "restaurante_id": 4 },
+      { "tipo": "R", "punto": [3.44, -76.52], "pedido": 101, "listo_ts": 1790000300, "prometido_ts": 1790000600, "restaurante_id": 4 },
       { "tipo": "C", "punto": [3.43, -76.51], "pedido": 101 },
       { "tipo": "B", "punto": [3.44, -76.52], "pedido": 31, "motivo": "datafono", "restaurante_id": 4 }
     ],
@@ -113,6 +114,9 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "admin": false                 // opcional: administrador de la agencia con prioridad sutil (#120)
   }],
   "tiempos": "haversine",          // haversine | osrm (km por calle); google, pendiente
+  "reservas": [                    // opcional: prometidos que esperan moto (#161)
+    { "pedido": 204, "restaurante": [3.46, -76.53], "cliente": [3.47, -76.52], "listo_ts": 1790000600, "prometido_ts": 1790000900 }
+  ],
   "config": {}                     // opcional: sobrescribe constantes
 }
 ```
@@ -135,7 +139,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.12.3",
+  "engine_version": "2026.12.4",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -169,7 +173,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 }
 ```
 
-Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`, `desvio`, `comida_espera` (ver «Rutas sin vueltas raras»).
+Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`, `desvio`, `comida_espera` (ver «Rutas sin vueltas raras»), `promesa` y `reserva` (ver «Hora prometida»).
 
 ### Rutas sin vueltas raras
 
@@ -220,6 +224,16 @@ Por ahora no hay un máximo de tiempo de la comida en la maleta: se decide con l
 ### Simulación antes de confirmar
 
 Issue #160. El bot también llama a `POST /evaluar` con un pedido que todavía no existe (`id` 0), para decirle al restaurante en cuánto llegaría la moto antes de que confirme. No asigna ni guarda nada, y corre aunque `engine_config.mode` sea `manual`. Usa el `t_a_min` de la ganadora (cuándo llega al restaurante, con lo que ya lleva y sus paradas) y si está libre (`desvio_min` nulo). La escala, el techo de 40 min y el «vuelve en X min» están en [BOT.md](BOT.md), «Flujo básico», punto 4. Si no hay ganadora o el engine no responde, el bot usa el tiempo de siempre.
+
+### Hora prometida
+
+Issue #161, desde la versión `2026.12.4`. Lo que el bot le dijo al restaurante antes de confirmar (#160) se guarda en el viaje: `trips.promised_pickup_min` (el tope del rango: 10, 15, 20…, o cuándo estaba lista la comida) y `trips.promised_pickup_at` (la hora que da). El engine lo cuida en tres lugares, todos opcionales en la petición:
+
+- **Una recogida prometida que la moto ya tiene** (`prometido_ts` en una parada `R`): el pedido nuevo no se mete antes si la hace llegar después de esa hora. Si ya iba tarde, al menos no la empeora.
+- **El pedido que se evalúa** (`pedido.prometido_ts`): si alguna moto llega a tiempo, compiten solo esas (`motivo: promesa` para las demás). Si ninguna llega, se asigna igual a la mejor.
+- **Los prometidos que todavía esperan moto** (`reservas`: `pedido`, `restaurante`, `cliente`, `listo_ts`, `prometido_ts`, `restaurante_id`): si una moto es la única que le llega a tiempo a uno de ellos y con el pedido nuevo ya no le llegaría, queda fuera (`motivo: reserva`). Si ninguna le llegaba, o le llegan varias, no frena a nadie. El bot manda como reservas los demás domicilios pendientes con hora prometida y entrega ubicada, también en la simulación antes de confirmar.
+
+En el portal, la tarjeta del viaje muestra **«Promesa vencida»** cuando pasó la hora prometida y la moto todavía no llega al restaurante (sin moto, o asignada y en camino). Pruebas: `tests/test_promesa.py`.
 
 ### Administradores
 

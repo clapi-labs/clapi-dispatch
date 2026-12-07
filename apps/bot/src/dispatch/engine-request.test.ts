@@ -213,3 +213,48 @@ describe("buildEvaluarRequest: entrega sin punto en el mapa (la central aprobó 
     assert.deepEqual(buildEvaluarRequest({ ...sinPunto, readyAt: null }, [], now, settings), { ok: false, missing: ["hora de listo"] });
   });
 });
+
+describe("buildEvaluarRequest: hora prometida (#161)", () => {
+  const promised = new Date(now.getTime() + 20 * 60_000);
+  const seconds = (d: Date) => Math.floor(d.getTime() / 1000);
+
+  it("el pedido y la recogida que la moto ya tiene llevan su hora prometida", () => {
+    const carrying: SnapshotCourier = {
+      ...moto(1, ago(1000)),
+      activeTrips: [{ ...trip, id: 7, promisedPickupAt: promised, phase: "going", customerWaitEndsAt: null }],
+    };
+    const built = buildEvaluarRequest({ ...trip, promisedPickupAt: promised }, [carrying], now, settings);
+    assert.ok(built.ok);
+    assert.equal(built.request.pedido.prometido_ts, seconds(promised));
+    const recoge = built.request.motos[0].paradas.find((p) => p.tipo === "R");
+    assert.equal(recoge?.prometido_ts, seconds(promised));
+  });
+
+  it("sin promesa no se manda", () => {
+    const built = buildEvaluarRequest(trip, [moto(1, ago(1000))], now, settings);
+    assert.ok(built.ok);
+    assert.equal("prometido_ts" in built.request.pedido, false);
+    assert.deepEqual(built.request.reservas, []);
+  });
+
+  it("los demás pendientes con promesa y entrega ubicada van como reservas; el propio y los sin promesa no", () => {
+    const pending: SnapshotTrip[] = [
+      { ...trip, promisedPickupAt: promised },
+      { ...trip, id: 2, restaurantId: 9, promisedPickupAt: promised },
+      { ...trip, id: 3 },
+      { ...trip, id: 4, deliveryLocation: null, promisedPickupAt: promised },
+    ];
+    const built = buildEvaluarRequest(trip, [moto(1, ago(1000))], now, settings, pending);
+    assert.ok(built.ok);
+    assert.deepEqual(built.request.reservas, [
+      {
+        pedido: 2,
+        restaurante: [trip.pickupLocation!.lat, trip.pickupLocation!.lng],
+        cliente: [trip.deliveryLocation!.lat, trip.deliveryLocation!.lng],
+        listo_ts: seconds(trip.readyAt!),
+        prometido_ts: seconds(promised),
+        restaurante_id: 9,
+      },
+    ]);
+  });
+});

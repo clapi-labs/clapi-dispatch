@@ -31,6 +31,10 @@ export type Trip = {
   /** La regla restaurante → zona que puso el precio; la tabla y el ajuste
    *  son lo que habría salido sin ella. */
   fareRuleName?: string | null;
+  /** Lo que se le dijo al restaurante antes de confirmar (#160): el tope en
+   *  minutos y la hora que da. Nulos si no se le dijo. */
+  promisedPickupMin?: number | null;
+  promisedPickupAt?: string | null;
   createdAt: string;
   updatedAt: string;
   courierName: string | null;

@@ -542,6 +542,10 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.match(c.reply, /servicio confirmado/);
       assert.doesNotMatch(c.reply, /minutos/, "el tiempo ya se dijo: no se repite");
       assert.match(c.reply, /Te aviso quién va/);
+      // Queda la promesa en el viaje (#161): el engine no deja que un pedido nuevo la pase.
+      const [trip] = await allTrips();
+      assert.equal(trip.promisedPickupMin, 10);
+      assert.equal(trip.promisedPickupAt?.getTime(), clock + 10 * 60_000);
     });
 
     it("moto a 9 min: «10 - 15 minutos»", async () => {
@@ -641,6 +645,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.doesNotMatch(c.reply, /estaría ahí/);
       await c.press(order.CONFIRM_BUTTON_ID);
       assert.equal((await allTrips()).length, 1);
+      assert.equal((await allTrips())[0].promisedPickupAt, null, "sin tiempo dicho no hay promesa");
       assert.match(c.reply, /El domiciliario estará ahí en/);
     });
   });
