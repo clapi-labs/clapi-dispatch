@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.2"
+ENGINE_VERSION = "2026.12.3"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -52,7 +52,9 @@ DEFAULTS = {
     # moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado).
     "ESPERA_COMIDA_MAX_MIN": 5.0,
     "F_RUTA_LIBRE": 50.0,
-    "MAX_PEDIDOS": {"pico": 3, "valle": 2},  # pico: dato del cliente; valle: pendiente de confirmar
+    # Tope de pedidos por moto (#162), igual con demanda alta o baja. Lo que manda son los tiempos: una
+    # moto recibe otro solo si se cumplen todas las reglas de retraso, desvío y espera de la comida.
+    "MAX_PEDIDOS": {"pico": 5, "valle": 5},
 
     # F_equidad
     "S_EQUIDAD": 2.0,             # escala de F_carga, en entregas

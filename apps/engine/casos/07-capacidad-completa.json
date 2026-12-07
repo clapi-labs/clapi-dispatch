@@ -1,6 +1,6 @@
 {
   "nombre": "Capacidad completa",
-  "descripcion": "Ana está al lado del restaurante pero ya lleva 3 pedidos, el máximo en hora pico según el cliente. Debe quedar excluida.",
+  "descripcion": "Ana está al lado del restaurante pero ya lleva 5 pedidos, el tope por moto. Debe quedar excluida aunque le quede de camino.",
   "config": {
     "modo": "pico"
   },
@@ -42,6 +42,28 @@
           "cliente": [
             3.3703,
             -76.5168
+          ],
+          "recogido": true
+        },
+        {
+          "restaurante": [
+            3.355,
+            -76.524
+          ],
+          "cliente": [
+            3.372,
+            -76.518
+          ],
+          "recogido": true
+        },
+        {
+          "restaurante": [
+            3.355,
+            -76.524
+          ],
+          "cliente": [
+            3.3745,
+            -76.5172
           ],
           "recogido": true
         }
@@ -87,7 +109,7 @@
     {
       "pedido": 1,
       "moto": "Beto",
-      "por": "Ana tiene la capacidad completa (3 en hora pico); Beto es la libre más cercana"
+      "por": "Ana tiene el cupo completo (5); Beto es la libre más cercana"
     }
   ]
 }
