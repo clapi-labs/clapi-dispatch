@@ -4,7 +4,7 @@ import type { DemandConfig, DemandLevel, DemandMetrics, DemandSignal } from "@di
 import { Gauge } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { durationLabel } from "@/lib/format";
+import { durationLabel, timeOfDay } from "@/lib/format";
 import { useLive } from "@/lib/live";
 import { useNow } from "@/lib/use-now";
 
@@ -19,6 +19,8 @@ export type DemandData = {
   changes:
     | { id: number; level: DemandLevel; previous: DemandLevel; at: string; metrics: DemandMetrics; config: DemandConfig; summary: string }[]
     | null;
+  /** Hoy, los pedidos que no se recibieron porque ninguna moto llegaba en 40 min (#160). */
+  rejected: { id: number; at: string; arrivalMin: number; retryMin: number; conversationId: number | null; restaurantName: string | null }[];
 };
 
 /** Más viejo que esto, la última medición no es de ahora: el worker no está corriendo. */
@@ -61,9 +63,18 @@ export function pendingLabel(pending: DemandData["pending"]) {
   return pending.minutesLeft <= 0 ? `${verb} ya` : `${verb} en ${pending.minutesLeft} min si sigue así`;
 }
 
+/** «2 pedidos no recibidos hoy (el último 8:40 p. m., Pizza Nona)». */
+export function rejectedLabel(rejected: DemandData["rejected"]) {
+  if (!rejected?.length) return null;
+  const [last] = rejected;
+  const who = last.restaurantName ? `, ${last.restaurantName}` : "";
+  return `${rejected.length} ${rejected.length === 1 ? "pedido no recibido" : "pedidos no recibidos"} hoy por demanda (el último ${timeOfDay(last.at)}${who})`;
+}
+
 /**
  * Arriba del tablero de viajes: si la demanda está alta o baja y por qué
- * («Demanda alta: 5 pedidos esperando, 1 moto libre»).
+ * («Demanda alta: 5 pedidos esperando, 1 moto libre»), y los pedidos que hoy
+ * no se recibieron porque ninguna moto llegaba en 40 min.
  */
 export function DemandBar() {
   const { data } = useDemand();
@@ -73,6 +84,7 @@ export function DemandBar() {
   const level = LEVEL[data.level];
   const stale = !data.measuredAt || now - Date.parse(data.measuredAt) > STALE_MS;
   const pending = pendingLabel(data.pending);
+  const rejected = rejectedLabel(data.rejected);
   return (
     <div
       role="status"
@@ -86,6 +98,7 @@ export function DemandBar() {
         {data.now.summary}
         {data.since && <span className="text-ink-3"> · hace {durationLabel((now - Date.parse(data.since)) / 1000)}</span>}
         {pending && <span className="font-medium text-ink"> · {pending}</span>}
+        {rejected && <span className="font-medium text-danger"> · {rejected}</span>}
         {stale && <span className="text-danger"> · sin medir: revisa el worker</span>}
       </span>
     </div>

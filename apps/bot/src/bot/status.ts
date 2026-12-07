@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
-import { estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type TripPhase } from "@dispatch/shared";
+import { MAX_PICKUP_MIN, estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
@@ -179,12 +179,34 @@ export const COURIER_CONTACT_NOTE = "Si necesitas algo del domiciliario, escríb
  * eficiencia del despacho no es suya. Solo el nombre del domiciliario,
  * nunca su número.
  */
-export function confirmedText(code: string, estimate: PickupEstimate, courierName?: string | null, fee?: string, { unlocated = false } = {}): string {
+export function confirmedText(code: string, estimate: PickupEstimate | null, courierName?: string | null, fee?: string, { unlocated = false } = {}): string {
   const price = fee ? ` · ${fee}` : "";
-  const who = courierName ? `Va ${courierName}. ` : "";
+  // Sin estimado: el tiempo ya se le dijo antes de confirmar (#160) y no se repite.
+  const who = courierName ? `Va ${courierName}.${estimate ? " " : ""}` : estimate ? "" : "Te aviso quién va apenas se asigne.";
+  const eta = estimate ? pickupEtaText(estimate) : "";
   const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
-  return `Listo, servicio confirmado ✅\nPedido ${code}${price}\n\n🛵 ${who}${pickupEtaText(estimate)}${note}\n\n${COURIER_CONTACT_NOTE}`;
+  return `Listo, servicio confirmado ✅\nPedido ${code}${price}\n\n🛵 ${who}${eta}${note}\n\n${COURIER_CONTACT_NOTE}`;
 }
+
+/** Desde aquí se le dice al restaurante que hay mucha demanda, junto con el tiempo. */
+const BUSY_PROMISE_MIN = 25;
+
+/** El tiempo antes de confirmar (#160): en condicional, todavía no hay servicio. */
+export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>): string {
+  if (p.food) return `🕒 El domiciliario estaría ahí para cuando la comida esté lista (en ${p.minutes} min).`;
+  if (p.minutes <= 10) return "🕒 El domiciliario estaría ahí en máximo 10 minutos.";
+  if (p.minutes <= STANDARD_MAX_MIN) return `🕒 El domiciliario estaría ahí en ${PICKUP_WINDOW}.`;
+  const busy = p.minutes >= BUSY_PROMISE_MIN ? " Tenemos mucha demanda en este momento." : "";
+  return `🕒 El domiciliario estaría ahí en unos ${p.minutes} minutos.${busy}`;
+}
+
+/** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
+export function fullText(retryMin: number): string {
+  return `En este momento tenemos mucha demanda 🙏 Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
+}
+
+/** El tiempo empeoró entre la cotización y el «sí»: se le muestra antes de confirmar. */
+export const PROMISE_CHANGED_INTRO = "⚠️ El tiempo cambió mientras confirmabas.";
 
 /** La entrega no tiene punto en el mapa (la central aprobó la dirección escrita). */
 export const UNLOCATED_RESTAURANT_NOTE = "📍 Esa dirección no aparece en el mapa: el domiciliario va con la dirección tal cual la escribiste.";

@@ -69,7 +69,8 @@ type EngineResponse = {
   despacho: { despachar_ts: number; faltan_min: number };
   ganador: string | null;
   plan: EngineStop[] | null;
-  motos: { id: string; elegible: boolean; motivo: string | null }[];
+  /** `t_a_min`: minutos hasta que llega al restaurante; `desvio_min` es nulo si está libre. */
+  motos: { id: string; elegible: boolean; motivo: string | null; t_a_min?: number; desvio_min?: number | null }[];
 };
 
 async function callEngine(request: unknown): Promise<EngineResponse> {
@@ -303,5 +304,35 @@ export async function dispatchTrip(tripId: number): Promise<boolean> {
   } catch (error) {
     console.error(`[engine] no se pudo despachar el viaje ${tripId}:`, error);
     return false;
+  }
+}
+
+/** En cuánto llegaría al restaurante la moto que ganaría un pedido. */
+export type SimulatedPickup = { arrivalMin: number; free: boolean };
+
+/**
+ * Un pedido que todavía no existe (#160): el engine lo evalúa como si fuera a
+ * asignarlo, pero no se asigna ni se guarda nada. Sirve para decirle al
+ * restaurante el tiempo antes de confirmar, así que corre aunque el engine
+ * esté en modo manual. Nulo si no se puede saber (sin engine, sin motos que
+ * puedan tomarlo, o falló): quien llama usa el tiempo de siempre.
+ */
+export async function simulatePickup(
+  order: { restaurantId: number | null; pickup: { lat: number; lng: number }; delivery: { lat: number; lng: number } | null; readyAt: Date },
+  now = new Date(),
+): Promise<SimulatedPickup | null> {
+  if (!env.engineUrl) return null;
+  try {
+    const [config, couriers] = await Promise.all([engineRunConfig(), loadCouriers()]);
+    const trip = { id: 0, restaurantId: order.restaurantId, pickupLocation: order.pickup, deliveryLocation: order.delivery, readyAt: order.readyAt };
+    const built = buildEvaluarRequest(trip, couriers, now, config);
+    if (!built.ok) return null;
+    const response = await callEngine(built.request);
+    const winner = response.motos.find((m) => m.id === response.ganador);
+    if (!winner || winner.t_a_min == null) return null;
+    return { arrivalMin: winner.t_a_min, free: winner.desvio_min == null };
+  } catch (error) {
+    console.error("[engine] no se pudo simular el pedido:", error instanceof Error ? error.message : error);
+    return null;
   }
 }

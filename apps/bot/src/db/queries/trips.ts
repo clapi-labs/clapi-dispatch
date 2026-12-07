@@ -9,6 +9,14 @@ function restaurantPickup(restaurant: Restaurant | null) {
   return [restaurant.knownPickupAddress, restaurant.pickupDetail].filter(Boolean).join(", ");
 }
 
+/** Cuándo está lista la comida de una entrega. Contado desde el mensaje que
+ *  dio el tiempo, no desde ahora: si llegó unos mensajes antes, contar desde
+ *  ahora haría salir tarde a la moto. Nulo si no lo dijo. */
+export function readyAtOf(draft: Pick<DeliveryDraft, "listoEnMinutos" | "listoDesde">, now = Date.now()): Date | null {
+  if (draft.listoEnMinutos == null) return null;
+  return new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : now) + draft.listoEnMinutos * 60_000);
+}
+
 /** El viaje de una entrega del pedido confirmado. Quien llama ya comprobó
  *  que trae los datos obligatorios de la agencia. */
 export async function createTrip(
@@ -21,12 +29,7 @@ export async function createTrip(
   pickup: { address: string; location: { lat: number; lng: number } } | null,
   restaurant: Restaurant | null,
 ) {
-  const readyAt =
-    draft.listoEnMinutos == null
-      ? null
-      : // Contado desde el mensaje que dio el tiempo, no desde ahora: si llegó
-        // unos mensajes antes, contar desde ahora haría salir tarde a la moto.
-        new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : Date.now()) + draft.listoEnMinutos * 60_000);
+  const readyAt = readyAtOf(draft);
 
   const [trip] = await db
     .insert(schema.trips)

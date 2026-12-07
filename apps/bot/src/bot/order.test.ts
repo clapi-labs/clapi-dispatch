@@ -58,6 +58,8 @@ const modelCalls: { text: string; draft: OrderDraft }[] = [];
 const geocodeCalls: string[] = [];
 const geocodes = new Map<string, Geocode>();
 const dispatched: number[] = [];
+/** En cuánto llegaría la mejor moto (#160); nulo: el engine no lo pudo calcular. */
+let simulated: { arrivalMin: number; free: boolean } | null = null;
 let nameScores: ((name: string, candidates: { id: number; name: string }[]) => Map<number, number> | null) | null = null;
 let quoteOverride: ((...args: unknown[]) => unknown) | null = null;
 /** Si la foto del mensaje se puede descargar (por defecto no). */
@@ -139,6 +141,7 @@ before(async () => {
         dispatched.push(tripId);
         return false;
       },
+      simulatePickup: async () => simulated,
     },
   });
   // Solo el router de calles se puede cambiar (caso «sin ruta»); lo demás es la base de verdad.
@@ -317,6 +320,7 @@ beforeEach(async () => {
   geocodeCalls.length = 0;
   geocodes.clear();
   dispatched.length = 0;
+  simulated = null;
   nameScores = null;
   quoteOverride = null;
   photoAvailable = false;
@@ -520,6 +524,124 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.match(c.reply, /leo mensajes de texto y ubicaciones/);
       assert.deepEqual(await c.draft(), before);
       await assertNotEscalated(c);
+    });
+  });
+
+  describe("el tiempo antes de confirmar (#160)", () => {
+    it("moto libre a 4 min: «máximo 10 minutos» con el resumen, y la confirmación no lo repite", async () => {
+      await registered();
+      simulated = { arrivalMin: 4, free: true };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /estaría ahí en máximo 10 minutos/);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+      assert.deepEqual((await c.draft())?.tiempoMostrado, { kind: "ok", minutes: 10, food: false });
+
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+      assert.match(c.reply, /servicio confirmado/);
+      assert.doesNotMatch(c.reply, /minutos/, "el tiempo ya se dijo: no se repite");
+      assert.match(c.reply, /Te aviso quién va/);
+    });
+
+    it("moto a 9 min: «10 - 15 minutos»", async () => {
+      await registered();
+      simulated = { arrivalMin: 9, free: true };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /estaría ahí en 10 - 15 minutos/);
+    });
+
+    it("flota ocupada con la mejor a 27 min: «unos 30 minutos» y que hay mucha demanda, antes de confirmar", async () => {
+      await registered();
+      simulated = { arrivalMin: 27, free: false };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /estaría ahí en unos 30 minutos\. Tenemos mucha demanda/);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+      assert.equal((await allTrips()).length, 0);
+    });
+
+    it("la comida tarda más que la moto: para cuando esté lista", async () => {
+      await registered();
+      simulated = { arrivalMin: 6, free: true };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 25 })]));
+      assert.match(c.reply, /para cuando la comida esté lista \(en 25 min\)/);
+    });
+
+    it("con la mejor a 52 min no se recibe: sin botón, «en unos 15 minutos», y queda para la central", async () => {
+      const restaurant = await registered();
+      simulated = { arrivalMin: 52, free: false };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /mucha demanda/);
+      assert.match(c.reply, /Debería bajar en unos 15 minutos/);
+      assert.deepEqual(c.replyButtons, []);
+      const draft = await c.draft();
+      assert.equal(draft?.resumenMostrado, null, "sin resumen: confirmar no vale");
+      assert.ok(draft?.entregas.length, "el borrador se queda para cotizar otra vez");
+      const rejections = await db.select().from(schema.demandRejections);
+      assert.equal(rejections.length, 1);
+      assert.equal(rejections[0].restaurantId, restaurant.id);
+      assert.equal(rejections[0].retryMin, 15);
+
+      // Confirmar sin resumen no crea nada: se vuelve a cotizar, y ya hay moto.
+      simulated = { arrivalMin: 12, free: false };
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 0);
+      assert.match(c.reply, /10 - 15 minutos/);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+    });
+
+    it("si el tiempo empeora entre la cotización y el «sí», se le muestra el nuevo y confirma otra vez", async () => {
+      await registered();
+      simulated = { arrivalMin: 9, free: true };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /10 - 15 minutos/);
+
+      simulated = { arrivalMin: 27, free: false };
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 0, "todavía no se crea");
+      assert.match(c.reply, /El tiempo cambió mientras confirmabas/);
+      assert.match(c.reply, /unos 30 minutos/);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+    });
+
+    it("si el tiempo mejora o queda igual, confirma de una", async () => {
+      await registered();
+      simulated = { arrivalMin: 27, free: false };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      simulated = { arrivalMin: 9, free: true };
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+    });
+
+    it("al confirmar ya no llega en 40: no se recibe", async () => {
+      await registered();
+      simulated = { arrivalMin: 30, free: false };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      simulated = { arrivalMin: 45, free: false };
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 0);
+      assert.match(c.reply, /Debería bajar en unos 10 minutos/);
+    });
+
+    it("sin poder calcularlo, se recibe como siempre y el tiempo va al confirmar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      assert.doesNotMatch(c.reply, /estaría ahí/);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+      assert.match(c.reply, /El domiciliario estará ahí en/);
     });
   });
 

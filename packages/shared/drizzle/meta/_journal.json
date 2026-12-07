@@ -246,6 +246,13 @@
       "when": 1795958768715,
       "tag": "0034_reglas_de_precio",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796676582193,
+      "tag": "0035_pedidos_no_recibidos_por_demanda",
+      "breakpoints": true
     }
   ]
 }
