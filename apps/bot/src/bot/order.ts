@@ -1427,8 +1427,9 @@ async function respond(ctx: Context) {
   // 6. Aceptado. El tiempo se calcula otra vez (#160): otro pedido pudo
   // llevarse la moto mientras confirmaba. Si empeoró, se le dice antes.
   const shown = draft.tiempoMostrado ?? null;
+  // Lo que calcula ahora el engine queda en el viaje, para compararlo con la llegada real (#163).
+  const timing = shown ? await pickupTiming(restaurant, pickupLocation, quoted, now) : null;
   if (shown) {
-    const timing = await pickupTiming(restaurant, pickupLocation, quoted, now);
     if (timing?.promise.kind === "full") {
       await rejectForDemand(ctx, draft, restaurant, timing.arrivalMin, timing.promise.retryMin);
       return;
@@ -1465,7 +1466,7 @@ async function respond(ctx: Context) {
       d.cotizacion!.precio,
       restaurant ? null : { address: draft.origenRestaurante!, location: pickupLocation },
       restaurant,
-      shown?.kind === "ok" ? { minutes: shown.minutes, from: now } : null,
+      shown?.kind === "ok" ? { minutes: shown.minutes, from: now, estimatedMin: timing?.arrivalMin ?? null } : null,
     );
     // El restaurante siempre queda confirmado y con un tiempo, haya moto
     // libre o no: la espera por eficiencia del despacho no es suya. Con moto

@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Bell, BellOff, BellRing, Bot, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPinned, MessagesSquare, Store, Tags, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Activity, Bell, BellOff, BellRing, Bot, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPinned, MessagesSquare, Store, Tags, Timer, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -22,6 +22,8 @@ const NAV: NavItem[] = [
   { href: "/flota", label: "Flota", short: "Flota", icon: Users },
   { href: "/pendientes", label: "Pendientes", short: "Pendientes", icon: Undo2 },
   { href: "/arqueo", label: "Finanzas", short: "Finanzas", icon: Wallet },
+  // Lo prometido contra lo real (#163): con esto se ajustan los tiempos que dice el bot.
+  { href: "/tiempos", label: "Tiempos", short: "Tiempos", icon: Timer, desktopOnly: true },
   { href: "/tarifas", label: "Tarifas", short: "Tarifas", icon: Tags },
   { href: "/restaurantes", label: "Restaurantes", short: "Restaurantes", icon: Store },
   // El mapa de zonas de servicio: se dibuja con el mouse o con el dedo.

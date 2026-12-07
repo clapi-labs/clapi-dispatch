@@ -235,6 +235,18 @@ Issue #161, desde la versión `2026.12.4`. Lo que el bot le dijo al restaurante 
 
 En el portal, la tarjeta del viaje muestra **«Promesa vencida»** cuando pasó la hora prometida y la moto todavía no llega al restaurante (sin moto, o asignada y en camino). Pruebas: `tests/test_promesa.py`.
 
+### Prometido contra real
+
+Issue #163. Para ajustar con datos la escala de tiempos (#160), la velocidad, el margen y el tiempo por parada (#159), cada viaje guarda lo que se le dijo al restaurante (`promised_pickup_min`, `promised_pickup_at`) y lo que calculó el engine al confirmar (`estimated_pickup_min`, sin redondear). La llegada real al restaurante es «Llegué» (`assignments.at_pickup_at`); si no lo marcó, «Recogí».
+
+En el portal, **Tiempos** (escritorio) muestra por día, con los domicilios entregados:
+
+- **Llegó a tiempo al restaurante**, en total y por rango («Máximo 10 min», «10 - 15 min», «Unos 20 min»…).
+- **Calculado contra real:** la diferencia promedio entre los minutos reales hasta llegar y lo que calculó el engine (positiva si llega después), y el error sin importar el signo.
+- **Tiempo en la maleta:** de «Recogí» a la entrega, el promedio y los 5 más largos con cuántos pedidos llevaba la moto al recogerlo. Con esto se decide si hace falta un máximo de tiempo en la maleta (#162).
+
+El cálculo está en `packages/shared/src/domain/promise-report.ts` y la consulta en `packages/shared/src/db/promise-report.ts`. Solo cuentan los viajes confirmados con el tiempo dicho: los de antes de #160, o en los que el engine no pudo calcularlo, no tienen promesa.
+
 ### Administradores
 
 Issue #120. Los dueños de la agencia también salen a domiciliar y se les prefiere un poco. En Flota, «Ver más» → **Asignación** → «Admin (prioridad en asignación)» marca `couriers.is_admin`, y la tarjeta muestra la insignia **Admin**. El bot manda `admin: true` en esa moto y el engine le suma `VENTAJA_ADMIN` = **3,5 puntos** de Score (configurable en `config`).

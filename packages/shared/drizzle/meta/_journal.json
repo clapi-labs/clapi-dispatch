@@ -260,6 +260,13 @@
       "when": 1796677913990,
       "tag": "0036_hora_prometida",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796678552544,
+      "tag": "0037_tiempo_calculado",
+      "breakpoints": true
     }
   ]
 }

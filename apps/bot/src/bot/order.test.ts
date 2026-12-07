@@ -546,6 +546,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const [trip] = await allTrips();
       assert.equal(trip.promisedPickupMin, 10);
       assert.equal(trip.promisedPickupAt?.getTime(), clock + 10 * 60_000);
+      // Y lo que calculó el engine al confirmar, para compararlo con la llegada real (#163).
+      assert.equal(trip.estimatedPickupMin, 4);
     });
 
     it("moto a 9 min: «10 - 15 minutos»", async () => {
