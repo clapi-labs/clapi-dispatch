@@ -284,6 +284,10 @@ export const trips = pgTable(
      *  dijo (no se pudo calcular, o un viaje de antes). */
     promisedPickupMin: integer("promised_pickup_min"),
     promisedPickupAt: timestamp("promised_pickup_at", { withTimezone: true }),
+    /** Lo que calculó el engine al confirmar: minutos hasta que la moto que
+     *  ganaba llegaba al restaurante, sin redondear (#163). Con la llegada
+     *  real dice qué tan bien calcula. */
+    estimatedPickupMin: real("estimated_pickup_min"),
 
     /** La cancelación (`trip-lifecycle.ts`, `cancelTrip`): cuándo y por qué.
      *  `cancelFee` es lo que se cobra del domicilio cancelado (lo cuenta

@@ -20,5 +20,6 @@ export * from "./domain/service-hours";
 export * from "./domain/alerts";
 export * from "./domain/demand";
 export * from "./domain/pickup-promise";
+export * from "./domain/promise-report";
 export * from "./domain/retention";
 export * from "./domain/system-health";
