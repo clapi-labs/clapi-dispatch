@@ -1,6 +1,6 @@
 """Margen de despacho según el viaje hasta el restaurante y tiempo en cada parada (#159): la moto
-llega antes que la comida con 2 min si está cerca y hasta 4 si está lejos, y las rutas cuentan lo
-que se queda en cada parada."""
+llega antes que la comida con 2 min si está cerca y hasta 4 si está lejos, y, si se configura,
+las rutas cuentan lo que se queda en cada parada (por defecto, 0)."""
 
 import sys
 import unittest
