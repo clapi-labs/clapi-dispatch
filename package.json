@@ -12,6 +12,7 @@
     "bot:chat": "npm run chat --workspace=@dispatch/bot --",
     "bot:mensajes": "npm run mensajes --workspace=@dispatch/bot --",
     "bot:gps": "npm run gps:sim --workspace=@dispatch/bot --",
+    "bot:escenarios": "tsx --env-file-if-exists=.env.local --tsconfig apps/bot/tsconfig.json --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec apps/bot/src/escenarios/escenarios.test.ts",
     "bot:eval:restaurantes": "npm run eval:restaurantes --workspace=@dispatch/bot --",
     "bot:eval:encargos": "npm run eval:encargos --workspace=@dispatch/bot --",
     "bot:direcciones:medir": "npm run direcciones:medir --workspace=@dispatch/bot --",
