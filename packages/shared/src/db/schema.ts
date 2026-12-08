@@ -851,3 +851,20 @@ export const demandChanges = pgTable(
   },
   (t) => [index("demand_changes_at_idx").on(t.at)],
 );
+
+/** Un pedido que no se recibió porque ninguna moto llegaba al restaurante en
+ *  40 min (#160): la central lo ve en la página de demanda. */
+export const demandRejections = pgTable(
+  "demand_rejections",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** Minutos en que llegaba la mejor moto. */
+    arrivalMin: real("arrival_min").notNull(),
+    /** En cuántos minutos se le dijo que volviera a escribir. */
+    retryMin: integer("retry_min").notNull(),
+  },
+  (t) => [index("demand_rejections_at_idx").on(t.at)],
+);

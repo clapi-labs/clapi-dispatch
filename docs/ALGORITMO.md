@@ -217,6 +217,10 @@ Casos: 07 (con 5, queda fuera), 13 y 31 (recoge el tercero y el quinto de camino
 
 Por ahora no hay un máximo de tiempo de la comida en la maleta: se decide con los datos de lo prometido contra lo real (#163).
 
+### Simulación antes de confirmar
+
+Issue #160. El bot también llama a `POST /evaluar` con un pedido que todavía no existe (`id` 0), para decirle al restaurante en cuánto llegaría la moto antes de que confirme. No asigna ni guarda nada, y corre aunque `engine_config.mode` sea `manual`. Usa el `t_a_min` de la ganadora (cuándo llega al restaurante, con lo que ya lleva y sus paradas) y si está libre (`desvio_min` nulo). La escala, el techo de 40 min y el «vuelve en X min» están en [BOT.md](BOT.md), «Flujo básico», punto 4. Si no hay ganadora o el engine no responde, el bot usa el tiempo de siempre.
+
 ### Administradores
 
 Issue #120. Los dueños de la agencia también salen a domiciliar y se les prefiere un poco. En Flota, «Ver más» → **Asignación** → «Admin (prioridad en asignación)» marca `couriers.is_admin`, y la tarjeta muestra la insignia **Admin**. El bot manda `admin: true` en esa moto y el engine le suma `VENTAJA_ADMIN` = **3,5 puntos** de Score (configurable en `config`).

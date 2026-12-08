@@ -336,10 +336,11 @@ async function returnFirstFor(courierId: number, trip: Trip): Promise<string | n
 
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
  *  mensaje con que pidió ese domicilio. Si se asignó al confirmar
- *  (`atConfirmation`), el aviso es la confirmación con el tiempo; si se
+ *  (`atConfirmation`), el aviso es la confirmación con el tiempo (sin él si ya
+ *  se le dijo antes de confirmar, `timeShown`, #160); si se
  *  asignó después, el restaurante ya tiene su confirmación y solo se le
  *  dice quién va. */
-export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean } = {}) {
+export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean } = {}) {
   const row = await loadTrip(tripId);
   if (!row?.courier || !row.assignment) return;
   if (row.trip.kind === "errand") {
@@ -371,7 +372,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
     const text = opts.atConfirmation
       ? confirmedText(
           row.trip.code,
-          estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
+          opts.timeShown ? null : estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
           { unlocated: !row.trip.deliveryLocation },
