@@ -64,7 +64,7 @@ class Respuesta(unittest.TestCase):
         self.assertEqual(r["motos"][0]["motivo"], "fuera_radio")
 
     def test_codigos_de_motivo(self):
-        lleno = [{"tipo": "C", "punto": CLIENTE, "pedido": n} for n in (101, 102, 103)]
+        lleno = [{"tipo": "C", "punto": CLIENTE, "pedido": n} for n in (101, 102, 103, 104, 105)]
         espera = [{"tipo": "W", "punto": CLIENTE, "pedido": 104, "listo_ts": AHORA + 300},
                   {"tipo": "V", "punto": RESTAURANTE, "pedido": 104}]
         r = algoritmo.evaluar_peticion(peticion([
@@ -118,7 +118,7 @@ class Regresos(unittest.TestCase):
     def test_el_regreso_no_ocupa_lugar(self):
         lleno = [{"tipo": "C", "punto": CLIENTE, "pedido": n} for n in (101, 102)] + [self.regreso()]
         r = algoritmo.evaluar_peticion(peticion([moto("Ana", paradas=lleno)]))
-        self.assertEqual(r["ganador"], "Ana")  # 2 pedidos + un regreso, con capacidad 3 en pico
+        self.assertEqual(r["ganador"], "Ana")  # 2 pedidos + un regreso: el regreso no ocupa cupo
 
     def test_solo_regreso_no_cuenta_como_ocupada_sin_multipedido(self):
         r = algoritmo.evaluar_peticion(peticion([moto("Ana", paradas=[self.regreso()])], multipedido=False))
@@ -186,10 +186,10 @@ class Config(unittest.TestCase):
         self.assertEqual(r["pesos"], [0.5, 0.0, 0.5])
 
     def test_cambia_el_resultado(self):
-        lleno = [{"tipo": "C", "punto": CLIENTE, "pedido": n} for n in (101, 102)]
-        p = peticion([moto("Ana", paradas=lleno)], modo="valle")
-        self.assertIsNone(algoritmo.evaluar_peticion(p)["ganador"])
-        self.assertEqual(algoritmo.evaluar_peticion(dict(p, config={"MAX_PEDIDOS": {"valle": 3}}))["ganador"], "Ana")
+        dos = [{"tipo": "C", "punto": CLIENTE, "pedido": n} for n in (101, 102)]
+        p = peticion([moto("Ana", paradas=dos)], modo="valle")
+        self.assertEqual(algoritmo.evaluar_peticion(p)["ganador"], "Ana")
+        self.assertIsNone(algoritmo.evaluar_peticion(dict(p, config={"MAX_PEDIDOS": {"valle": 2}}))["ganador"])
 
     def test_constante_desconocida(self):
         with self.assertRaises(ValueError):
