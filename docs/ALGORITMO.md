@@ -203,9 +203,9 @@ Issue #159, desde la versión `2026.12.2`.
 
 Por ejemplo, con la comida en 10 min y la moto a 3, se le asigna en 5 y llega en 8. Con la comida en 20 y la moto a 12, se le asigna en 4 y llega en 16. Llegar antes que la comida hasta ese margen no le resta en `F_tiempo`: es lo buscado. Se cambia por tramo en `config`, por ejemplo `{"MARGEN_DESPACHO_MIN": {"largo": 3}}`.
 
-**Tiempo por parada** (`T_PARADA_MIN`, 2 min). En cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo parqueando, recogiendo o entregando y cobrando. Cuenta en la hora de llegada a las paradas que siguen, así que una moto con 2 entregas pendientes llega al restaurante nuevo 4 min más tarde que sin contarlo. Si llega antes de que la comida esté lista, la parada pasa mientras espera y no se suma. No cuenta en el desvío (`desvio_min`), que sigue siendo solo lo que se mueve. La espera a un cliente que no contesta (`W`) ya tiene su hora y no suma la parada.
+**Tiempo por parada** (`T_PARADA_MIN`, **0 por defecto**). Si se sube, en cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo, y cuenta en la hora de llegada a las paradas que siguen; si llega antes de que la comida esté lista, pasa mientras espera. No cuenta en el desvío (`desvio_min`) ni en la espera a un cliente que no contesta (`W`). Está en 0 porque los 25 km/h ya absorben parquear y entregar; se sube en `config` si lo prometido contra lo real muestra que las motos con varias paradas llegan más tarde de lo calculado.
 
-Los cortes, los márgenes y el tiempo por parada se ajustarán con lo prometido contra lo real (#163). Pruebas: `tests/test_margen_y_paradas.py`.
+Los cortes, los márgenes y, si hace falta, el tiempo por parada se ajustarán con lo prometido contra lo real (#163). Pruebas: `tests/test_margen_y_paradas.py`.
 
 ### Cupo por moto
 
