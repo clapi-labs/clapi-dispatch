@@ -1465,6 +1465,7 @@ async function respond(ctx: Context) {
       d.cotizacion!.precio,
       restaurant ? null : { address: draft.origenRestaurante!, location: pickupLocation },
       restaurant,
+      shown?.kind === "ok" ? { minutes: shown.minutes, from: now } : null,
     );
     // El restaurante siempre queda confirmado y con un tiempo, haya moto
     // libre o no: la espera por eficiencia del despacho no es suya. Con moto

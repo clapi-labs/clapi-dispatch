@@ -277,6 +277,13 @@ export const trips = pgTable(
      *  "listo en 15" y se guarda la hora, para que el engine sepa cuánto
      *  falta cada vez que evalúa. Nulo en los viajes anteriores a este dato. */
     readyAt: timestamp("ready_at", { withTimezone: true }),
+    /** Lo que se le dijo al restaurante antes de confirmar (#160, #161): en
+     *  cuánto llegaba el domiciliario (el tope del rango: 10, 15, 20…, o
+     *  cuándo estaba lista la comida) y la hora que eso da. El engine no le
+     *  asigna a nadie un pedido nuevo que la haga pasar. Nulos si no se le
+     *  dijo (no se pudo calcular, o un viaje de antes). */
+    promisedPickupMin: integer("promised_pickup_min"),
+    promisedPickupAt: timestamp("promised_pickup_at", { withTimezone: true }),
 
     /** La cancelación (`trip-lifecycle.ts`, `cancelTrip`): cuándo y por qué.
      *  `cancelFee` es lo que se cobra del domicilio cancelado (lo cuenta

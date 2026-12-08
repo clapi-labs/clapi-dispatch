@@ -26,6 +26,8 @@ export type SnapshotTrip = {
   pickupLocation: LatLng | null;
   deliveryLocation: LatLng | null;
   readyAt: Date | null;
+  /** La hora que se le prometió al restaurante (#161). */
+  promisedPickupAt?: Date | null;
 };
 
 /** Un viaje que el motorizado lleva encima: qué le falta depende de la fase. */
@@ -72,6 +74,8 @@ type Parada = {
   /** El viaje; en un regreso (`B`), el pendiente. */
   pedido: number;
   listo_ts?: number;
+  /** En `R`, la hora prometida al restaurante: un pedido nuevo no la puede pasar (#161). */
+  prometido_ts?: number;
   motivo?: ReturnDebtReason;
   restaurante_id?: number;
 };
@@ -86,7 +90,7 @@ export type EvaluarRequest = {
   demanda: DemandLevel;
   multipedido: boolean;
   radio_km: number;
-  pedido: { id: number; restaurante: [number, number]; cliente: [number, number]; listo_ts: number; restaurante_id?: number };
+  pedido: { id: number; restaurante: [number, number]; cliente: [number, number]; listo_ts: number; prometido_ts?: number; restaurante_id?: number };
   motos: {
     id: string;
     lat: number;
@@ -100,7 +104,11 @@ export type EvaluarRequest = {
     admin: boolean;
   }[];
   tiempos: "haversine" | "osrm";
+  /** Pedidos confirmados con hora prometida que todavía esperan moto (#161). */
+  reservas: Reserva[];
 };
+
+type Reserva = { pedido: number; restaurante: [number, number]; cliente: [number, number]; listo_ts: number; prometido_ts: number; restaurante_id?: number };
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 const point = ({ lat, lng }: LatLng): [number, number] => [lat, lng];
@@ -124,7 +132,16 @@ function paradasDe(c: SnapshotCourier, trips: SnapshotActiveTrip[], level: Deman
     }
     const t = located.find((x) => x.id === pedido)!;
     const punto = point(tipo === "C" || tipo === "W" ? t.deliveryLocation! : t.pickupLocation!);
-    if (tipo === "R") return { tipo, punto, pedido, ...restaurantField(t.restaurantId), ...(t.readyAt ? { listo_ts: seconds(t.readyAt) } : {}) };
+    if (tipo === "R") {
+      return {
+        tipo,
+        punto,
+        pedido,
+        ...restaurantField(t.restaurantId),
+        ...(t.readyAt ? { listo_ts: seconds(t.readyAt) } : {}),
+        ...(t.promisedPickupAt ? { prometido_ts: seconds(t.promisedPickupAt) } : {}),
+      };
+    }
     if (tipo === "W" && t.customerWaitEndsAt) return { tipo, punto, pedido, listo_ts: seconds(t.customerWaitEndsAt) };
     return { tipo, punto, pedido };
   });
@@ -137,6 +154,21 @@ function pendientesDe(c: SnapshotCourier): Pendiente[] {
     .map((r) => ({ pedido: r.id, motivo: r.reason, punto: point(r.location!), ...restaurantField(r.restaurantId) }));
 }
 
+/** Los pendientes con hora prometida que el engine cuida: con recogida, hora de
+ *  listo y entrega ubicada (sin entrega no se le puede medir la ruta). */
+function reservasDe(pending: SnapshotTrip[], tripId: number, now: Date): Reserva[] {
+  return pending
+    .filter((t) => t.id !== tripId && t.promisedPickupAt && t.pickupLocation && t.deliveryLocation)
+    .map((t) => ({
+      pedido: t.id,
+      restaurante: point(t.pickupLocation!),
+      cliente: point(t.deliveryLocation!),
+      listo_ts: seconds(t.readyAt ?? now),
+      prometido_ts: seconds(t.promisedPickupAt!),
+      ...restaurantField(t.restaurantId),
+    }));
+}
+
 /**
  * La foto del momento para evaluar `trip`. Ese viaje se quita de la ruta de
  * todas las motos: en modo sombra la cola ya pudo haberlo asignado, y se
@@ -147,6 +179,8 @@ export function buildEvaluarRequest(
   couriers: SnapshotCourier[],
   now: Date,
   settings: EngineSettings,
+  /** Los demás pedidos que esperan moto: los que tienen hora prometida se cuidan (#161). */
+  pending: SnapshotTrip[] = [],
 ): { ok: true; request: EvaluarRequest } | { ok: false; missing: string[] } {
   const missing = [!trip.pickupLocation && "ubicación del restaurante", !trip.readyAt && "hora de listo"].filter((m): m is string => Boolean(m));
   if (missing.length || !trip.pickupLocation || !trip.readyAt) return { ok: false, missing };
@@ -180,6 +214,7 @@ export function buildEvaluarRequest(
         restaurante: point(trip.pickupLocation),
         cliente: point(trip.deliveryLocation ?? trip.pickupLocation),
         listo_ts: seconds(trip.readyAt),
+        ...(trip.promisedPickupAt ? { prometido_ts: seconds(trip.promisedPickupAt) } : {}),
         ...restaurantField(trip.restaurantId),
       },
       motos: eligible.map((c) => {
@@ -199,6 +234,7 @@ export function buildEvaluarRequest(
         };
       }),
       tiempos: settings.porCalle ? "osrm" : "haversine",
+      reservas: reservasDe(pending, trip.id, now),
     },
   };
 }

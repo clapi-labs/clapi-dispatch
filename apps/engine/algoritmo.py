@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.3"
+ENGINE_VERSION = "2026.12.4"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -247,6 +247,10 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     llegadas_base, viaje_base = recorrer(pos, paradas, tiempo, c["T_PARADA_MIN"])
     malos_base = regresos_con_comida(paradas, c)
     entrega_base = {p["pedido"]: t for p, t in zip(paradas, llegadas_base) if p["tipo"] == "C"}
+    # Recogidas con hora prometida al restaurante (#161): el pedido nuevo no las puede pasar de esa
+    # hora. Si ya iba tarde, al menos no la empeora.
+    tope_r = {p["pedido"]: max(p["prometido"], t) for p, t in zip(paradas, llegadas_base)
+              if p["tipo"] == "R" and p.get("prometido") is not None}
     # Lo que ya recogió: su entrega está en la ruta y su recogida no.
     a_bordo = {p["pedido"] for p in paradas if p["tipo"] == "C"} - {p["pedido"] for p in paradas if p["tipo"] == "R"}
     t_b = tiempo(restaurante, cliente) if cliente else 0.0
@@ -270,6 +274,9 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             retraso = max(retrasos.values(), default=0.0)
             retraso_a_bordo = max((v for k, v in retrasos.items() if k in a_bordo), default=0.0)
             if retraso > c["R_MAX_MIN"] or retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]:
+                continue
+            if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
+                   for p, t in zip(secuencia, llegadas)):
                 continue
             if mejor and llegadas[-1] >= mejor["fin"]:
                 continue
@@ -301,8 +308,35 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     }
 
 
+def puede_llevar(m, radio_km, max_pedidos, multipedido, restaurante, paradas=None):
+    """Por qué una moto no puede tomar un pedido de ese restaurante, sin calcular rutas, o None si puede."""
+    paradas = m["paradas"] if paradas is None else paradas
+    if m["sin_senal"]:
+        return "sin_senal"
+    if haversine_km((m["lat"], m["lon"]), restaurante) > radio_km:
+        return "fuera_radio"
+    # El regreso no ocupa lugar en la moto: un pendiente no cuenta como pedido.
+    en_curso = len({p["pedido"] for p in paradas if p["tipo"] != "B"})
+    if any(p["tipo"] in "WV" for p in paradas):
+        return "cliente_no_contesta"
+    if en_curso and not multipedido:
+        return "ocupada_sin_multipedido"
+    if en_curso >= max_pedidos:
+        return "capacidad"
+    return None
+
+
+def llega_a_tiempo(m, paradas, reserva, radio_km, max_pedidos, multipedido, tiempo, c, demanda):
+    """Si la moto, con esas paradas, puede llegar al restaurante de un pedido prometido a su hora."""
+    if puede_llevar(m, radio_km, max_pedidos, multipedido, reserva["restaurante"], paradas):
+        return False
+    ruta = mejor_insercion((m["lat"], m["lon"]), paradas, reserva["restaurante"], reserva["cliente"],
+                           reserva["t_listo"], tiempo, c, demanda=demanda, restaurante_id=reserva.get("restaurante_id"))
+    return ruta is not None and ruta["t_a"] <= reserva["prometido"] + 1e-6
+
+
 def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0.0, multipedido=True,
-            tiempo=None, c=DEFAULTS, demanda=None, restaurante_id=None):
+            tiempo=None, c=DEFAULTS, demanda=None, restaurante_id=None, prometido=None, reservas=()):
     """Calcula el Score de cada moto para un pedido y las ordena de mejor a peor.
 
     motos: dicts con id, lat, lon, sin_senal, entregas, cuota, disponible_desde_ts, paradas
@@ -310,6 +344,11 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
     (t_listo) van en minutos desde `ahora`.
     tiempo: función (a, b) -> minutos de viaje. Por defecto, Haversine × FACTOR_RUTA.
     demanda: "alta" o "baja"; por defecto, la del modo.
+    prometido: minutos hasta la hora que se le prometió al restaurante (#161). Si alguna moto llega
+    a tiempo, solo compiten esas.
+    reservas: pedidos confirmados, con hora prometida, que todavía esperan moto: {restaurante, cliente,
+    t_listo, prometido}. No se elige una moto que sea la única que les llega a tiempo si con el pedido
+    nuevo ya no les llegaría.
     """
     tiempo = tiempo or tiempo_haversine(c)
     demanda = demanda or DEMANDA_DEL_MODO[modo]
@@ -327,31 +366,21 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
         def excluir(codigo, texto):
             r.update(motivo=codigo, motivo_texto=texto)
 
-        if m["sin_senal"]:
-            excluir("sin_senal", "Sin señal GPS")
+        # Pendiente de definir con el cliente: qué pasa si una moto que espera a un cliente que no
+        # contesta (o que vuelve a devolver ese pedido) recibe otro pedido. Mientras tanto, no participa.
+        no = puede_llevar(m, radio_km, max_pedidos, multipedido, restaurante)
+        if no:
+            excluir(no, {"sin_senal": "Sin señal GPS", "fuera_radio": f"Fuera del radio de {radio_km:g} km",
+                         "cliente_no_contesta": "Resolviendo un cliente que no contesta",
+                         "ocupada_sin_multipedido": "Ocupada (multi-pedido desactivado)",
+                         "capacidad": f"Capacidad completa ({max_pedidos} pedidos)"}[no])
             continue
-        if r["distancia_km"] > radio_km:
-            excluir("fuera_radio", f"Fuera del radio de {radio_km:g} km")
-            continue
-        paradas = m["paradas"]
-        # El regreso no ocupa lugar en la moto: un pendiente no cuenta como pedido.
-        en_curso = len({p["pedido"] for p in paradas if p["tipo"] != "B"})
-        if any(p["tipo"] in "WV" for p in paradas):
-            # Pendiente de definir con el cliente: qué pasa si una moto que espera a un cliente que no
-            # contesta (o que vuelve a devolver ese pedido) recibe otro pedido. Mientras tanto, no participa.
-            excluir("cliente_no_contesta", "Resolviendo un cliente que no contesta")
-            continue
-        if en_curso and not multipedido:
-            excluir("ocupada_sin_multipedido", "Ocupada (multi-pedido desactivado)")
-            continue
-        if en_curso >= max_pedidos:
-            excluir("capacidad", f"Capacidad completa ({max_pedidos} pedidos)")
-            continue
-        ruta = mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo, c, demanda=demanda,
+        ruta = mejor_insercion(pos, m["paradas"], restaurante, cliente, t_listo, tiempo, c, demanda=demanda,
                                pendientes=m.get("pendientes") or (), restaurante_id=restaurante_id)
         if ruta is None:
             excluir("retraso", f"Retrasaría más de {c['R_MAX_MIN']:g} min un pedido que ya lleva "
-                               f"(o más de {c['R_MAX_A_BORDO_MIN']:g} min uno que ya recogió)")
+                               f"(o más de {c['R_MAX_A_BORDO_MIN']:g} min uno que ya recogió), "
+                               f"o haría llegar tarde a una recogida prometida")
             continue
         candidatas.append((m, r, ruta))
 
@@ -363,6 +392,32 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
                 r.update(motivo="desvio", motivo_texto=f"Se desviaría {ruta['desvio_min']:.0f} min "
                                                         f"y hay otra moto con menos de {c['DESVIO_MAX_MIN']:g}")
         candidatas = sin_vuelta
+
+    # Lo prometido al restaurante (#161): si alguna moto llega a tiempo, compiten solo esas.
+    if prometido is not None:
+        a_tiempo = [x for x in candidatas if x[2]["t_a"] <= prometido + 1e-6]
+        if a_tiempo:
+            for m, r, ruta in candidatas:
+                if ruta["t_a"] > prometido + 1e-6:
+                    r.update(motivo="promesa", motivo_texto=f"Llegaría en {ruta['t_a']:.0f} min y se prometió "
+                                                             f"{prometido:.0f}; otra moto llega a tiempo")
+            candidatas = a_tiempo
+
+    # Los pedidos prometidos que esperan moto (#161): no se le quita a uno la única moto que le llega a
+    # tiempo. Si nadie les llegaba de todos modos, no frenan a nadie.
+    for reserva in reservas:
+        quienes = {m["id"] for m in motos
+                   if llega_a_tiempo(m, m["paradas"], reserva, radio_km, max_pedidos, multipedido, tiempo, c, demanda)}
+        if len(quienes) != 1:
+            continue
+        unica = next(iter(quienes))
+        for k, (m, r, ruta) in enumerate(candidatas):
+            if m["id"] == unica and not llega_a_tiempo(m, ruta["plan"], reserva, radio_km, max_pedidos, multipedido,
+                                                         tiempo, c, demanda):
+                r.update(motivo="reserva", motivo_texto=f"Es la única que llega a tiempo al pedido prometido "
+                                                         f"{reserva['pedido']}")
+                candidatas = candidatas[:k] + candidatas[k + 1:]
+                break
 
     # Ni por equidad ni por ruta la comida espera de más: minutos que la comida esperaría a cada moto.
     tarde = [max(0.0, ruta["t_a"] - t_listo) for _, _, ruta in candidatas]
@@ -492,15 +547,28 @@ def evaluar_peticion(peticion):
     def minutos_hasta(ts):
         return max(0.0, (ts - ahora) / 60)
 
-    motos = [dict(m, paradas=[dict(p, t_listo=minutos_hasta(p["listo_ts"])) if "listo_ts" in p else dict(p)
-                              for p in m.get("paradas", [])])
-             for m in peticion["motos"]]
+    def con_minutos(p):
+        """Las horas de la parada en minutos desde ahora: cuándo está lista y cuándo se prometió."""
+        q = dict(p)
+        if "listo_ts" in p:
+            q["t_listo"] = minutos_hasta(p["listo_ts"])
+        if p.get("prometido_ts") is not None:
+            q["prometido"] = minutos_hasta(p["prometido_ts"])
+        return q
+
+    motos = [dict(m, paradas=[con_minutos(p) for p in m.get("paradas", [])]) for m in peticion["motos"]]
+    reservas = [{"pedido": a["pedido"], "restaurante": tuple(a["restaurante"]), "cliente": tuple(a["cliente"]),
+                 "t_listo": minutos_hasta(a["listo_ts"]), "prometido": minutos_hasta(a["prometido_ts"]),
+                 **({"restaurante_id": a["restaurante_id"]} if a.get("restaurante_id") is not None else {})}
+                for a in peticion.get("reservas") or ()]
     restaurante, cliente, radio_km = tuple(pedido["restaurante"]), tuple(pedido["cliente"]), float(peticion["radio_km"])
-    tiempo, tiempos = medir_tiempos(pedidos, motos, restaurante, cliente, radio_km, c)
+    tiempo, tiempos = medir_tiempos(pedidos, motos, restaurante, cliente, radio_km, c, reservas)
     ev = evaluar(motos, restaurante, cliente, radio_km,
                  ahora, modo=modo, t_listo=minutos_hasta(pedido["listo_ts"]),
                  multipedido=bool(peticion["multipedido"]), tiempo=tiempo, c=c, demanda=demanda,
-                 restaurante_id=pedido.get("restaurante_id"))
+                 restaurante_id=pedido.get("restaurante_id"),
+                 prometido=minutos_hasta(pedido["prometido_ts"]) if pedido.get("prometido_ts") is not None else None,
+                 reservas=reservas)
     if pedidos == "osrm":
         usos = tiempo.usos
         tiempos.update(tramos_calle=usos["calle"], tramos_linea_recta=usos["linea_recta"],
@@ -536,7 +604,7 @@ def evaluar_peticion(peticion):
     }
 
 
-def medir_tiempos(pedidos, motos, restaurante, cliente, radio_km, c):
+def medir_tiempos(pedidos, motos, restaurante, cliente, radio_km, c, reservas=()):
     """La función de minutos de viaje y qué fuente se pidió y se usó.
 
     "haversine": línea recta × FACTOR_RUTA, como siempre. "osrm": km por calle (calles.py) para todos
@@ -548,6 +616,8 @@ def medir_tiempos(pedidos, motos, restaurante, cliente, radio_km, c):
     # Solo los puntos de las motos que pueden competir: la que no tiene señal o está fuera del radio
     # queda excluida antes de calcular ninguna ruta.
     puntos = [restaurante, cliente]
+    for a in reservas:
+        puntos += [a["restaurante"], a["cliente"]]
     for m in motos:
         pos = (m["lat"], m["lon"])
         if not m["sin_senal"] and haversine_km(pos, restaurante) <= radio_km:

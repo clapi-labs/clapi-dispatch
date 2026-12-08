@@ -92,6 +92,20 @@ function PhaseBadge({ trip, alert }: { trip: Trip; alert: boolean }) {
 
 /** Un encargo no tiene fases de domicilio: está sin moto, con su moto desde
  *  hace tanto, o terminado. Nunca en rojo: lo sigue la central por el chat. */
+/** Pasó la hora que se le prometió al restaurante y la moto todavía no llega
+ *  (#161): sin moto, o asignada y sin llegar. Se ve aunque nadie la mueva. */
+function PromiseBadge({ trip }: { trip: Trip }) {
+  const at = trip.promisedPickupAt ? Date.parse(trip.promisedPickupAt) : null;
+  const late = useAfter(at);
+  const phase = tripPhase(trip);
+  if (!late || !(phase === "pending" || phase === "unread" || phase === "read" || phase === "going")) return null;
+  return (
+    <span className="flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-semibold text-danger" title={`Se prometió en ${trip.promisedPickupMin} min`}>
+      <TriangleAlert size={12} /> Promesa vencida
+    </span>
+  );
+}
+
 function ErrandBadge({ trip }: { trip: Trip }) {
   const going = trip.status === "en_route" && trip.assignedAt !== null;
   const now = useNow(going ? 20_000 : null);
@@ -382,6 +396,7 @@ export const TripCard = memo(function TripCard({
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-3">
           {tag && <span className="rounded-full bg-gold px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-deep">{tag}</span>}
           {errand ? <ErrandBadge trip={trip} /> : <PhaseBadge trip={trip} alert={phaseAlert} />}
+          {!errand && <PromiseBadge trip={trip} />}
         </div>
         <button
           type="button"
