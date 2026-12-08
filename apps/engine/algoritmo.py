@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.1"
+ENGINE_VERSION = "2026.12.2"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -25,8 +25,17 @@ DEFAULTS = {
     "TAU_MIN": 10.0,
 
     # Asignación diferida: el pedido se asigna cuando la moto más rápida tiene que salir para llegar
-    # MARGEN_DESPACHO_MIN antes de que la comida esté lista (mejor que espere la moto y no la comida).
-    "MARGEN_DESPACHO_MIN": 2.0,
+    # con un margen antes de que la comida esté lista (mejor que espere la moto y no la comida). El
+    # margen crece con el viaje hasta el restaurante: en uno largo, un trancón o tardar en arrancar
+    # pesa más. "corto" hasta VIAJE_CORTO_MIN de viaje, "medio" hasta VIAJE_MEDIO_MIN, "largo" de ahí
+    # en adelante; nunca más de 4 min.
+    "MARGEN_DESPACHO_MIN": {"corto": 2.0, "medio": 3.0, "largo": 4.0},
+    "VIAJE_CORTO_MIN": 5.0,
+    "VIAJE_MEDIO_MIN": 10.0,
+    # Lo que se queda la moto en cada parada (parquear, recoger o entregar, cobrar): cuenta en la hora
+    # de llegada a las paradas que siguen, no en el desvío, que es solo lo que se mueve. En 0: los
+    # 25 km/h ya lo absorben. Se sube si lo prometido contra lo real (#163) muestra que falta.
+    "T_PARADA_MIN": 0.0,
 
     # F_ruta
     "D50_MIN": 4.0,               # desvío con el que una moto ocupada queda igual que una libre
@@ -57,7 +66,7 @@ DEFAULTS = {
     "MISMO_LUGAR_KM": 0.05,       # sin id de restaurante, dos paradas a menos de esto son el mismo lugar
 
     # Administradores de la agencia que también domicilian (#120): ventaja pequeña, en puntos de Score,
-    # para preferirlos en condiciones parecidas. Entre motos libres, llegar hasta MARGEN_DESPACHO_MIN
+    # para preferirlos en condiciones parecidas. Entre motos libres, llegar hasta el margen de despacho
     # antes que otra no da puntos (las dos llegan a tiempo), así que ahí desempata; pasado ese margen,
     # cada minuto de más pesa ~6,6 puntos en pico y ~2,8 en valle, y la moto mejor ubicada gana. Con dos
     # administradores, los dos la tienen y se turnan por la equidad (docs/ALGORITMO.md, «Administradores»).
@@ -111,10 +120,18 @@ def pesos(modo, multipedido, c=DEFAULTS):
     return w1 / (w1 + w3), 0.0, w3 / (w1 + w3)
 
 
+def margen_despacho(t_a, c=DEFAULTS):
+    """Con cuánto margen debe llegar antes que la comida una moto que tarda t_a minutos en llegar."""
+    m = c["MARGEN_DESPACHO_MIN"]
+    if t_a <= c["VIAJE_CORTO_MIN"]:
+        return m["corto"]
+    return m["medio"] if t_a <= c["VIAJE_MEDIO_MIN"] else m["largo"]
+
+
 def f_tiempo(t_a, t_listo, c=DEFAULTS):
-    """Llegar hasta MARGEN_DESPACHO_MIN antes de que la comida esté lista no se penaliza: es el objetivo."""
+    """Llegar antes de que la comida esté lista, hasta el margen de su viaje, no se penaliza: es el objetivo."""
     g = t_a - t_listo
-    penalizacion = c["ALFA_TARDE"] * max(0, g) + c["ALFA_TEMPRANO"] * max(0, -g - c["MARGEN_DESPACHO_MIN"])
+    penalizacion = c["ALFA_TARDE"] * max(0, g) + c["ALFA_TEMPRANO"] * max(0, -g - margen_despacho(t_a, c))
     return 100 * math.exp(-penalizacion / c["TAU_MIN"]), g
 
 
@@ -128,13 +145,15 @@ def f_equidad(entregas, cuota, minutos_sin_pedido, modo, c=DEFAULTS):
     return (1 - beta) * f_carga + beta * f_espera, f_carga, f_espera
 
 
-def recorrer(pos, paradas, tiempo):
+def recorrer(pos, paradas, tiempo, t_parada=0.0):
     """Recorre las paradas en orden. Devuelve la hora de llegada a cada una y los minutos en movimiento.
 
     Tipos de parada: "R" recoger, "C" entregar, "W" esperar a un cliente que no contesta,
     "V" devolver al restaurante un pedido no entregado, "B" regreso al restaurante por un pendiente
     (devolver el datáfono, pagar la comida): no ocupa lugar en la moto, pero su tiempo cuenta en la
     ruta. Si la parada tiene t_listo (recoger o esperar al cliente), la moto no sigue antes de ese minuto.
+    En cada parada, salvo la espera al cliente (que ya tiene su hora), se queda t_parada minutos; si
+    llegó antes de que la comida esté lista, eso pasa mientras espera.
     """
     reloj = viaje = 0.0
     anterior = pos
@@ -144,7 +163,8 @@ def recorrer(pos, paradas, tiempo):
         reloj += tramo
         viaje += tramo
         llegadas.append(reloj)
-        reloj = max(reloj, parada.get("t_listo", 0.0))
+        quieta = 0.0 if parada["tipo"] == "W" else t_parada
+        reloj = max(reloj + quieta, parada.get("t_listo", 0.0))
         anterior = tuple(parada["punto"])
     return llegadas, viaje
 
@@ -222,7 +242,7 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     nueva_c = {"tipo": "C", "punto": cliente, "pedido": None} if cliente else None
     # El pendiente que no está en la ruta solo entra si es del mismo restaurante: no cuesta viaje.
     de_paso = [dict(p, tipo="B") for p in pendientes if mismo_lugar(p, nueva_r, c)]
-    llegadas_base, viaje_base = recorrer(pos, paradas, tiempo)
+    llegadas_base, viaje_base = recorrer(pos, paradas, tiempo, c["T_PARADA_MIN"])
     malos_base = regresos_con_comida(paradas, c)
     entrega_base = {p["pedido"]: t for p, t in zip(paradas, llegadas_base) if p["tipo"] == "C"}
     # Lo que ya recogió: su entrega está en la ruta y su recogida no.
@@ -242,7 +262,7 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
         con_r = paradas[:i] + [nueva_r] + de_paso + paradas[i:]
         for j in (range(i + 1 + len(de_paso), len(con_r) + 1) if nueva_c else [None]):
             secuencia = con_r if j is None else con_r[:j] + [nueva_c] + con_r[j:]
-            llegadas, viaje = recorrer(pos, secuencia, tiempo)
+            llegadas, viaje = recorrer(pos, secuencia, tiempo, c["T_PARADA_MIN"])
             retrasos = {p["pedido"]: t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
                         if p["tipo"] == "C" and p["pedido"] in entrega_base}
             retraso = max(retrasos.values(), default=0.0)
@@ -352,12 +372,12 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
                                                                f"otra moto llega {t - min(tarde):.0f} min antes")
         candidatas = [x for x, t in zip(candidatas, tarde) if t <= tope]
 
-    # Asignación diferida: el pedido se despacha cuando a la moto libre más rápida le toca salir
-    # para llegar MARGEN_DESPACHO_MIN antes de que la comida esté lista. Las motos libres esperan
+    # Asignación diferida: el pedido se despacha cuando a la primera moto libre le toca salir para
+    # llegar con el margen de su viaje antes de que la comida esté lista. Las motos libres esperan
     # quietas hasta ese momento, así que se evalúan con t_listo_ef. Las ocupadas siguen su ruta
     # mientras tanto y llegan a la misma hora se les asigne ahora o después: se evalúan con t_listo.
-    t_a_min = min((ruta["t_a"] for m, _, ruta in candidatas if not m["paradas"]), default=None)
-    t_listo_ef = t_listo if t_a_min is None else min(t_listo, t_a_min + c["MARGEN_DESPACHO_MIN"])
+    salidas = [ruta["t_a"] + margen_despacho(ruta["t_a"], c) for m, _, ruta in candidatas if not m["paradas"]]
+    t_listo_ef = min([t_listo] + salidas)
     despacho = {"t_listo_min": t_listo, "t_listo_efectivo_min": t_listo_ef,
                 "faltan_min": max(0.0, t_listo - t_listo_ef)}
 
