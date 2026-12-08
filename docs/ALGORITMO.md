@@ -114,8 +114,8 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "admin": false                 // opcional: administrador de la agencia con prioridad sutil (#120)
   }],
   "tiempos": "haversine",          // haversine | osrm (km por calle); google, pendiente
-  "reservas": [                    // opcional: prometidos que esperan moto (#161)
-    { "pedido": 204, "restaurante": [3.46, -76.53], "cliente": [3.47, -76.52], "listo_ts": 1790000600, "prometido_ts": 1790000900 }
+  "reservas": [                    // opcional: prometidos que esperan moto, en orden de llegada (#161)
+    { "pedido": 204, "restaurante": [3.46, -76.53], "cliente": [3.47, -76.52], "listo_ts": 1790000600, "prometido_ts": 1790000900, "posterior": false }
   ],
   "config": {}                     // opcional: sobrescribe constantes
 }
@@ -139,7 +139,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.12.4",
+  "engine_version": "2026.12.5",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -231,7 +231,7 @@ Issue #161, desde la versión `2026.12.4`. Lo que el bot le dijo al restaurante 
 
 - **Una recogida prometida que la moto ya tiene** (`prometido_ts` en una parada `R`): el pedido nuevo no se mete antes si la hace llegar después de esa hora. Si ya iba tarde, al menos no la empeora.
 - **El pedido que se evalúa** (`pedido.prometido_ts`): si alguna moto llega a tiempo, compiten solo esas (`motivo: promesa` para las demás). Si ninguna llega, se asigna igual a la mejor.
-- **Los prometidos que todavía esperan moto** (`reservas`: `pedido`, `restaurante`, `cliente`, `listo_ts`, `prometido_ts`, `restaurante_id`): si una moto es la única que le llega a tiempo a uno de ellos y con el pedido nuevo ya no le llegaría, queda fuera (`motivo: reserva`). Si ninguna le llegaba, o le llegan varias, no frena a nadie. El bot manda como reservas los demás domicilios pendientes con hora prometida y entrega ubicada, también en la simulación antes de confirmar.
+- **Los prometidos que todavía esperan moto** (`reservas`: `pedido`, `restaurante`, `cliente`, `listo_ts`, `prometido_ts`, `restaurante_id` y `posterior`), desde `2026.12.5`. Mientras la comida se prepara las motos esperan libres, y antes cada cotización nueva las contaba libres aunque ya estuvieran comprometidas: en una ráfaga se le prometía «10 - 15» a todos. Ahora el engine los pone en el papel en las motos antes de evaluar (`reservar`): cada uno, en orden de llegada, en la moto que llega primero a recogerlo, con su hora prometida protegida. Lo reservado cuenta para el cupo y el tiempo, pero no sale en el plan que vuelve al bot. Los que llegaron **antes** que el pedido evaluado se reservan primero (tienen prioridad); los que llegaron **después** (`posterior: true`) no le quitan la moto, pero entre las que le sirven se prefiere la que deja a menos de ellos sin una moto a tiempo (`motivo: reserva` para las demás). Si todas las motos quedan llenas, la respuesta trae `llegada_sin_cupo_min`: en cuánto llegaría la primera que se desocupe, y el bot le dice ese tiempo al restaurante o no recibe el pedido, en vez del tiempo de siempre.
 
 En el portal, la tarjeta del viaje muestra **«Promesa vencida»** cuando pasó la hora prometida y la moto todavía no llega al restaurante (sin moto, o asignada y en camino). Pruebas: `tests/test_promesa.py`.
 

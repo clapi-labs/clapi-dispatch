@@ -28,6 +28,8 @@ export type SnapshotTrip = {
   readyAt: Date | null;
   /** La hora que se le prometió al restaurante (#161). */
   promisedPickupAt?: Date | null;
+  /** Cuándo se confirmó: solo se le reservan motos a los que llegaron antes. */
+  createdAt?: Date;
 };
 
 /** Un viaje que el motorizado lleva encima: qué le falta depende de la fase. */
@@ -108,7 +110,16 @@ export type EvaluarRequest = {
   reservas: Reserva[];
 };
 
-type Reserva = { pedido: number; restaurante: [number, number]; cliente: [number, number]; listo_ts: number; prometido_ts: number; restaurante_id?: number };
+type Reserva = {
+  pedido: number;
+  restaurante: [number, number];
+  cliente: [number, number];
+  listo_ts: number;
+  prometido_ts: number;
+  restaurante_id?: number;
+  /** Llegó después del que se evalúa: no le quita la moto, pero se cuida su promesa. */
+  posterior?: boolean;
+};
 
 const seconds = (date: Date) => Math.floor(date.getTime() / 1000);
 const point = ({ lat, lng }: LatLng): [number, number] => [lat, lng];
@@ -154,11 +165,15 @@ function pendientesDe(c: SnapshotCourier): Pendiente[] {
     .map((r) => ({ pedido: r.id, motivo: r.reason, punto: point(r.location!), ...restaurantField(r.restaurantId) }));
 }
 
-/** Los pendientes con hora prometida que el engine cuida: con recogida, hora de
- *  listo y entrega ubicada (sin entrega no se le puede medir la ruta). */
-function reservasDe(pending: SnapshotTrip[], tripId: number, now: Date): Reserva[] {
+/** Los demás pendientes con hora prometida, con recogida y entrega ubicadas, en
+ *  orden de llegada (#161). Los que llegaron después que este van `posterior`:
+ *  el engine reserva primero los de antes, y de los de después solo cuida que no
+ *  queden tarde. Un pedido que aún no existe (el que se cotiza) va después de todos. */
+function reservasDe(pending: SnapshotTrip[], trip: SnapshotTrip, now: Date): Reserva[] {
+  const after = (t: SnapshotTrip) => !!trip.createdAt && !!t.createdAt && t.createdAt > trip.createdAt;
   return pending
-    .filter((t) => t.id !== tripId && t.promisedPickupAt && t.pickupLocation && t.deliveryLocation)
+    .filter((t) => t.id !== trip.id && t.promisedPickupAt && t.pickupLocation && t.deliveryLocation)
+    .sort((a, b) => (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0))
     .map((t) => ({
       pedido: t.id,
       restaurante: point(t.pickupLocation!),
@@ -166,6 +181,7 @@ function reservasDe(pending: SnapshotTrip[], tripId: number, now: Date): Reserva
       listo_ts: seconds(t.readyAt ?? now),
       prometido_ts: seconds(t.promisedPickupAt!),
       ...restaurantField(t.restaurantId),
+      ...(after(t) ? { posterior: true } : {}),
     }));
 }
 
@@ -234,7 +250,7 @@ export function buildEvaluarRequest(
         };
       }),
       tiempos: settings.porCalle ? "osrm" : "haversine",
-      reservas: reservasDe(pending, trip.id, now),
+      reservas: reservasDe(pending, trip, now),
     },
   };
 }
