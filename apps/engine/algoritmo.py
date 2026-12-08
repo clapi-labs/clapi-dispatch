@@ -33,8 +33,9 @@ DEFAULTS = {
     "VIAJE_CORTO_MIN": 5.0,
     "VIAJE_MEDIO_MIN": 10.0,
     # Lo que se queda la moto en cada parada (parquear, recoger o entregar, cobrar): cuenta en la hora
-    # de llegada a las paradas que siguen, no en el desvío, que es solo lo que se mueve.
-    "T_PARADA_MIN": 2.0,
+    # de llegada a las paradas que siguen, no en el desvío, que es solo lo que se mueve. En 0: los
+    # 25 km/h ya lo absorben. Se sube si lo prometido contra lo real (#163) muestra que falta.
+    "T_PARADA_MIN": 0.0,
 
     # F_ruta
     "D50_MIN": 4.0,               # desvío con el que una moto ocupada queda igual que una libre
