@@ -22,8 +22,6 @@ const NAV: NavItem[] = [
   { href: "/flota", label: "Flota", short: "Flota", icon: Users },
   { href: "/pendientes", label: "Pendientes", short: "Pendientes", icon: Undo2 },
   { href: "/arqueo", label: "Finanzas", short: "Finanzas", icon: Wallet },
-  // Lo prometido contra lo real (#163): con esto se ajustan los tiempos que dice el bot.
-  { href: "/tiempos", label: "Tiempos", short: "Tiempos", icon: Timer, desktopOnly: true },
   { href: "/tarifas", label: "Tarifas", short: "Tarifas", icon: Tags },
   { href: "/restaurantes", label: "Restaurantes", short: "Restaurantes", icon: Store },
   // El mapa de zonas de servicio: se dibuja con el mouse o con el dedo.
@@ -268,13 +266,25 @@ function PausedBanner() {
   );
 }
 
-export function AppShell({ children, simulator = false, admin = false }: { children: React.ReactNode; simulator?: boolean; admin?: boolean }) {
+export function AppShell({
+  children,
+  simulator = false,
+  admin = false,
+  dev = false,
+}: {
+  children: React.ReactNode;
+  simulator?: boolean;
+  admin?: boolean;
+  /** Desarrolladores (`isUserAdmin`): ven «Tiempos», lo prometido contra lo real (#163). */
+  dev?: boolean;
+}) {
   const pathname = usePathname();
   // El simulador de staging solo aparece con SIMULATOR_ENABLED; «Salud del
   // sistema», solo a los administradores (lib/admin.ts).
   const nav: NavItem[] = [
     ...NAV,
     ...(admin ? [{ href: "/salud", label: "Salud del sistema", short: "Salud", icon: Activity, desktopOnly: true }] : []),
+    ...(dev ? [{ href: "/tiempos", label: "Tiempos", short: "Tiempos", icon: Timer, desktopOnly: true }] : []),
     ...(simulator ? [{ href: "/simulador", label: "Simulador", short: "Simulador", icon: FlaskConical, desktopOnly: true }] : []),
   ];
   const { trips, needsHelp } = useTrips();
