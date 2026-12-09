@@ -1,4 +1,4 @@
-import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
@@ -25,26 +25,27 @@ import type { IncomingMessage } from "@/services/whatsapp/types";
  * - **Restaurantes** (su número está en Restaurantes, activo): `bot/order.ts`.
  *   Se espera un momento antes de responder, como haría una persona.
  *
- * Cualquier otro número no pide: recibe un único aviso y el chat pasa a la
- * central (`holdUnknownNumber`). Si es de un domiciliario que la central quitó
+ * Cualquier otro número no pide: es un restaurante nuevo. Recibe la bienvenida
+ * y el chat pasa a la central (`holdUnknownNumber`). Si es de un domiciliario que la central quitó
  * de la flota, el aviso y el motivo lo dicen (`holdRemovedCourier`).
  */
 
 /** Por qué el chat de un número no registrado está en la central. */
-export const UNKNOWN_NUMBER_REASON = "Número no registrado: agrégalo en Restaurantes y devuélvelo al bot, o déjalo así.";
+export const UNKNOWN_NUMBER_REASON = NEW_RESTAURANT_REASON;
 
 /**
  * Un número que no es restaurante registrado ni motorizado no pide domicilios:
  * cualquiera puede escribirle al número de la agencia, y un pedido confirmado
- * despacha una moto de verdad. Recibe un solo aviso y el chat pasa a la
- * central, que decide si lo registra como restaurante. Mientras tanto el bot no
+ * despacha una moto de verdad. Recibe la bienvenida (una sola vez) y el chat
+ * pasa a la central, con la alerta «Restaurante nuevo» al celular: ella lo
+ * registra en Restaurantes y le devuelve el chat al bot. Mientras tanto el bot no
  * le contesta más (el chat queda en pausa) y no se gasta OpenAI en él.
  *
  * El chat se reclama con un UPDATE condicional: si llegan varios mensajes a la
  * vez, solo uno envía el aviso.
  */
 async function holdUnknownNumber(conversationId: number, phone: string) {
-  await holdForCentral(conversationId, phone, UNKNOWN_NUMBER_REASON, ESCALATION_MESSAGE);
+  await holdForCentral(conversationId, phone, UNKNOWN_NUMBER_REASON, NEW_RESTAURANT_WELCOME);
 }
 
 /**

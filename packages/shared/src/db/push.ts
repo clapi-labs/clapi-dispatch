@@ -129,8 +129,9 @@ const chatHelp: AlertSource<{
             and right(regexp_replace(r.phone, '\\D', '', 'g'), 10) = right(regexp_replace(conversations.phone, '\\D', '', 'g'), 10)
           limit 1)`,
         reason: conversations.escalationReason,
+        // Lo último que escribió esa persona (no lo que le contestó el bot).
         lastText: sql<string | null>`(select m.text from messages m
-          where m.conversation_id = conversations.id and m.role <> 'agent'
+          where m.conversation_id = conversations.id and m.role = 'restaurant'
           order by m.id desc limit 1)`,
         at: conversations.lastMessageAt,
       })
