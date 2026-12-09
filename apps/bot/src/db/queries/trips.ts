@@ -9,6 +9,14 @@ function restaurantPickup(restaurant: Restaurant | null) {
   return [restaurant.knownPickupAddress, restaurant.pickupDetail].filter(Boolean).join(", ");
 }
 
+/** Cuándo está lista la comida de una entrega. Contado desde el mensaje que
+ *  dio el tiempo, no desde ahora: si llegó unos mensajes antes, contar desde
+ *  ahora haría salir tarde a la moto. Nulo si no lo dijo. */
+export function readyAtOf(draft: Pick<DeliveryDraft, "listoEnMinutos" | "listoDesde">, now = Date.now()): Date | null {
+  if (draft.listoEnMinutos == null) return null;
+  return new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : now) + draft.listoEnMinutos * 60_000);
+}
+
 /** El viaje de una entrega del pedido confirmado. Quien llama ya comprobó
  *  que trae los datos obligatorios de la agencia. */
 export async function createTrip(
@@ -20,13 +28,11 @@ export async function createTrip(
   /** La recogida de un restaurante sin registrar, ubicada desde lo que escribió. */
   pickup: { address: string; location: { lat: number; lng: number } } | null,
   restaurant: Restaurant | null,
+  /** Lo que se le dijo antes de confirmar (#160): en cuántos minutos llegaba el domiciliario y desde
+   *  cuándo, y lo que calculó el engine al confirmar (#163). */
+  promised: { minutes: number; from: Date; estimatedMin?: number | null } | null = null,
 ) {
-  const readyAt =
-    draft.listoEnMinutos == null
-      ? null
-      : // Contado desde el mensaje que dio el tiempo, no desde ahora: si llegó
-        // unos mensajes antes, contar desde ahora haría salir tarde a la moto.
-        new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : Date.now()) + draft.listoEnMinutos * 60_000);
+  const readyAt = readyAtOf(draft);
 
   const [trip] = await db
     .insert(schema.trips)
@@ -52,6 +58,10 @@ export async function createTrip(
       // La foto o el mensaje con los datos de esta entrega; si no, el del pedido.
       sourceWaMessageId: draft.mensajeOrigen ?? order.mensajeOrigen,
       readyAt,
+      // La hora prometida al restaurante (#161): el engine no deja que un pedido nuevo la pase.
+      promisedPickupMin: promised?.minutes ?? null,
+      promisedPickupAt: promised ? new Date(promised.from.getTime() + promised.minutes * 60_000) : null,
+      estimatedPickupMin: promised?.estimatedMin ?? null,
       deliveryFee: price,
       // Los km con que se cotizó, para que el portal muestre los mismos.
       routeKm: draft.cotizacion?.km ?? null,

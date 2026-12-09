@@ -95,6 +95,7 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "restaurante": [3.4516, -76.5320],
     "cliente": [3.4372, -76.5225], // obligatorio: el bot no evalúa sin ubicación
     "listo_ts": 1790001200,        // hora en que la comida está lista
+    "prometido_ts": 1790001500,    // opcional: la hora prometida al restaurante (#161)
     "restaurante_id": 12           // opcional: para reconocer el mismo restaurante
   },
   "motos": [{
@@ -105,7 +106,7 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "cuota": 3.6,                  // cuota justa acumulada (sección 4.A)
     "disponible_desde_ts": 1789998000,
     "paradas": [                   // pendientes, en el orden en que las hará
-      { "tipo": "R", "punto": [3.44, -76.52], "pedido": 101, "listo_ts": 1790000300, "restaurante_id": 4 },
+      { "tipo": "R", "punto": [3.44, -76.52], "pedido": 101, "listo_ts": 1790000300, "prometido_ts": 1790000600, "restaurante_id": 4 },
       { "tipo": "C", "punto": [3.43, -76.51], "pedido": 101 },
       { "tipo": "B", "punto": [3.44, -76.52], "pedido": 31, "motivo": "datafono", "restaurante_id": 4 }
     ],
@@ -115,6 +116,9 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
     "admin": false                 // opcional: administrador de la agencia con prioridad sutil (#120)
   }],
   "tiempos": "haversine",          // haversine | osrm (km por calle); google, pendiente
+  "reservas": [                    // opcional: prometidos que esperan moto, en orden de llegada (#161)
+    { "pedido": 204, "restaurante": [3.46, -76.53], "cliente": [3.47, -76.52], "listo_ts": 1790000600, "prometido_ts": 1790000900, "posterior": false }
+  ],
   "config": {}                     // opcional: sobrescribe constantes
 }
 ```
@@ -137,7 +141,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.12.1",
+  "engine_version": "2026.12.5",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -171,7 +175,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 }
 ```
 
-Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`, `desvio`, `comida_espera` (ver «Rutas sin vueltas raras»).
+Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupada_sin_multipedido`, `capacidad`, `retraso`, `desvio`, `comida_espera` (ver «Rutas sin vueltas raras»), `promesa` y `reserva` (ver «Hora prometida»).
 
 ### Rutas sin vueltas raras
 
@@ -190,6 +194,60 @@ Repetidas con esta versión las 42 decisiones de staging que se podían reproduc
 **Entrega sin punto en el mapa** (la central aprobó la dirección escrita): el bot la manda como un pedido más, pero con `multipedido: false` y el `cliente` en el restaurante (`buildEvaluarRequest` en `apps/bot/src/dispatch/engine-request.ts`). Solo cuenta llegar a recoger, y solo la toma una moto libre. Una moto que lleva una de estas no se manda en las siguientes evaluaciones hasta entregarla: sin destino no se le puede calcular la ruta.
 
 Si pesó un pendiente, la `explicacion` lo dice al final: «…; recoge donde tiene un pendiente y paga en la misma vuelta (+8)» o «…; el regreso del datáfono se aplaza por demanda alta». Si la ganadora es admin, también: «Servicio asignado a 17 por prioridad admin (…); es admin (+3.5)» cuando eso la definió, o solo «…; es admin (+3.5)» si ganó por otro factor. Se ve en el mapa del simulador y queda en `engine_evaluations.response`.
+
+### Margen de despacho y tiempo por parada
+
+Issue #159, desde la versión `2026.12.2`.
+
+**Margen de despacho.** El pedido se asigna cuando a la moto libre que llega primero le toca salir para estar en el restaurante un poco antes que la comida. Ese margen depende de su viaje hasta el restaurante: en uno largo, un trancón o tardar en arrancar pesa más.
+
+| Viaje hasta el restaurante | Margen |
+|---|---|
+| 5 min o menos (`VIAJE_CORTO_MIN`) | 2 min |
+| Hasta 10 min (`VIAJE_MEDIO_MIN`) | 3 min |
+| Más de 10 min | 4 min, nunca más |
+
+Por ejemplo, con la comida en 10 min y la moto a 3, se le asigna en 5 y llega en 8. Con la comida en 20 y la moto a 12, se le asigna en 4 y llega en 16. Llegar antes que la comida hasta ese margen no le resta en `F_tiempo`: es lo buscado. Se cambia por tramo en `config`, por ejemplo `{"MARGEN_DESPACHO_MIN": {"largo": 3}}`.
+
+**Tiempo por parada** (`T_PARADA_MIN`, **0 por defecto**). Si se sube, en cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo, y cuenta en la hora de llegada a las paradas que siguen; si llega antes de que la comida esté lista, pasa mientras espera. No cuenta en el desvío (`desvio_min`) ni en la espera a un cliente que no contesta (`W`). Está en 0 porque los 25 km/h ya absorben parquear y entregar; se sube en `config` si lo prometido contra lo real muestra que las motos con varias paradas llegan más tarde de lo calculado.
+
+Los cortes, los márgenes y, si hace falta, el tiempo por parada se ajustarán con lo prometido contra lo real (#163). Pruebas: `tests/test_margen_y_paradas.py`.
+
+### Cupo por moto
+
+Issue #162, desde la versión `2026.12.3`. Una moto lleva **hasta 5 pedidos** (`MAX_PEDIDOS`), igual con demanda alta que con baja. Antes eran 3 en pico y 2 en valle: con mucha demanda, una moto que tenía todo de camino quedaba fuera por el número y el pedido terminaba en una moto lejana o sin moto.
+
+El 5 es un tope, no una meta. Lo que manda son los tiempos: una moto recibe otro pedido solo si pasa todas las reglas de siempre (no retrasa de más lo que lleva, no da una vuelta grande con otra moto cerca, no hace esperar la comida por encima de la que llega primero; ver «Rutas sin vueltas raras»). Que una lleve 3 y otra 0 está bien si así todo llega antes; la equidad solo decide cuando los tiempos son parecidos. Los regresos al restaurante no ocupan cupo.
+
+Casos: 07 (con 5, queda fuera), 13 y 31 (recoge el tercero y el quinto de camino), 14 (en valle puede llevarlo, pero gana la equidad), 32 (con cupo, pero el pedido le queda al revés: va a una libre).
+
+Por ahora no hay un máximo de tiempo de la comida en la maleta: se decide con los datos de lo prometido contra lo real (#163).
+
+### Simulación antes de confirmar
+
+Issue #160. El bot también llama a `POST /evaluar` con un pedido que todavía no existe (`id` 0), para decirle al restaurante en cuánto llegaría la moto antes de que confirme. No asigna ni guarda nada, y corre aunque `engine_config.mode` sea `manual`. Usa el `t_a_min` de la ganadora (cuándo llega al restaurante, con lo que ya lleva y sus paradas) y si está libre (`desvio_min` nulo). La escala, el techo de 40 min y el «vuelve en X min» están en [BOT.md](BOT.md), «Flujo básico», punto 4. Si no hay ganadora o el engine no responde, el bot usa el tiempo de siempre.
+
+### Hora prometida
+
+Issue #161, desde la versión `2026.12.4`. Lo que el bot le dijo al restaurante antes de confirmar (#160) se guarda en el viaje: `trips.promised_pickup_min` (el tope del rango: 10, 15, 20…, o cuándo estaba lista la comida) y `trips.promised_pickup_at` (la hora que da). El engine lo cuida en tres lugares, todos opcionales en la petición:
+
+- **Una recogida prometida que la moto ya tiene** (`prometido_ts` en una parada `R`): el pedido nuevo no se mete antes si la hace llegar después de esa hora. Si ya iba tarde, al menos no la empeora.
+- **El pedido que se evalúa** (`pedido.prometido_ts`): si alguna moto llega a tiempo, compiten solo esas (`motivo: promesa` para las demás). Si ninguna llega, se asigna igual a la mejor.
+- **Los prometidos que todavía esperan moto** (`reservas`: `pedido`, `restaurante`, `cliente`, `listo_ts`, `prometido_ts`, `restaurante_id` y `posterior`), desde `2026.12.5`. Mientras la comida se prepara las motos esperan libres, y antes cada cotización nueva las contaba libres aunque ya estuvieran comprometidas: en una ráfaga se le prometía «10 - 15» a todos. Ahora el engine los pone en el papel en las motos antes de evaluar (`reservar`): cada uno, en orden de llegada, en la moto que llega primero a recogerlo, con su hora prometida protegida. Lo reservado cuenta para el cupo y el tiempo, pero no sale en el plan que vuelve al bot. Los que llegaron **antes** que el pedido evaluado se reservan primero (tienen prioridad); los que llegaron **después** (`posterior: true`) no le quitan la moto, pero entre las que le sirven se prefiere la que deja a menos de ellos sin una moto a tiempo (`motivo: reserva` para las demás). Si todas las motos quedan llenas, la respuesta trae `llegada_sin_cupo_min`: en cuánto llegaría la primera que se desocupe, y el bot le dice ese tiempo al restaurante o no recibe el pedido, en vez del tiempo de siempre.
+
+En el portal, la tarjeta del viaje muestra **«Promesa vencida»** cuando pasó la hora prometida y la moto todavía no llega al restaurante (sin moto, o asignada y en camino). Pruebas: `tests/test_promesa.py`.
+
+### Prometido contra real
+
+Issue #163. Para ajustar con datos la escala de tiempos (#160), la velocidad, el margen y el tiempo por parada (#159), cada viaje guarda lo que se le dijo al restaurante (`promised_pickup_min`, `promised_pickup_at`) y lo que calculó el engine al confirmar (`estimated_pickup_min`, sin redondear). La llegada real al restaurante es «Llegué» (`assignments.at_pickup_at`); si no lo marcó, «Recogí».
+
+En el portal, **Tiempos** (escritorio; solo para los desarrolladores, las cuentas de `PORTAL_ADMIN_EMAILS`, por ejemplo `dev`; sin la variable no la ve nadie) muestra por día, con los domicilios entregados:
+
+- **Llegó a tiempo al restaurante**, en total y por rango («Máximo 10 min», «10 - 15 min», «Unos 20 min»…).
+- **Calculado contra real:** la diferencia promedio entre los minutos reales hasta llegar y lo que calculó el engine (positiva si llega después), y el error sin importar el signo.
+- **Tiempo en la maleta:** de «Recogí» a la entrega, el promedio y los 5 más largos con cuántos pedidos llevaba la moto al recogerlo. Con esto se decide si hace falta un máximo de tiempo en la maleta (#162).
+
+El cálculo está en `packages/shared/src/domain/promise-report.ts` y la consulta en `packages/shared/src/db/promise-report.ts`. Solo cuentan los viajes confirmados con el tiempo dicho: los de antes de #160, o en los que el engine no pudo calcularlo, no tienen promesa.
 
 ### Administradores
 
@@ -298,7 +356,7 @@ on conflict (key) do update set value = settings.value || excluded.value;
 
 ## Demanda
 
-El algoritmo trabaja en dos modos. **Pico** prioriza la rapidez y deja llevar hasta 3 pedidos por moto; **valle** reparte el trabajo parejo y deja llevar hasta 2. El modo ya no depende de la hora: lo decide la demanda, que el sistema mide en vivo con lo que está pasando. **Demanda alta = pico, demanda baja = valle.** Los pesos, la capacidad y el resto de las constantes de cada modo no cambian. No hay botón para forzarla, y es una sola para toda la operación (no por zona).
+El algoritmo trabaja en dos modos. **Pico** prioriza la rapidez y **valle** reparte el trabajo parejo; en los dos una moto lleva hasta 5 pedidos si los tiempos lo permiten (ver «Cupo por moto»). El modo ya no depende de la hora: lo decide la demanda, que el sistema mide en vivo con lo que está pasando. **Demanda alta = pico, demanda baja = valle.** Los pesos, la capacidad y el resto de las constantes de cada modo no cambian. No hay botón para forzarla, y es una sola para toda la operación (no por zona).
 
 Código: el cálculo, puro y con pruebas, en `packages/shared/src/domain/demand.ts`; la medición en la base y lo que se guarda, en `packages/shared/src/db/demand.ts`. La corre el tick (`/api/internal/tick`) cada 5 s, antes del engine, que evalúa en ese mismo tick con el modo que sale de ella.
 

@@ -277,6 +277,17 @@ export const trips = pgTable(
      *  "listo en 15" y se guarda la hora, para que el engine sepa cuánto
      *  falta cada vez que evalúa. Nulo en los viajes anteriores a este dato. */
     readyAt: timestamp("ready_at", { withTimezone: true }),
+    /** Lo que se le dijo al restaurante antes de confirmar (#160, #161): en
+     *  cuánto llegaba el domiciliario (el tope del rango: 10, 15, 20…, o
+     *  cuándo estaba lista la comida) y la hora que eso da. El engine no le
+     *  asigna a nadie un pedido nuevo que la haga pasar. Nulos si no se le
+     *  dijo (no se pudo calcular, o un viaje de antes). */
+    promisedPickupMin: integer("promised_pickup_min"),
+    promisedPickupAt: timestamp("promised_pickup_at", { withTimezone: true }),
+    /** Lo que calculó el engine al confirmar: minutos hasta que la moto que
+     *  ganaba llegaba al restaurante, sin redondear (#163). Con la llegada
+     *  real dice qué tan bien calcula. */
+    estimatedPickupMin: real("estimated_pickup_min"),
 
     /** La cancelación (`trip-lifecycle.ts`, `cancelTrip`): cuándo y por qué.
      *  `cancelFee` es lo que se cobra del domicilio cancelado (lo cuenta
@@ -850,4 +861,21 @@ export const demandChanges = pgTable(
     config: jsonb("config").$type<DemandConfig>().notNull(),
   },
   (t) => [index("demand_changes_at_idx").on(t.at)],
+);
+
+/** Un pedido que no se recibió porque ninguna moto llegaba al restaurante en
+ *  40 min (#160): la central lo ve en la página de demanda. */
+export const demandRejections = pgTable(
+  "demand_rejections",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** Minutos en que llegaba la mejor moto. */
+    arrivalMin: real("arrival_min").notNull(),
+    /** En cuántos minutos se le dijo que volviera a escribir. */
+    retryMin: integer("retry_min").notNull(),
+  },
+  (t) => [index("demand_rejections_at_idx").on(t.at)],
 );

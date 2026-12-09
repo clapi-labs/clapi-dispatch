@@ -66,6 +66,13 @@ Las `*.integration.test.ts`, las del portal (`apps/portal/src/**/*.test.ts`: ses
 docker run -d --rm --name dispatch-test-pg -e POSTGRES_USER=dispatch -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dispatch_test -p 55432:5432 postgres:17-alpine && DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm run db:migrate && TEST_DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm test
 ```
 
+**Escenarios automáticos** (#169, `apps/bot/src/escenarios/escenarios.test.ts`): en vez de pedir a mano por WhatsApp en staging, `npm run bot:escenarios` arma restaurantes y motos con su posición y lo que llevan, escribe como el restaurante, confirma y corre el tick con el engine de verdad, contra la misma base de pruebas. Al final imprime un reporte con ✅/❌ por escenario, la conversación de los que fallan y el resumen de las ráfagas de demanda alta (cuántos se confirmaron y se rechazaron, cuántos lleva cada moto, qué tiempos se dijeron y cuántas promesas ya ve vencidas el engine). WhatsApp y Google van simulados; OpenAI también, salvo con `ESCENARIOS_OPENAI=1`, que usa el modelo de verdad (el comando lee `.env.local`, de donde salen la llave y, si está, `TEST_DATABASE_URL`; gasta y puede variar un poco). Corre también en CI con `npm test`. Un escenario nuevo es un `it(...)` más en ese archivo: `restaurant`, `moto` y `carrying` arman el mundo, `chat(r).pide(...)` y `.confirma()` hablan como el restaurante, y `runTick()` despacha. Un problema conocido se marca con `{ todo: "…" }`: sale en el reporte sin tumbar CI. Con `ESCENARIOS_DETALLE=1` el reporte de las ráfagas trae, pedido por pedido, lo que se dijo, lo calculado y lo que quedó al asignar. En las ráfagas el reloj es simulado: pasan los minutos y el engine despacha cada pedido a su hora, sin esperar de verdad.
+
+```bash
+TEST_DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm run bot:escenarios
+TEST_DATABASE_URL=… ESCENARIOS_OPENAI=1 npm run bot:escenarios   # con OpenAI de verdad
+```
+
 `npm run test:integration` corre solo las `*.integration.test.ts`. Sin `TEST_DATABASE_URL` todas se saltan (`npm test` no la necesita). En CI las corre el job `integration` (`npm test` con la base) con `REQUIRE_TEST_DATABASE=1`: si falta la base, fallan en vez de saltarse.
 
 ## 3. Desplegar a staging

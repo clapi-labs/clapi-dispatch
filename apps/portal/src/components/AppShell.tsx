@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Bell, BellOff, BellRing, Bot, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPinned, MessagesSquare, Store, Tags, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Activity, Bell, BellOff, BellRing, Bot, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPinned, MessagesSquare, Store, Tags, Timer, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -266,13 +266,25 @@ function PausedBanner() {
   );
 }
 
-export function AppShell({ children, simulator = false, admin = false }: { children: React.ReactNode; simulator?: boolean; admin?: boolean }) {
+export function AppShell({
+  children,
+  simulator = false,
+  admin = false,
+  dev = false,
+}: {
+  children: React.ReactNode;
+  simulator?: boolean;
+  admin?: boolean;
+  /** Desarrolladores (`isUserAdmin`): ven «Tiempos», lo prometido contra lo real (#163). */
+  dev?: boolean;
+}) {
   const pathname = usePathname();
   // El simulador de staging solo aparece con SIMULATOR_ENABLED; «Salud del
   // sistema», solo a los administradores (lib/admin.ts).
   const nav: NavItem[] = [
     ...NAV,
     ...(admin ? [{ href: "/salud", label: "Salud del sistema", short: "Salud", icon: Activity, desktopOnly: true }] : []),
+    ...(dev ? [{ href: "/tiempos", label: "Tiempos", short: "Tiempos", icon: Timer, desktopOnly: true }] : []),
     ...(simulator ? [{ href: "/simulador", label: "Simulador", short: "Simulador", icon: FlaskConical, desktopOnly: true }] : []),
   ];
   const { trips, needsHelp } = useTrips();
