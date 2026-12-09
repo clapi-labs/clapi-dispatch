@@ -457,6 +457,19 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
         assert.equal(sentTo(w.restaurantConversation.phone).length, 1, "el siguiente tick no lo repite");
       });
 
+      it("con otro pedido después del primero, en la misma jornada, no se repite (6 avisos en 3 minutos el 2/12)", async () => {
+        const w = await world();
+        await hours(5);
+        await halfOrder(w);
+        await run();
+        assert.equal(sentTo(w.restaurantConversation.phone).length, 1);
+        // Confirmó ese y empezó otro: borrador nuevo, sin la marca.
+        await db.update(schema.conversations).set({ draft: null }).where(eq(schema.conversations.id, w.restaurantConversation.id));
+        await halfOrder(w);
+        await run();
+        assert.equal(sentTo(w.restaurantConversation.phone).length, 1, "un solo aviso en la jornada");
+      });
+
       it("tres ticks a la vez no lo mandan más de una vez", async () => {
         const w = await world();
         await hours(5);
@@ -559,6 +572,9 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
       /** Una moto simulada con un pedido ya entregado y su plata sin pagar. Con demanda alta, la plata no entra
        *  en la ruta (con demanda baja el tick le pide pasar a pagar, y esa la cierra la moto al llegar). */
       async function simulatedDebt(deliveredMinutesAgo: number) {
+        // Lejos del cierre: cerca de las 23:30 (el cierre por defecto) el aviso de cierre mete la plata en la
+        // ruta, y la moto ya no la paga sola.
+        await hours(240);
         await db.insert(schema.demandState).values({ id: 1, level: "alta" }).onConflictDoNothing();
         const w = await world();
         const sim = await createCourier({ name: "Moto sim 1", status: "available", simulated: true, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date() });

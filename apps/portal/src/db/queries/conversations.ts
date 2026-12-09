@@ -24,7 +24,7 @@ export const INBOX_LIMIT = 100;
  *  del índice `(conversation_id, id)` por chat (~1 ms los 100). Antes se
  *  tomaban los últimos 500 mensajes de toda la base, y con mucho tráfico los
  *  chats de hace unas horas quedaban sin vista previa (H1 en
- *  docs/CAPACIDAD-CONVERSACIONES.md). Los chats salen en el mismo orden que la
+ *  docs/CAPACIDAD.md). Los chats salen en el mismo orden que la
  *  bandeja. */
 async function lastMessages(limit: number) {
   const { rows } = await db.execute<{ conversation_id: number; text: string; role: ChatMessage["role"] }>(sql`
@@ -218,7 +218,7 @@ export async function getThread(conversationId: number): Promise<ChatMessage[]> 
 export type ThreadQuery = { before?: number; after?: number; limit?: number };
 
 /**
- * El hilo por páginas (H2 en docs/CAPACIDAD-CONVERSACIONES.md):
+ * El hilo por páginas (H2 en docs/CAPACIDAD.md):
  *
  * - sin nada: los últimos `limit` mensajes (al abrir el chat);
  * - `before`: los `limit` anteriores a ese id («Cargar anteriores»);

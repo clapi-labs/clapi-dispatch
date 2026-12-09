@@ -11,6 +11,7 @@ import {
   getRoutingConfig,
   openReturnStops,
   openTripCondition,
+  owedWeeks,
   returnGroupDebtIds,
   routeReturnDebts,
   saveCourierRoute,
@@ -19,7 +20,7 @@ import {
 } from "@dispatch/shared/db";
 import { customerWaitEndsAt, modeForDemand, tripPhase, type DemandLevel, type DemandMetrics, type RouteStop } from "@dispatch/shared";
 
-import { buildEvaluarRequest, type SnapshotCourier } from "@/dispatch/engine-request";
+import { buildEvaluarRequest, type SnapshotCourier, type SnapshotTrip } from "@/dispatch/engine-request";
 import { env } from "@/env";
 
 /**
@@ -69,7 +70,10 @@ type EngineResponse = {
   despacho: { despachar_ts: number; faltan_min: number };
   ganador: string | null;
   plan: EngineStop[] | null;
-  motos: { id: string; elegible: boolean; motivo: string | null }[];
+  /** `t_a_min`: minutos hasta que llega al restaurante; `desvio_min` es nulo si está libre. */
+  motos: { id: string; elegible: boolean; motivo: string | null; t_a_min?: number; desvio_min?: number | null }[];
+  /** Sin ganadora y con todas las motos llenas: en cuánto llegaría la primera que se desocupa. */
+  llegada_sin_cupo_min?: number | null;
 };
 
 async function callEngine(request: unknown): Promise<EngineResponse> {
@@ -91,6 +95,10 @@ const EXCLUSION: Record<string, string> = {
   ocupada_sin_multipedido: "ocupadas",
   capacidad: "con el cupo lleno",
   retraso: "retrasarían otro pedido",
+  promesa: "llegarían después de lo prometido",
+  reserva: "son las únicas que llegan a tiempo a otro pedido prometido",
+  desvio: "con mucho desvío",
+  comida_espera: "harían esperar la comida",
 };
 
 /** "sin GPS: 4, lejos: 1": por qué ninguna moto fue elegible. Lo lee la central. */
@@ -109,7 +117,10 @@ async function save(tripId: number, values: Partial<typeof schema.engineEvaluati
 }
 
 /** Las motos conectadas con lo que llevan encima. La que tiene un encargo
- *  abierto no entra: no se le asigna nada hasta que lo entregue. */
+ *  abierto no entra: no se le asigna nada hasta que lo entregue. La que debe
+ *  el cuadre semanal tampoco (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»):
+ *  termina lo que lleva y no recibe más, salvo que la central la haya
+ *  conectado igual. */
 async function loadCouriers(): Promise<SnapshotCourier[]> {
   const [connected, onErrand] = await Promise.all([
     db
@@ -123,7 +134,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
       .where(and(openTripCondition(), eq(schema.trips.kind, "errand"))),
   ]);
   const busyWithErrand = new Set(onErrand.map((r) => r.courierId));
-  const couriers = connected.filter((c) => !busyWithErrand.has(c.id));
+  const owing = await owedWeeks({ ids: connected.map((c) => c.id), honorWaiver: true });
+  const couriers = connected.filter((c) => !busyWithErrand.has(c.id) && !owing.has(c.id));
   if (!couriers.length) return [];
   const ids = couriers.map((c) => c.id);
 
@@ -168,6 +180,12 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
   }));
 }
 
+/** Los domicilios que esperan moto (los encargos no: los asigna la central). */
+async function loadPending(): Promise<SnapshotTrip[]> {
+  // En orden de llegada: el engine los reserva así, el primero primero.
+  return db.select().from(schema.trips).where(and(eq(schema.trips.status, "pending"), deliveryTripCondition())).orderBy(asc(schema.trips.createdAt));
+}
+
 type Evaluated = { winner: number; faltan: number; plan: EngineStop[] | null } | null;
 
 /** Evalúa un viaje y guarda por qué sigue esperando. `null` si no hay ganadora o
@@ -178,8 +196,9 @@ async function evaluate(
   couriers: SnapshotCourier[],
   now: Date,
   config: EngineRunConfig,
+  pending: SnapshotTrip[],
 ): Promise<{ result: Evaluated; common: Partial<typeof schema.engineEvaluations.$inferInsert> }> {
-  const built = buildEvaluarRequest(trip, couriers, now, config);
+  const built = buildEvaluarRequest(trip, couriers, now, config, pending);
   // Con qué modo se evaluó y la demanda de ese momento, como queda el resto.
   const asked = { mode: config.modo, demand: config.demand };
   if (!built.ok) {
@@ -220,9 +239,15 @@ async function evaluate(
 
 /** Evalúa un pedido pendiente y, si ya es hora, se lo asigna a la ganadora y
  *  guarda su ruta. Devuelve si quedó asignado. */
-async function assignIfDue(trip: typeof schema.trips.$inferSelect, previous: number, couriers: SnapshotCourier[], config: EngineRunConfig) {
+async function assignIfDue(
+  trip: typeof schema.trips.$inferSelect,
+  previous: number,
+  couriers: SnapshotCourier[],
+  config: EngineRunConfig,
+  pending: SnapshotTrip[],
+) {
   const now = new Date();
-  const { result, common } = await evaluate(trip, previous, couriers, now, config);
+  const { result, common } = await evaluate(trip, previous, couriers, now, config, pending);
   if (!result) return false;
   if (result.faltan > 0) {
     await save(trip.id, { ...common, status: "waiting", reason: `Se despacha en ${result.faltan} min` });
@@ -268,7 +293,9 @@ async function runAuto(config: EngineRunConfig): Promise<number[]> {
   const assigned: number[] = [];
   let couriers = await loadCouriers();
   for (const { trip, evaluation } of rows) {
-    if (await assignIfDue(trip, evaluation?.evaluations ?? 0, couriers, config)) {
+    // Los que siguen esperando: los que tienen hora prometida no se pueden quedar sin moto (#161).
+    const pending = rows.map((r) => r.trip).filter((t) => !assigned.includes(t.id));
+    if (await assignIfDue(trip, evaluation?.evaluations ?? 0, couriers, config, pending)) {
       assigned.push(trip.id);
       couriers = await loadCouriers();
     }
@@ -297,9 +324,42 @@ export async function dispatchTrip(tripId: number): Promise<boolean> {
   try {
     const config = await engineRunConfig();
     if (config.mode !== "auto") return false;
-    return await assignIfDue(trip, 0, await loadCouriers(), config);
+    return await assignIfDue(trip, 0, await loadCouriers(), config, await loadPending());
   } catch (error) {
     console.error(`[engine] no se pudo despachar el viaje ${tripId}:`, error);
     return false;
+  }
+}
+
+/** En cuánto llegaría al restaurante la moto que ganaría un pedido. */
+export type SimulatedPickup = { arrivalMin: number; free: boolean };
+
+/**
+ * Un pedido que todavía no existe (#160): el engine lo evalúa como si fuera a
+ * asignarlo, pero no se asigna ni se guarda nada. Sirve para decirle al
+ * restaurante el tiempo antes de confirmar, así que corre aunque el engine
+ * esté en modo manual. Nulo si no se puede saber (sin engine, sin motos que
+ * puedan tomarlo, o falló): quien llama usa el tiempo de siempre.
+ */
+export async function simulatePickup(
+  order: { restaurantId: number | null; pickup: { lat: number; lng: number }; delivery: { lat: number; lng: number } | null; readyAt: Date },
+  now = new Date(),
+): Promise<SimulatedPickup | null> {
+  if (!env.engineUrl) return null;
+  try {
+    const [config, couriers, pending] = await Promise.all([engineRunConfig(), loadCouriers(), loadPending()]);
+    const trip = { id: 0, restaurantId: order.restaurantId, pickupLocation: order.pickup, deliveryLocation: order.delivery, readyAt: order.readyAt };
+    // Con los pendientes prometidos: el tiempo que se le dice no cuenta con una moto que ya es de otro.
+    const built = buildEvaluarRequest(trip, couriers, now, config, pending);
+    if (!built.ok) return null;
+    const response = await callEngine(built.request);
+    const winner = response.motos.find((m) => m.id === response.ganador);
+    // Todas llenas (con lo ya prometido): el tiempo es el de la primera que se desocupa, no el de siempre.
+    if (!winner && response.llegada_sin_cupo_min != null) return { arrivalMin: response.llegada_sin_cupo_min, free: false };
+    if (!winner || winner.t_a_min == null) return null;
+    return { arrivalMin: winner.t_a_min, free: winner.desvio_min == null };
+  } catch (error) {
+    console.error("[engine] no se pudo simular el pedido:", error instanceof Error ? error.message : error);
+    return null;
   }
 }

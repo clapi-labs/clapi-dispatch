@@ -6,6 +6,7 @@ import type { Settlement } from "./types";
 
 const data: Settlement = {
   total: 123_000,
+  surchargeTotal: 0,
   deliveredCount: 20,
   averageFee: 6_150,
   agencyRate: 0.1,

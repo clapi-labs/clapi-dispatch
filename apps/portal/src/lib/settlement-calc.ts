@@ -9,24 +9,32 @@ export type DeliveredRow = {
   courierId: number | null;
   courierName: string;
   deliveryFee: number;
+  /** Recargo por datáfono: suma a lo generado como el domicilio. */
+  surcharge?: number;
   deliveredAt: Date;
 };
+
+/** Lo que cuenta de un viaje: el domicilio más el recargo por datáfono. */
+const charged = (row: DeliveredRow) => row.deliveryFee + (row.surcharge ?? 0);
 
 /** Total, promedio y parte de la agencia, por moto (de la que más generó a la que menos). */
 export function summarize(rows: DeliveredRow[]): Settlement {
   const byCourier = new Map<string, SettlementRow>();
   let total = 0;
+  let surcharges = 0;
   for (const row of rows) {
-    total += row.deliveryFee;
+    total += charged(row);
+    surcharges += row.surcharge ?? 0;
     const entry = byCourier.get(row.courierName) ?? { courierId: row.courierId ?? 0, courierName: row.courierName, deliveredCount: 0, earned: 0, agencyShare: 0 };
     entry.deliveredCount += 1;
-    entry.earned += row.deliveryFee;
+    entry.earned += charged(row);
     byCourier.set(row.courierName, entry);
   }
   for (const entry of byCourier.values()) entry.agencyShare = Math.round(entry.earned * AGENCY_RATE);
 
   return {
     total,
+    surchargeTotal: surcharges,
     deliveredCount: rows.length,
     averageFee: rows.length ? Math.round(total / rows.length) : 0,
     agencyRate: AGENCY_RATE,
@@ -44,7 +52,7 @@ export function byDay(rows: DeliveredRow[], ymd: string): SettlementDay[] {
     const i = index.get(bogotaDate(row.deliveredAt));
     if (i === undefined) continue; // fuera de la semana
     days[i].deliveredCount += 1;
-    days[i].total += row.deliveryFee;
+    days[i].total += charged(row);
   }
   for (const d of days) d.agencyShare = Math.round(d.total * AGENCY_RATE);
   return days;

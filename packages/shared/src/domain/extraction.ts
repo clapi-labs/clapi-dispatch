@@ -11,6 +11,7 @@
  * cotización y confirmación, y cada una termina en su propio viaje.
  */
 
+import type { PickupPromise } from "./pickup-promise";
 import { normalizeName } from "./restaurant-identity";
 
 /** `datafono`: el cliente paga con tarjeta al recibir, y el domiciliario
@@ -93,6 +94,22 @@ export type DeliveryDraft = DeliveryFields & {
   unidadEnMapa?: boolean;
   /** El restaurante dijo que no es una unidad («es una casa»): no se pide. */
   noEsUnidad?: boolean;
+  /** Se ubicó por un nombre, sin vía ni placa (un conjunto, una clínica): si
+   *  cae fuera de zona no se rechaza, lo revisa la central. */
+  ubicadaPorNombre?: boolean;
+  /** El lugar que Google eligió para ese nombre («Conjunto Residencial Santa
+   *  Clara, Cra 9 #8-76»): se le muestra al restaurante para que confirme. */
+  lugarEnMapa?: string | null;
+  /** La dirección tal como estaba cuando la central dijo que no la encuentra.
+   *  Mientras siga igual no se le vuelve a preguntar, y si llega otro pedido
+   *  sin corregirla, se deja por fuera: antes quedaba en el borrador, se le
+   *  volvía a consultar con cada pedido nuevo y no dejaba pedir más (2/12). */
+  direccionRechazada?: string | null;
+  /** La dirección salió de una foto (la leyó el modelo, puede estar mal leída). */
+  deFoto?: boolean;
+  /** La dirección leída de la foto que cayó fuera de zona y se le preguntó al
+   *  restaurante si está bien: si la deja igual, ahí sí no hay servicio. */
+  fueraPreguntada?: string | null;
 };
 
 /** De dónde sale un precio: lo de la tabla por km, el ajuste de la zona de la
@@ -144,6 +161,9 @@ export type TripUpdate = Partial<
   desde: string;
   /** Con qué clave se mide este cambio hasta saber de qué pedido habla. */
   claveMedicion?: string;
+  /** «El cliente ya contestó», «ya baja»: el restaurante habló con su cliente
+   *  y la moto que lo espera debe saberlo (`bot/trip-updates.ts`). */
+  clienteSale?: boolean;
 };
 
 /** El pedido a medio armar de una conversación (`conversations.draft`). */
@@ -167,6 +187,9 @@ export type OrderDraft = {
    *  (`summaryOf` en el bot). Confirmar pide la moto solo si sigue igual: si
    *  algo cambió, se le vuelve a mostrar. */
   resumenMostrado?: string | null;
+  /** El tiempo que se le mostró con el resumen (#160). Al confirmar se calcula
+   *  otra vez: si empeoró, se le dice antes de crear el pedido. */
+  tiempoMostrado?: PickupPromise | null;
   /** El restaurante solo preguntó el precio («¿cuánto a Pance?»): se le
    *  respondió sin pedirle que confirme. Pasa a pedido cuando decide
    *  mandarlo («dale», los datos del cliente, el tiempo). */
@@ -304,15 +327,36 @@ export function normalizeDraft(raw: unknown): OrderDraft {
  *  es del pedido, no de la entrega: se revisa aparte. */
 export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]): Exclude<OrderFieldKey, "origenRestaurante">[] {
   const missing = required.filter((k): k is Exclude<OrderFieldKey, "origenRestaurante"> => k !== "origenRestaurante" && delivery[k] == null);
+  // Un teléfono con dígitos de más o de menos no sirve: el domiciliario llamaría a otro (B-03, 2/12).
+  if (required.includes("telefonoCliente") && delivery.telefonoCliente != null && !isFullPhone(delivery.telefonoCliente)) missing.push("telefonoCliente");
   // En un conjunto o edificio la torre y el apartamento son obligatorios para
   // toda agencia: sin ellos el motorizado llega a la portería y no sabe a quién.
   // Además de lo que diga el modelo, se revisa la dirección: si nombra un
   // conjunto, edificio o torre y no trae el detalle, se pide igual.
   // También si el punto es de unidades (`pideUnidad`), salvo que el restaurante
   // haya dicho que es una casa.
-  const multiUnit = !delivery.noEsUnidad && (delivery.esConjunto || looksLikeMultiUnit(delivery.direccionEntrega) || !!delivery.pideUnidad);
-  if (multiUnit && !delivery.detalleDireccion && !missing.includes("detalleDireccion")) missing.push("detalleDireccion");
+  // Un lugar que no es de vivienda (una clínica, una universidad) no tiene torre
+  // ni apto aunque el modelo lo marque como conjunto (pruebas del 2/12).
+  // «Torre» sin número en la puerta también dice que es un conjunto.
+  const partialDoor = !!delivery.detalleDireccion && !doorComplete(delivery.detalleDireccion) && MULTI_UNIT_WORDS.test(delivery.detalleDireccion);
+  const multiUnit =
+    !delivery.noEsUnidad &&
+    !notResidential(delivery.direccionEntrega) &&
+    (delivery.esConjunto || looksLikeMultiUnit(delivery.direccionEntrega) || !!delivery.pideUnidad || partialDoor);
+  if (multiUnit && !doorComplete(delivery.detalleDireccion) && !missing.includes("detalleDireccion")) missing.push("detalleDireccion");
   return missing;
+}
+
+/** La puerta dice a cuál ir: trae un número («Torre 3 apto 702», «C202») o es la
+ *  portería. «Torre» sola no: el domiciliario recibió «Para Giovanni, Torre» (3/12). */
+export function doorComplete(door: string | null | undefined): boolean {
+  return !!door?.trim() && (/\d/.test(door) || /porter[ií]a|recepci[oó]n|lobby/iu.test(door));
+}
+
+/** Un teléfono de Colombia completo: 10 dígitos (celular o fijo), con o sin el 57. */
+export function isFullPhone(phone: string): boolean {
+  const digits = phone.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
+  return digits.length === 10;
 }
 
 /** Palabras que dicen que en esa dirección vive más de una familia, así que
@@ -320,13 +364,22 @@ export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]
 const MULTI_UNIT_WORDS =
   /\b(conjunto|conj|unidad(?!\s+(deportiva|m[eé]dica|de\s+(cuidados?|urgencias?|salud|servicios?|rehabilitaci[oó]n|di[aá]lisis|oncolog[ií]a|maternidad|quemados|trasplantes?|hospitalizaci[oó]n)\b))|edificio|edif|edf|torres?|bloques?|apto|apartamentos?|condominio|multifamiliar(es)?|residencias)\b/iu;
 
-/** «es una casa», «no es unidad», «no es conjunto», «casa sola»: el restaurante
- *  dice que la entrega no es en una unidad, así que no hay torre ni apto. */
+/** «es una casa», «no es unidad», «no es conjunto», «casa sola», «Casa» a secas,
+ *  «es una clínica»: el restaurante dice que la entrega no es en una unidad, así
+ *  que no hay torre ni apto. */
 const NOT_A_UNIT =
-  /\b(?:no\s+(?:es|queda)\s+(?:en\s+)?(?:una?\s+)?(?:unidad|conjunto|edificio|apartamento|apto|torre)|es\s+(?:una\s+)?casa(?!\s*\d)|casa\s+(?:sola|independiente|de\s+familia|propia)|no\s+(?:tiene|hay)\s+(?:torre|apto|apartamento|unidad))\b/iu;
+  /\b(?:no\s+(?:es|queda)\s+(?:en\s+)?(?:una?\s+)?(?:unidad|conjunto|edificio|apartamento|apto|torre)|es\s+(?:una\s+)?casa(?!\s*\d)|casa\s+(?:sola|independiente|de\s+familia|propia)|no\s+(?:tiene|hay|lleva)\s+(?:torre|apto|apartamento|unidad)|es\s+(?:una?\s+)?(?:cl[ií]nica|hospital|universidad|colegio|oficina|empresa|local|negocio|bodega))\b|^\s*(?:una\s+)?casa\s*[.!]*\s*$/iu;
 
 export function saysNotAUnit(text: string | null | undefined): boolean {
   return !!text && NOT_A_UNIT.test(text);
+}
+
+/** Lugares que no son de vivienda: ahí no hay torre ni apartamento que pedir. */
+const NOT_RESIDENTIAL =
+  /(?<![\p{L}])(?:cl[ií]nica|hospital|fundaci[oó]n|universidad|colegio|escuela|centro\s+comercial|hotel|aeropuerto|terminal|iglesia|supermercado|droguer[ií]a|banco|oficina|bodega|f[aá]brica|estadio|coliseo|gimnasio|restaurante|almac[eé]n|tienda)(?![\p{L}])/iu;
+
+export function notResidential(address: string | null | undefined): boolean {
+  return !!address && NOT_RESIDENTIAL.test(address);
 }
 
 /** «apto 302», «torre 2», «casa 14», «bloque C»: la puerta ya viene en el texto. */
@@ -693,8 +746,13 @@ function sameDelivery(known: DeliveryDraft, extra: DeliveryFields) {
 /** Cómo se nombra una entrega en los mensajes del bot: su barrio o la
  *  primera parte de la dirección. Una comuna («Comuna 16», lo que a veces
  *  devuelve el mapa) no le dice nada al restaurante: va la dirección. */
+/** La «dirección» de una entrega que llegó como pin de WhatsApp sin nombre. */
+export const PIN_ADDRESS = "Ubicación enviada por WhatsApp";
+
 export function deliveryLabel(delivery: Pick<DeliveryDraft, "barrio" | "direccionEntrega">): string {
   const barrio = delivery.barrio && !/^comuna\s*\d+$/i.test(delivery.barrio.trim()) ? delivery.barrio : null;
+  // «hasta Ubicación enviada por WhatsApp no manejamos domicilio» no se entendía.
+  if (!barrio && delivery.direccionEntrega === PIN_ADDRESS) return "la ubicación que enviaste";
   return barrio ?? delivery.direccionEntrega?.split(",")[0] ?? "la entrega";
 }
 
@@ -782,6 +840,19 @@ const ORDINAL: Record<string, number> = { primer: 1, primero: 1, primera: 1, seg
  * de las demás, o [] si no lo dice o no queda claro cuál. Es la red en código
  * de `quitar`: el modelo a veces lo lee como una entrega nueva.
  */
+/**
+ * «Ya ese no», «ese no», «el último no», «quita el último»: con varias entregas
+ * armadas, la que sobra es la última que llegó (pruebas del 2/12: un segundo pin
+ * y «Ya ese no», que el bot no entendió). Devuelve su posición (desde 1), o []
+ * si no lo dice o hay una sola (entonces es desistir del pedido, otra regla).
+ */
+export function dropLastOf(text: string | null | undefined, entregas: unknown[]): number[] {
+  if (!text || entregas.length < 2) return [];
+  const t = normalizeName(text);
+  const drops = /^(?:no\s+)?(?:ya\s+)?(?:(?:ese|esa|este|esta|el ultimo|la ultima|el segundo|la segunda)\s+(?:ya\s+)?no(?:\s+va|\s+sirve|\s+es)?|(?:quita|quitame|borra|borrame|cancela|cancelame)\s+(?:ese|esa|este|esta|el ultimo|la ultima))$/;
+  return drops.test(t) ? [entregas.length] : [];
+}
+
 export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[]): number[] {
   if (!text || entregas.length < 2) return [];
   const t = normalizeName(text);
@@ -895,7 +966,7 @@ Reglas:
   Varias fotos en el mismo mensaje son varios tickets: cada foto es un pedido distinto y va en su propia entrega, en el orden de las fotos, aunque a alguna le falte el nombre o el teléfono. Nunca juntes datos de dos fotos en una entrega ni pongas la dirección de una foto como direccionAlterna de otra. Si dos fotos son el mismo ticket (la misma dirección y el mismo cliente), es una sola entrega.
   Si en el bloque de la dirección de ese único cliente hay DOS direcciones distintas (dos calles con su número), es la regla de "direccionAlterna": una en "direccionEntrega" y la otra completa en "direccionAlterna", sin repartirlas en entregas.
   Ejemplo de ticket: "Teléfono: 3001234567 / Calle 5#66-20 Los Robles / Torre 4 apt 106 Unidad Las Palmas / Av 4 Norte#23-10 / Torre 2 Apt 707 No. 0 Int. 0" (y el mismo bloque repetido abajo), sin texto del restaurante → UNA entrega: direccionEntrega "Calle 5 # 66-20, Los Robles, Unidad Las Palmas", detalleDireccion "Torre 4 apt 106", direccionAlterna "Av 4 Norte # 23-10, Torre 2 Apt 707", telefonoCliente "3001234567".
-- "listoEnMinutos": "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una hora ("lista a las 7:40"), calcula los minutos desde la "Hora actual" que te paso. Si no dice nada del tiempo, null: nunca lo supongas.
+- "listoEnMinutos": la hora impresa en un ticket o factura (la del pedido, la de entrega estimada) NO es el tiempo listo: de una foto, solo si el restaurante lo escribe. "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una hora ("lista a las 7:40"), calcula los minutos desde la "Hora actual" que te paso. Si no dice nada del tiempo, null: nunca lo supongas.
 - "detalleDireccion": SOLO lo que identifica la puerta (torre, bloque, interior, apartamento, casa, piso, oficina, local, o un código como "C202"); el barrio y las indicaciones ("dejar en portería") nunca van ahí. Copia completos la torre Y el apartamento: "Torre 1 apto 604" → "Torre 1 apto 604", nunca solo "Apto 604".  Si llega después en un mensaje suelto ("torre 2 apto 301", "casa 14"), va a la entrega que no lo tenga. No lo repitas en "direccionEntrega" ni en "notas" (si ya va en "valorACobrar" o "metodoPago", tampoco en notas), pero no quites de "direccionEntrega" nada más: el nombre del conjunto o edificio y el barrio se quedan ahí.
   Ejemplo: "Calle 5 # 66-20, Edificio Torre Alta apto 1203, El Refugio" → direccionEntrega "Calle 5 # 66-20, Edificio Torre Alta, El Refugio", detalleDireccion "Apto 1203", esConjunto true.
   Ejemplo con un conjunto por su nombre: "Unidad Reserva campestre, Torre 4 Apto 803" → direccionEntrega "Unidad Reserva campestre", detalleDireccion "Torre 4 Apto 803" (completo: la torre Y el apartamento), esConjunto true. La torre, el bloque, el interior, la manzana, el apartamento, la casa, el piso, la oficina y el local NUNCA se quedan en "direccionEntrega"; «Torre Alta» o «Casa Blanca» (sin número) sí, porque son el nombre del edificio.
@@ -912,7 +983,7 @@ Reglas:
 - Nunca inventes un valor: lo que no sepas va en null.
 - "dudas": los campos que SÍ leíste pero de los que no estás seguro: letra borrosa o cortada en una foto, un número con dígitos ilegibles o de menos (un celular colombiano tiene 10), dos lecturas posibles ("Cra 15" o "Cra 16"), un dato que no queda claro a qué entrega pertenece, o algo que no cuadra: una dirección sin tipo de vía ("la 42 con 83", no se sabe si es calle o carrera) o a medias (sin el número de la casa), dos teléfonos o dos nombres para el mismo cliente, un barrio que no corresponde a la dirección, o un dato distinto del ya capturado sin decir que es una corrección. Ante la duda, márcalo: el restaurante confirma antes de pedir la moto, y es mejor preguntar que mandar al domiciliario a otro lado. Pon tu mejor lectura en el campo y su nombre en "dudas" (solo estos nombres: "direccionEntrega", "detalleDireccion", "telefonoCliente", "nombreCliente", "valorACobrar", "metodoPago", "listoEnMinutos", "notas"). Lo que no se lee para nada va en null, no en "dudas". Un dato claro nunca va en "dudas".
 - Si no hay entregas capturadas y el mensaje trae datos sueltos sin dirección ("ya está listo", "en 10", "paga con 50 mil", un teléfono), devuélvelos en UNA entrega con "direccionEntrega": null. "entregas" va vacío solo si el mensaje no trae ningún dato (un saludo, por ejemplo).
-- "consulta": "estado" si pregunta por un pedido ya pedido ("¿ya llegó?", "¿ya va la moto?", "¿quién va?", "¿dónde va el domicilio?", "¿ya lo recogieron?", "¿cuál es el número del domiciliario?", "pásame el contacto del motorizado"). "cobertura" si pregunta si llegan a algún lugar ("¿domis acá?", "¿llegan a Jamundí?", "¿tienen servicio hasta Palmira?", "¿cubren Pance?"); ese lugar también va en "entregas". En otro caso, null. Preguntar el PRECIO a una dirección no es consulta: es una cotización normal.
+- "consulta": "estado" si pregunta por un pedido ya pedido ("¿ya llegó?", "¿ya va la moto?", "¿quién va?", "¿dónde va el domicilio?", "¿ya lo recogieron?", "¿cuál es el número del domiciliario?", "pásame el contacto del motorizado", "¿en cuánto tiempo lo envías?", "¿a qué hora pasan?", "¿cuánto se demora la moto?"). Si además cambia algo de ese pedido ("el A-88 sale en 5 minutos", "ya está listo, ¿quién va?"), igual pon el dato en "entregas". "cobertura" si pregunta si llegan a algún lugar ("¿domis acá?", "¿llegan a Jamundí?", "¿tienen servicio hasta Palmira?", "¿cubren Pance?"); ese lugar también va en "entregas". En otro caso, null. Preguntar el PRECIO a una dirección no es consulta: es una cotización normal.
 - "reclamo": cuando el restaurante reclama que un domiciliario le devuelva su datáfono o le traiga la plata de pedidos anteriores, o avisa que ya va a cerrar ("¿a qué hora me traen la plata?", "necesito el datáfono", "ya vamos a cerrar, necesito la plata", "no me han devuelto el datáfono", "ya vamos a cerrar"). "motivo": "plata" si pide su plata/efectivo, "datafono" si pide su datáfono, o null si dice que va a cerrar o pide cuadrar sin especificar cuál. "cierra": true si dice que ya va a cerrar o está cerrando. NO es reclamo que un pedido nuevo diga "llevar datáfono" o "paga en efectivo" (eso es el metodoPago del cliente). Si en el mismo mensaje pide un domicilio y además hace un reclamo, llena TANTO "entregas"/"intencion" como "reclamo". Si no reclama nada ni avisa que cierra, null.
 - "encargo": true si el restaurante NO pide llevar su comida a un cliente, sino que le COMPREN, CONSIGAN o TRAIGAN algo: "necesito que me compren un queso tajado en la salsamentaria", "de ir al Ara a comprar 3 paquetes de tortillas", "Necesito un domi" + foto de un envase + "me traes 30", "¿me pueden hacer una vuelta? comprar 2 aguacates en la frutería", "que vayan donde mi proveedor a recoger unas cajas y me las traigan". También si a un domicilio normal le agrega comprar algo en el camino ("y de camino le compras una gaseosa al cliente"). Mira también los datos ya capturados: si en un mensaje anterior pidió el domi y en este dice qué hay que comprar o traer, es encargo. En un encargo, la tienda o el lugar donde se compra o se recoge NO es una dirección de entrega: no lo pongas en "entregas".
   La clave es QUIÉN compra y DÓNDE: es encargo cuando el RESTAURANTE pide que el domiciliario compre o recoja algo en OTRO lugar (una tienda, el Ara, el D1, un supermercado, una droguería, la galería, un proveedor) para el restaurante. Si quien compra es el CLIENTE del restaurante (le compra al restaurante su comida, sus combos o sus platos), es un domicilio normal.

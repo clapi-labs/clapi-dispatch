@@ -17,7 +17,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   return (
     <TripsProvider>
       <AppBridge />
-      <AppShell simulator={simulatorEnabled()} admin={await isAdmin()} costs={await isUserAdmin()}>
+      <AppShell simulator={simulatorEnabled()} admin={await isAdmin()} dev={await isUserAdmin()}>
         {children}
       </AppShell>
     </TripsProvider>

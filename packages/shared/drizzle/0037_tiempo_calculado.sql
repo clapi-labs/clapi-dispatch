@@ -1,0 +1,1 @@
+ALTER TABLE "trips" ADD COLUMN "estimated_pickup_min" real;

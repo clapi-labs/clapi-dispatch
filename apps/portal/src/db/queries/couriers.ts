@@ -8,6 +8,7 @@ import {
   listControls,
   openReturnDebtCounts,
   openTripCondition,
+  owedWeeks,
   releaseControlOf,
   returnUnpickedTrips,
   schema,
@@ -45,11 +46,13 @@ export async function listCouriers(): Promise<
     returnDebts: { datafono: number; plata: number } | null;
     /** Su ruta en orden, regresos incluidos: lo mismo que le llega por WhatsApp. */
     route: RouteStopView[];
+    /** Debe un cuadre semanal vencido (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). */
+    owesDues: boolean;
   })[]
 > {
   const a = schema.assignments;
   const simulator = simulatorEnabled();
-  const [couriers, stats, controls, withGps, debts] = await Promise.all([
+  const [couriers, stats, controls, withGps, debts, owed] = await Promise.all([
     db.select().from(schema.couriers).where(eq(schema.couriers.active, true)).orderBy(desc(schema.couriers.createdAt)),
     db
       .select({
@@ -64,6 +67,7 @@ export async function listCouriers(): Promise<
     simulator ? listControls() : Promise.resolve([]),
     db.select({ id: schema.courierProfiles.courierId }).from(schema.courierProfiles).where(isNotNull(schema.courierProfiles.gpsDeviceId)),
     openReturnDebtCounts(),
+    owedWeeks(),
   ]);
   const gps = new Set(withGps.map((r) => r.id));
   const routes = await courierRoutesFor(couriers.filter((c) => c.status !== "offline").map((c) => c.id));
@@ -91,6 +95,7 @@ export async function listCouriers(): Promise<
       simulator: simulator ? { role: role(c), partner: partnerOf(c) } : null,
       returnDebts: debts.get(c.id) ?? null,
       route: (routes.get(c.id) ?? []).map((s) => ({ kind: s.tipo, text: routeLineText(s.line) })),
+      owesDues: owed.has(c.id),
     };
   });
 }
@@ -144,8 +149,10 @@ export async function createCourier(input: { name: string; phone: string; lat?: 
 
 /** Encender o apagar desde Flota. Devuelve también los viajes que le quitó al
  *  desconectarse: lo que no ha recogido se asigna de nuevo y termina lo que ya
- *  lleva. Si se conecta llevando algo, queda ocupada. */
-export async function updateCourierStatus(id: number, status: schema.CourierStatus) {
+ *  lleva. Si se conecta llevando algo, queda ocupada. Con `waiveDues`, la
+ *  central la conecta aunque deba el cuadre semanal: las semanas vencidas hasta
+ *  ahora ya no la desconectan ni la sacan del algoritmo. */
+export async function updateCourierStatus(id: number, status: schema.CourierStatus, { waiveDues = false } = {}) {
   const returned = status === "offline" ? await returnUnpickedTrips(id) : [];
   const [current] =
     status === "available"
@@ -158,7 +165,7 @@ export async function updateCourierStatus(id: number, status: schema.CourierStat
       : [];
   const [courier] = await db
     .update(schema.couriers)
-    .set({ status: current ? "busy" : status })
+    .set({ status: current ? "busy" : status, ...(waiveDues ? { duesWaivedAt: new Date() } : {}) })
     .where(eq(schema.couriers.id, id))
     .returning();
   return { courier, returned };

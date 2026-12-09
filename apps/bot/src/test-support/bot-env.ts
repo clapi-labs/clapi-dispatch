@@ -130,7 +130,8 @@ async function freePort(): Promise<number> {
 export async function startRealEngine(): Promise<{ url: string; version: string; stop: () => Promise<void> }> {
   const python = findPython();
   if (!python) throw new Error("No hay Python 3 para levantar el engine real");
-  if (!realFetch) throw new Error("installMocks() primero");
+  // Con installMocks, el fetch de verdad que guardó; sin él (los escenarios), el de siempre.
+  const get = realFetch ?? globalThis.fetch;
   const port = await freePort();
   const script = path.resolve(process.cwd(), "apps/engine/api.py");
   const child: ChildProcess = spawn(python, [script], { env: { ...process.env, PORT: String(port), PYTHONUNBUFFERED: "1" }, stdio: ["ignore", "pipe", "pipe"] });
@@ -142,7 +143,7 @@ export async function startRealEngine(): Promise<{ url: string; version: string;
   for (let attempt = 0; attempt < 100 && !version; attempt++) {
     if (child.exitCode !== null) throw new Error(`El engine real se cerró al arrancar: ${output}`);
     try {
-      const health = await realFetch(`${url}/health`);
+      const health = await get(`${url}/health`);
       if (health.ok) version = ((await health.json()) as { engine_version: string }).engine_version;
     } catch {
       await new Promise((r) => setTimeout(r, 100));

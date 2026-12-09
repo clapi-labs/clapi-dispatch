@@ -1,5 +1,6 @@
 export * from "./domain/dispatch";
 export * from "./domain/extraction";
+export * from "./domain/client-card";
 export * from "./domain/gps";
 export * from "./domain/coordinates";
 export * from "./domain/service-zones";
@@ -18,7 +19,10 @@ export * from "./domain/restaurant-identity";
 export * from "./domain/service-hours";
 export * from "./domain/alerts";
 export * from "./domain/demand";
+export * from "./domain/pickup-promise";
+export * from "./domain/promise-report";
 export * from "./domain/retention";
 export * from "./domain/metering";
 export * from "./domain/usage-stats";
 export * from "./domain/system-health";
+export * from "./domain/weekly-dues";

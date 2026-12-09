@@ -3,11 +3,14 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { cancelTrip, db, declareReturnDebt, deliverTrip, getReturnDebt, openDebtClaims, openReturnDebts, recordDebtClaim, schema } from "@dispatch/shared/db";
+import { cancelTrip, db, declareReturnDebt, deliverTrip, getReturnDebt, openDebtClaims, openReturnDebts, recordDebtClaim, saveCourierRoute, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
+import { DUES_CLEARED_TEXT, DUES_DISCONNECTED_TEXT } from "@dispatch/shared";
+import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
   assignedTrip,
+  getCourier,
   getAssignment,
   installMocks,
   minutesAgo,
@@ -64,6 +67,25 @@ const trip = (over: Partial<Trip> = {}) =>
     readyAt: null,
     ...over,
   }) as Trip;
+
+describe("returnFirstText: la sugerencia de devolverse", () => {
+  const now = new Date("2026-12-04T20:00:00-05:00");
+  it("de otro restaurante y listo más tarde, lo dice así", () => {
+    const text = notify.returnFirstText({
+      aboard: [{ code: "A-07", restaurant: "Pizza Nona" }],
+      restaurant: "La Brasa",
+      readyAt: new Date("2026-12-04T20:10:00-05:00"),
+      minutes: 3.4,
+      now,
+    });
+    assert.match(text ?? "", /este pedido es en La Brasa, cerca de tu ruta y está listo a las/);
+    assert.match(text ?? "", /A-07 llega unos 3 min después/);
+  });
+
+  it("sin nada a bordo antes de la recogida, nada", () => {
+    assert.equal(notify.returnFirstText({ aboard: [], restaurant: "Pizza Nona", readyAt: null, minutes: 2, now }), null);
+  });
+});
 
 describe("mensaje 1: solo para ir a recoger", () => {
   it("lleva el pedido, dónde recoger, la ruta en Waze con las coordenadas y cómo seguir", () => {
@@ -385,6 +407,52 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       await notify.notifyPicked(first.trip.id);
       assert.ok(toCourier(w)[0].text.startsWith("🧭 *Tu ruta:*"));
       assert.match(toCourier(w)[0].text, /Perfecto, ahora lleva el pedido/);
+    });
+  });
+
+  describe("devolverse por un pedido con comida encima: sugerencia, no orden", () => {
+    /** Lleva A recogido; el engine pone la recogida de B antes de entregar A. */
+    async function returnFirst(w: World, order: "R C C" | "C R C", delay: number | null = 2.6) {
+      const first = await ticketed(w);
+      await setAssignment(first.trip.id, { seenAt: minutesAgo(5), pickedUpAt: minutesAgo(1) });
+      const second = await assignedTrip(w);
+      const stops =
+        order === "R C C"
+          ? [{ tipo: "R" as const, pedido: second.trip.id }, { tipo: "C" as const, pedido: first.trip.id }, { tipo: "C" as const, pedido: second.trip.id }]
+          : [{ tipo: "C" as const, pedido: first.trip.id }, { tipo: "R" as const, pedido: second.trip.id }, { tipo: "C" as const, pedido: second.trip.id }];
+      await saveCourierRoute(w.courier.id, stops);
+      await db.insert(schema.engineEvaluations).values({
+        tripId: second.trip.id,
+        status: "decided",
+        courierId: w.courier.id,
+        response: { motos: [{ id: String(w.courier.id), retraso_a_bordo_min: delay }] },
+      });
+      outbox.length = 0;
+      await notify.notifyAssigned(second.trip.id);
+      return { first, second, text: plain(toCourier(w)[0].text) };
+    }
+
+    it("se le dice por qué conviene: mismo restaurante, ya está listo y cuánto se demora el que lleva", async () => {
+      const w = await world();
+      const { first, text } = await returnFirst(w, "R C C");
+      assert.match(
+        text,
+        new RegExp(`💡 \\*Sugerencia de ruta:\\* este pedido es del mismo restaurante donde recogiste ${first.trip.code} y ya está listo\\.`),
+      );
+      assert.match(text, new RegExp(`Te conviene devolverte por él y entregar los dos seguidos: ${first.trip.code} llega unos 3 min después\\.`));
+      assert.match(text, new RegExp(`Si ya estás por entregar ${first.trip.code}, entrégalo primero y luego vienes\\.`));
+    });
+
+    it("sin los minutos del engine (asignado a mano), la sugerencia va sin el número", async () => {
+      const w = await world();
+      const { text } = await returnFirst(w, "R C C", null);
+      assert.match(text, /Te conviene devolverte por él y entregar los dos seguidos\./);
+    });
+
+    it("si la ruta entrega primero lo que lleva, no hay sugerencia", async () => {
+      const w = await world();
+      const { text } = await returnFirst(w, "C R C");
+      assert.ok(!text.includes("Sugerencia de ruta"));
     });
   });
 
@@ -1239,6 +1307,41 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const simulated = await createCourier({ name: "Simulada", active: false, simulated: true });
       for (const id of [active.id, simulated.id, 99_999]) await notify.notifyCourierRemoved(id);
       assert.equal(outbox.length, 0);
+    });
+  });
+
+  describe("cuadre semanal", () => {
+    /** Una entrega de hace tres semanas, con el cuadre contando desde mucho antes: ese plazo ya venció. */
+    async function owesOldWeek(w: World) {
+      await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
+      const { trip } = await assignedTrip(w);
+      const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+      await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
+      await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+      await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, w.courier.id));
+      return weekStart(bogotaDate(at));
+    }
+
+    it("la moto conectada y libre que debe queda desconectada con el aviso", async () => {
+      const w = await world();
+      await owesOldWeek(w);
+      assert.deepEqual(await notify.disconnectOwingCouriers(), [w.courier.id]);
+      assert.equal((await getCourier(w.courier.id)).status, "offline");
+      assert.deepEqual(sentTo(w.courier.phone).map((m) => plain(m.text)), [plain(DUES_DISCONNECTED_TEXT)]);
+      // Ya desconectada, no se le repite.
+      assert.deepEqual(await notify.disconnectOwingCouriers(), []);
+      assert.equal(sentTo(w.courier.phone).length, 1);
+    });
+
+    it("al marcar «Pagó», la moto desconectada que quedó al día recibe que ya puede escribir hola", async () => {
+      const w = await world();
+      const week = await owesOldWeek(w);
+      await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
+      await notify.notifyDuesCleared(w.courier.id);
+      assert.equal(outbox.length, 0, "todavía debe: no se le dice nada");
+      await setWeekPaid(w.courier.id, week, true);
+      await notify.notifyDuesCleared(w.courier.id);
+      assert.deepEqual(sentTo(w.courier.phone).map((m) => plain(m.text)), [plain(DUES_CLEARED_TEXT)]);
     });
   });
 });

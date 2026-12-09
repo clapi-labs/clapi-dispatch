@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   boolean,
   doublePrecision,
+  date,
   index,
   integer,
   jsonb,
@@ -247,6 +248,12 @@ export const trips = pgTable(
      *  tabla por km más el ajuste de la zona de la entrega, y se congela al
      *  crear el viaje — cambiar la tarifa mañana no reescribe el arqueo de hoy. */
     deliveryFee: integer("delivery_fee").notNull().default(0),
+    /** Recargo por datáfono (docs/INTERVENCION-MANUAL.md, «Ajustes en las
+     *  cuentas»): el restaurante se lo paga a la moto cuando el cliente paga con
+     *  tarjeta. Se fija al entregar, con el valor de ese momento
+     *  (`settings.finance_config`), y suma a lo generado en Finanzas. No se le
+     *  dice al restaurante. */
+    datafonoSurcharge: integer("datafono_surcharge").notNull().default(0),
     /** Los km con que se cotizó, congelados como el precio: el portal muestra
      *  estos. Nulos si el precio lo puso la central sin distancia, o en los
      *  viajes de antes de este dato (ahí se calculan en línea recta × 1,3). */
@@ -281,6 +288,17 @@ export const trips = pgTable(
      *  "listo en 15" y se guarda la hora, para que el engine sepa cuánto
      *  falta cada vez que evalúa. Nulo en los viajes anteriores a este dato. */
     readyAt: timestamp("ready_at", { withTimezone: true }),
+    /** Lo que se le dijo al restaurante antes de confirmar (#160, #161): en
+     *  cuánto llegaba el domiciliario (el tope del rango: 10, 15, 20…, o
+     *  cuándo estaba lista la comida) y la hora que eso da. El engine no le
+     *  asigna a nadie un pedido nuevo que la haga pasar. Nulos si no se le
+     *  dijo (no se pudo calcular, o un viaje de antes). */
+    promisedPickupMin: integer("promised_pickup_min"),
+    promisedPickupAt: timestamp("promised_pickup_at", { withTimezone: true }),
+    /** Lo que calculó el engine al confirmar: minutos hasta que la moto que
+     *  ganaba llegaba al restaurante, sin redondear (#163). Con la llegada
+     *  real dice qué tan bien calcula. */
+    estimatedPickupMin: real("estimated_pickup_min"),
 
     /** La cancelación (`trip-lifecycle.ts`, `cancelTrip`): cuándo y por qué.
      *  `cancelFee` es lo que se cobra del domicilio cancelado (lo cuenta
@@ -351,8 +369,76 @@ export const couriers = pgTable("couriers", {
    *  algoritmo y el portal, con un número que no existe. Solo se usa con
    *  `SIMULATOR_ENABLED`. */
   simulated: boolean("simulated").notNull().default(false),
+  /** Cuándo la central lo conectó desde Flota aunque debía el cuadre semanal
+   *  (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): las semanas vencidas hasta
+   *  ese momento no lo desconectan ni lo sacan del algoritmo mientras siga
+   *  conectado. Al escribir «hola» de nuevo sí lo frenan. */
+  duesWaivedAt: timestamp("dues_waived_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Lo que la central corrigió a mano en lo cobrado de un viaje (Viajes,
+ * «Ajustar valor»): una fila por valor cambiado, con el de antes, el nuevo y
+ * el motivo. Finanzas usa siempre el valor del viaje; esto es el rastro.
+ */
+export type TripChargeField = "domicilio" | "recargo" | "cobro_cancelacion";
+
+export const tripChargeAdjustments = pgTable(
+  "trip_charge_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    field: text("field").$type<TripChargeField>().notNull(),
+    before: integer("before").notNull(),
+    after: integer("after").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("trip_charge_adjustments_trip_idx").on(t.tripId)],
+);
+
+/**
+ * Ajuste libre de la central sobre lo que una moto le debe a la agencia en una
+ * semana (Finanzas, «+ Ajuste»): positivo suma a lo que debe, negativo resta
+ * (un descuento, un bono, una corrección). Va aparte de los viajes.
+ */
+export const courierAdjustments = pgTable(
+  "courier_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    amount: integer("amount").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("courier_adjustments_week_idx").on(t.weekStart)],
+);
+
+/**
+ * Cuadre semanal: la central marcó «Pagó» para esa moto en esa semana (lunes,
+ * `YYYY-MM-DD`). Solo si pagó o no: los montos salen de Finanzas. Ver
+ * `db/weekly-dues.ts`.
+ */
+export const courierWeekPayments = pgTable(
+  "courier_week_payments",
+  {
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+    paidByUserId: integer("paid_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.courierId, t.weekStart] })],
+);
 
 /**
  * Simulador de staging: qué moto simulada controla cada número de prueba (una
@@ -960,3 +1046,20 @@ export const usageDaily = pgTable("usage_daily", {
   data: jsonb("data").notNull().$type<DayUsage>(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** Un pedido que no se recibió porque ninguna moto llegaba al restaurante en
+ *  40 min (#160): la central lo ve en la página de demanda. */
+export const demandRejections = pgTable(
+  "demand_rejections",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** Minutos en que llegaba la mejor moto. */
+    arrivalMin: real("arrival_min").notNull(),
+    /** En cuántos minutos se le dijo que volviera a escribir. */
+    retryMin: integer("retry_min").notNull(),
+  },
+  (t) => [index("demand_rejections_at_idx").on(t.at)],
+);

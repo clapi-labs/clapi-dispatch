@@ -139,6 +139,12 @@ export function buildWeeklyReportPdf(data: Settlement, agencyName: string, gener
     ["Promedio por domicilio", pdfMoney(data.averageFee)],
     [`Parte de ${cut(agencyName, 28)} (${rate})`, pdfMoney(data.agencyShare)],
   ];
+  // El recargo por datáfono ya va dentro del total; los ajustes de la central se suman a la parte de la agencia.
+  if (data.surchargeTotal) summary.splice(1, 0, ["Incluye recargos por datáfono", pdfMoney(data.surchargeTotal)]);
+  if (data.adjustmentsTotal) {
+    summary.push(["Ajustes de la central", pdfMoney(data.adjustmentsTotal)]);
+    summary.push(["Total a cuadrar con los motorizados", pdfMoney(data.agencyShare + data.adjustmentsTotal)]);
+  }
   for (const [label, value] of summary) {
     p.text(MARGIN, y, label, 11);
     p.number(right, y, value, 11, true);
@@ -187,7 +193,8 @@ export function buildWeeklyReportPdf(data: Settlement, agencyName: string, gener
     p.text(MARGIN, y, cut(c.courierName, 34), 10);
     p.number(colViajes, y, String(c.deliveredCount), 10);
     p.number(colGenerado, y, pdfMoney(c.earned), 10);
-    p.number(right, y, pdfMoney(c.agencyShare), 10);
+    // Con los ajustes de la central, si los tiene.
+    p.number(right, y, pdfMoney(c.toPay ?? c.agencyShare), 10);
     y -= 17;
   });
   if (data.couriers.length > MAX_COURIER_ROWS) {

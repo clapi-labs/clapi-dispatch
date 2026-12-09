@@ -3,7 +3,9 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { completeCourierOnboarding, declareReturnDebt, db, getReturnDebt, openReturnDebts, schema } from "@dispatch/shared/db";
+import { completeCourierOnboarding, declareReturnDebt, db, getReturnDebt, openReturnDebts, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
+import { DUES_BLOCKED_TEXT } from "@dispatch/shared";
+import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createConversation, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
@@ -1026,6 +1028,47 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       await write(w, "hola");
       assert.equal((await getCourier(w.courier.id)).status, "available");
       assert.equal(plain(toCourier(w)[0].text), "👋 Pedro, quedaste conectado. Te escribo apenas tengas un servicio 🛵 Para desconectarte escribe desactivado.");
+    });
+
+    describe("cuadre semanal", () => {
+      /** Una entrega de hace tres semanas, con el cuadre contando desde mucho antes: ese plazo ya venció. */
+      async function owesOldWeek(w: World) {
+        await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
+        const { trip } = await assignedTrip(w);
+        const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+        await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
+        await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+        await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
+        return weekStart(bogotaDate(at));
+      }
+
+      it("si debe el cuadre vencido, «hola» no lo conecta y le dice que se comunique con la central", async () => {
+        const w = await world();
+        await completeCourierOnboarding(w.courier.id);
+        await owesOldWeek(w);
+        classifier.next({ tipo: "otro" });
+        await write(w, "hola");
+        assert.equal((await getCourier(w.courier.id)).status, "offline");
+        assert.equal(plain(toCourier(w)[0].text), plain(DUES_BLOCKED_TEXT));
+      });
+
+      it("cuando la central marca que pagó, «hola» lo conecta como siempre", async () => {
+        const w = await world();
+        await completeCourierOnboarding(w.courier.id);
+        await setWeekPaid(w.courier.id, await owesOldWeek(w), true);
+        classifier.next({ tipo: "otro" });
+        await write(w, "hola");
+        assert.equal((await getCourier(w.courier.id)).status, "available");
+      });
+
+      it("un administrador que también sale no cuadra: se conecta", async () => {
+        const w = await world({ courier: { isAdmin: true } });
+        await completeCourierOnboarding(w.courier.id);
+        await owesOldWeek(w);
+        classifier.next({ tipo: "otro" });
+        await write(w, "hola");
+        assert.equal((await getCourier(w.courier.id)).status, "available");
+      });
     });
 
     it("en pausa: escribir no lo conecta (la pone y la quita la central)", async () => {

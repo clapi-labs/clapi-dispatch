@@ -1,12 +1,20 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
 import { db, nextTripCode, noteTripCreated, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
-import { fullAddress, requiresCashReturn, type DeliveryDraft, type FareSplit } from "@dispatch/shared";
+import { fullAddress, requiresCashReturn, tripPhase, type DeliveryDraft, type FareSplit, type TripPhase } from "@dispatch/shared";
 
 /** La recogida de un restaurante registrado, con su detalle ("Local 12") si lo tiene. */
 function restaurantPickup(restaurant: Restaurant | null) {
   if (!restaurant?.knownPickupAddress) return null;
   return [restaurant.knownPickupAddress, restaurant.pickupDetail].filter(Boolean).join(", ");
+}
+
+/** Cuándo está lista la comida de una entrega. Contado desde el mensaje que
+ *  dio el tiempo, no desde ahora: si llegó unos mensajes antes, contar desde
+ *  ahora haría salir tarde a la moto. Nulo si no lo dijo. */
+export function readyAtOf(draft: Pick<DeliveryDraft, "listoEnMinutos" | "listoDesde">, now = Date.now()): Date | null {
+  if (draft.listoEnMinutos == null) return null;
+  return new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : now) + draft.listoEnMinutos * 60_000);
 }
 
 /** El viaje de una entrega del pedido confirmado. Quien llama ya comprobó
@@ -20,13 +28,11 @@ export async function createTrip(
   /** La recogida de un restaurante sin registrar, ubicada desde lo que escribió. */
   pickup: { address: string; location: { lat: number; lng: number } } | null,
   restaurant: Restaurant | null,
+  /** Lo que se le dijo antes de confirmar (#160): en cuántos minutos llegaba el domiciliario y desde
+   *  cuándo, y lo que calculó el engine al confirmar (#163). */
+  promised: { minutes: number; from: Date; estimatedMin?: number | null } | null = null,
 ) {
-  const readyAt =
-    draft.listoEnMinutos == null
-      ? null
-      : // Contado desde el mensaje que dio el tiempo, no desde ahora: si llegó
-        // unos mensajes antes, contar desde ahora haría salir tarde a la moto.
-        new Date((draft.listoDesde ? Date.parse(draft.listoDesde) : Date.now()) + draft.listoEnMinutos * 60_000);
+  const readyAt = readyAtOf(draft);
 
   const [trip] = await db
     .insert(schema.trips)
@@ -52,6 +58,10 @@ export async function createTrip(
       // La foto o el mensaje con los datos de esta entrega; si no, el del pedido.
       sourceWaMessageId: draft.mensajeOrigen ?? order.mensajeOrigen,
       readyAt,
+      // La hora prometida al restaurante (#161): el engine no deja que un pedido nuevo la pase.
+      promisedPickupMin: promised?.minutes ?? null,
+      promisedPickupAt: promised ? new Date(promised.from.getTime() + promised.minutes * 60_000) : null,
+      estimatedPickupMin: promised?.estimatedMin ?? null,
       deliveryFee: price,
       // Los km con que se cotizó, para que el portal muestre los mismos.
       routeKm: draft.cotizacion?.km ?? null,
@@ -175,4 +185,61 @@ export async function knownUnitNear(point: { lat: number; lng: number }): Promis
     )
     .limit(1);
   return !!row;
+}
+
+/** Los pedidos abiertos con su moto y en qué van (`domain/phase.ts`), del más nuevo al más viejo. */
+export async function openTripsWithPhase(conversationId: number): Promise<{ trip: Trip; phase: TripPhase }[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments })
+    .from(schema.trips)
+    .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .where(
+      and(
+        eq(schema.trips.conversationId, conversationId),
+        inArray(schema.trips.status, ["pending", "assigned", "en_route"]),
+        gt(schema.trips.createdAt, new Date(Date.now() - 12 * 60 * 60_000)),
+      ),
+    )
+    .orderBy(desc(schema.trips.createdAt));
+  return rows.map(({ trip, assignment }) => ({ trip, phase: tripPhase({ ...(assignment ?? {}), status: trip.status }) }));
+}
+
+/** La dirección sin la puerta, en minúsculas, sin tildes ni signos: para reconocer la misma dirección escrita igual. */
+export function addressKey(address: string): string {
+  return address
+    .split(" · ")[0]
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** Cuánto atrás se recuerda una dirección a la que ya se le llevó a un restaurante. */
+const KNOWN_DELIVERY_DAYS = 60;
+
+/**
+ * A esta misma dirección ya se le llevó a este restaurante: con su punto en el
+ * mapa, o sin punto y con el precio que aprobó la central. Así no se le vuelve
+ * a preguntar a la central lo mismo (pruebas del 2/12: «Carrera 102 # 42-65,
+ * Unidad Cali Alto» se consultó 3 veces el mismo día). Solo del mismo
+ * restaurante: el precio de la central depende de dónde se recoge. El más reciente.
+ */
+export async function knownDelivery(restaurantId: number, address: string): Promise<{ location: { lat: number; lng: number } | null; fee: number } | null> {
+  const key = addressKey(address);
+  if (!key) return null;
+  const rows = await db
+    .select({ address: schema.trips.deliveryAddress, location: schema.trips.deliveryLocation, fee: schema.trips.deliveryFee })
+    .from(schema.trips)
+    .where(
+      and(
+        eq(schema.trips.restaurantId, restaurantId),
+        eq(schema.trips.kind, "delivery"),
+        gt(schema.trips.createdAt, new Date(Date.now() - KNOWN_DELIVERY_DAYS * 24 * 60 * 60_000)),
+      ),
+    )
+    .orderBy(desc(schema.trips.createdAt))
+    .limit(500);
+  const hit = rows.find((r) => addressKey(r.address) === key);
+  return hit ? { location: hit.location ?? null, fee: hit.fee } : null;
 }

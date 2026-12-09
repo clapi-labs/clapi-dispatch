@@ -95,7 +95,7 @@ Copia un caso existente y cámbialo. El formato es este:
 |---|---|
 | `config.modo` | `"pico"` (demanda alta) o `"valle"` (demanda baja); sin él, pico. La hora no decide el modo: en el sistema lo decide la demanda que mide el bot (docs/ALGORITMO.md, «Demanda») |
 | `config.radio` | Radio de búsqueda en km |
-| `config.multi` | `true` si una moto puede llevar varios pedidos a la vez (hasta 3 en pico y 2 en valle) |
+| `config.multi` | `true` si una moto puede llevar varios pedidos a la vez (hasta 5, con demanda alta o baja) |
 | `config.motor` | `"haversine"` (línea recta) u `"osrm"` (calles reales; solo en el simulador) |
 | `motos[].entregas` | Entregas que lleva hoy |
 | `motos[].min_sin_pedido` | Minutos desde su última entrega o desde que se conectó, lo más reciente (para la equidad) |
@@ -130,14 +130,14 @@ Copia un caso existente y cámbialo. El formato es este:
 | 04 | La misma situación en hora valle: gana la equidad |
 | 05 | Agrupar: el pedido nuevo le queda de camino a una moto ocupada |
 | 06 | No agrupar: el desvío es demasiado grande y gana una libre |
-| 07 | Una moto con 3 pedidos queda excluida por capacidad en hora pico |
+| 07 | Una moto con 5 pedidos queda excluida por capacidad |
 | 08 | El caso 05 sin permitir varios pedidos: la moto ocupada queda excluida |
 | 09 | Ninguna moto dentro del radio: el pedido queda sin asignar |
 | 10 | Dos pedidos seguidos del mismo restaurante van a la misma moto |
 | 11 | Hora pico con 4 pedidos de 3 restaurantes, asignados en orden |
 | 12 | Regla del cliente en hora pico: aviso con 22 min de anticipación; gana la más cercana unos 18 min después |
 | 13 | Hora pico: una moto que ya va por 2 pedidos recoge un tercero del mismo restaurante |
-| 14 | La misma situación en hora valle: con máximo 2 pedidos, la moto queda excluida |
+| 14 | La misma situación en hora valle: la moto puede llevarlo, pero gana la equidad |
 | 15 | Cliente que no contesta: la moto no recibe pedidos nuevos, ni siquiera uno del restaurante al que tiene que volver (regla provisional; pendiente de definir la reasignación) |
 | 16 | Cliente que no contesta: aunque la moto está al lado de otro restaurante, queda excluida y gana otra |
 | 17 | Mismo restaurante: entre dos motos parecidas, gana la que tiene un pendiente allí, y paga en la misma vuelta |
@@ -150,3 +150,9 @@ Copia un caso existente y cámbialo. El formato es este:
 | 24 | Plata con demanda baja ya en la ruta: al recibir un pedido, la parada no se pierde |
 | 25 | Nunca regresa con comida de otro cliente encima, aunque fuera más corto |
 | 26 | Datáfono en el restaurante del pedido nuevo, con demanda baja: lo devuelve en la misma vuelta |
+| 27 | Con comida a bordo y a punto de entregar, entrega primero y después recoge |
+| 28 | Con comida a bordo y recién salida del restaurante, se devuelve a recoger el nuevo |
+| 29 | Demanda baja: una moto ocupada no da una vuelta grande si hay otra libre sin desvío |
+| 30 | Demanda baja: la comida no espera por repartir parejo |
+| 31 | Una moto con 4 pedidos recoge un quinto que le queda de camino |
+| 32 | Una moto con cupo no recibe un pedido que le queda al revés de su ruta: va a una libre |

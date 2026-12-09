@@ -103,11 +103,10 @@ export async function deliveryDistance(from: GeoPoint, to: GeoPoint, config?: Ro
 }
 
 /**
- * `cotizar` del contrato con el despacho (docs/CONTRATO-BOT-DESPACHO.md): el
- * precio del domicilio (`domain/fare.ts`): la tabla por km de Tarifas más el
- * ajuste fijo de la zona de servicio donde queda la entrega, o el precio de
- * una regla restaurante → zona, que manda sobre los dos. La tabla, las
- * zonas y el interruptor de km por calle se leen en cada cotización, así que un
+ * El precio del domicilio (`domain/fare.ts`; docs/DIRECCIONES-Y-ZONAS.md,
+ * «Precio del domicilio»): la tabla por km de Tarifas más el ajuste fijo de
+ * la zona de servicio donde queda la entrega, o el precio de una regla
+ * restaurante → zona, que manda sobre los dos. La tabla, las zonas y el interruptor de km por calle se leen en cada cotización, así que un
  * cambio aplica desde la siguiente. Es lo mismo que usan la tabla de ejemplos
  * de Tarifas y «Probar un punto» de Zonas. Fuera de las zonas de servicio o
  * del mapa de calles no hay precio (`routable: false`).

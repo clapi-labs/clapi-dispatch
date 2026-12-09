@@ -1,11 +1,11 @@
-import { correctedFields, fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripUpdate } from "@dispatch/shared";
+import { correctedFields, fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripPhase, type TripUpdate } from "@dispatch/shared";
 
 import { newOrderKey, recordSignal, settleOrderKey, tagTurn } from "@dispatch/shared/db";
 
 import { say } from "@/bot/messaging";
-import { notifyTripUpdated } from "@/bot/notify";
+import { notifyCustomerComing, notifyTripUpdated } from "@/bot/notify";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { getTrip, openTrips, updateTrip, type Trip } from "@/db/queries/trips";
+import { getTrip, openTrips, openTripsWithPhase, updateTrip, type Trip } from "@/db/queries/trips";
 
 /**
  * Mensajes sobre un pedido que ya se creó: «ya está listo», «se demora 5 más»,
@@ -50,6 +50,10 @@ function describe(update: TripUpdate) {
 }
 
 export async function applyTripUpdate(ctx: Context, trip: Trip, update: TripUpdate) {
+  if (update.clienteSale && trip.status !== "delivered" && trip.status !== "cancelled") {
+    await applyCustomerComing(ctx, trip);
+    return;
+  }
   if (trip.status === "delivered" || trip.status === "cancelled") {
     await say(ctx.conversation.id, ctx.phone, `El pedido ${trip.code} ya estaba ${trip.status === "delivered" ? "entregado" : "cancelado"} ✅`, {
       replyTo: trip.sourceWaMessageId,
@@ -88,10 +92,11 @@ export async function applyTripUpdate(ctx: Context, trip: Trip, update: TripUpda
 /**
  * Un cambio sin cita: al único pedido abierto, o se pregunta a cuál. Devuelve
  * `false` si no hay pedidos abiertos (el mensaje sigue como uno nuevo).
+ * `among`: los pedidos entre los que se elige, si no son todos los abiertos.
  */
-export async function routeTripUpdate(ctx: Context, update: TripUpdate, draft: OrderDraft): Promise<boolean> {
+export async function routeTripUpdate(ctx: Context, update: TripUpdate, draft: OrderDraft, among?: Trip[]): Promise<boolean> {
   // Un encargo no se cambia con «ya está listo» o «es la torre 2»: eso es de un domicilio.
-  const trips = (await openTrips(ctx.conversation.id)).filter((t) => t.kind === "delivery");
+  const trips = (among ?? (await openTrips(ctx.conversation.id))).filter((t) => t.kind === "delivery");
   if (trips.length === 0) return false;
   if (trips.length === 1) {
     await applyTripUpdate(ctx, trips[0], update);
@@ -126,4 +131,91 @@ export async function pickTrip(ctx: Context, buttonId: string, draft: OrderDraft
   }
   await settleOrderKey(update.claveMedicion, [trip.id]);
   await applyTripUpdate(ctx, trip, update);
+}
+
+/**
+ * «El cliente ya contestó», «ya baja», «que lo espere»: el restaurante habló
+ * con su cliente después de que la moto avisó que no contesta (o mientras va
+ * para allá). No es una pregunta ni un pedido: hay que decírselo a la moto.
+ *
+ * `strong`: habla del cliente sin duda. `weak`: «ya sale», «ya salió», que
+ * también es la comida lista; solo cuenta si una moto ya está donde el
+ * cliente. Un mensaje con teléfono o dirección (números largos) es otra cosa.
+ */
+const CUSTOMER_COMING_STRONG = [
+  /\bya (?:me |le |nos )?(?:contesto|contestaron|contesta|respondio|respondieron|responde|atendio|cogio|contestaba)\b/,
+  /\b(?:cliente|clienta)\b.*\b(?:sale|salio|salia|saldra|saliendo|baja|bajo|bajaba|bajando|recibe|contest\w*|respond\w*|afuera|abajo)\b/,
+  /\bya (?:va |viene )?(?:baja|bajo|bajando)\b/,
+  /\bya (?:va|viene) a (?:bajar|salir|recibir)\b/,
+  /\bque (?:lo |la |le )?(?:espere|aguarde)\b/,
+  /\bya (?:hable|hablamos|me comunique|nos comunicamos) con (?:el|la) (?:cliente|clienta|senor|senora)\b/,
+];
+const CUSTOMER_COMING_WEAK = /\bya (?:sale|salio|va saliendo|esta saliendo|viene saliendo)\b/;
+const ABOUT_FOOD = /\b(?:pedido|comida|orden|domi|domicilio|listo|lista|empacad[oa])\b/;
+/** «No contesta», «tampoco sale»: lo contrario. */
+const NEGATED = /\b(?:no|tampoco|ni)\s+(?:me |le |nos |lo |la )?(?:contest|respond|sal|baj|cog|atiend|atendi|recib)\w*/;
+
+export function customerComing(raw: string | null | undefined): "strong" | "weak" | null {
+  if (!raw?.trim() || raw.length > 160) return null;
+  const text = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Un teléfono, una dirección: es un pedido o un dato, no un aviso.
+  if (/\d{3,}/.test(text) || NEGATED.test(text)) return null;
+  if (CUSTOMER_COMING_STRONG.some((p) => p.test(text))) return "strong";
+  if (CUSTOMER_COMING_WEAK.test(text) && !ABOUT_FOOD.test(text)) return "weak";
+  return null;
+}
+
+/** Ya recogido: el cliente le importa a la moto. */
+const WITH_CUSTOMER: TripPhase[] = ["carrying", "at_delivery", "waiting_customer", "undelivered"];
+/** La moto ya está donde el cliente: solo aquí «ya sale» es el cliente. */
+const AT_CUSTOMER: TripPhase[] = ["at_delivery", "waiting_customer", "undelivered"];
+
+/**
+ * Le pasa a la moto que el cliente ya sale. De qué pedido: el citado o
+ * nombrado; si no, el que espera a un cliente que no contesta; si no, el único
+ * que ya va donde el cliente; con varios, se pregunta. Devuelve `false` si no
+ * hay a quién decírselo (el mensaje sigue su camino normal).
+ */
+export async function routeCustomerComing(ctx: Context, text: string, quoted: Trip | null, draft: OrderDraft, at: Date): Promise<boolean> {
+  const strength = customerComing(text);
+  if (!strength) return false;
+  const phases = strength === "strong" ? WITH_CUSTOMER : AT_CUSTOMER;
+  const open = (await openTripsWithPhase(ctx.conversation.id)).filter((r) => r.trip.kind === "delivery" && phases.includes(r.phase));
+  const update: TripUpdate = { desde: at.toISOString(), clienteSale: true };
+  if (quoted) {
+    if (!open.some((r) => r.trip.id === quoted.id)) return false;
+    await applyCustomerComing(ctx, quoted);
+    return true;
+  }
+  const waiting = open.filter((r) => r.phase === "waiting_customer" || r.phase === "undelivered");
+  const candidates = (waiting.length ? waiting : open).map((r) => r.trip);
+  return routeTripUpdate(ctx, update, draft, candidates);
+}
+
+async function applyCustomerComing(ctx: Context, trip: Trip) {
+  const opts = { replyTo: trip.sourceWaMessageId, tripId: trip.id };
+  const result = await notifyCustomerComing(trip.id);
+  if (!result) {
+    // Sin moto todavía: se le deja dicho a la que vaya.
+    await applyTripUpdate(ctx, trip, { desde: new Date().toISOString(), notas: "El cliente ya está pendiente" });
+    return;
+  }
+  const courier = result.courierName?.trim().split(/\s+/)[0] || "el domiciliario";
+  if (result.undelivered) {
+    // Ya se cumplió la espera y la moto va de regreso: si vuelve o no lo decide la central.
+    await updateConversation(ctx.conversation.id, {
+      botPaused: true,
+      escalationReason: `El cliente del ${trip.code} ya contestó, pero ${courier} ya iba de regreso con el pedido. Coordina si vuelve a entregarlo.`,
+      failedAttempts: 0,
+    });
+    await say(ctx.conversation.id, ctx.phone, `${courier} ya iba de regreso con el ${trip.code} porque se cumplió la espera. Le aviso a la central para que lo coordine 🙏`, opts);
+    return;
+  }
+  await say(ctx.conversation.id, ctx.phone, `Listo ✅ Le aviso a ${courier} que el cliente ya sale.`, opts);
 }

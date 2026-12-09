@@ -16,8 +16,11 @@
     "./domain/return-debts": "./src/domain/return-debts.ts",
     "./domain/service-hours": "./src/domain/service-hours.ts",
     "./domain/demand": "./src/domain/demand.ts",
+    "./domain/promise-report": "./src/domain/promise-report.ts",
     "./domain/errand": "./src/domain/errand.ts",
     "./domain/trip-cancel": "./src/domain/trip-cancel.ts",
+    "./domain/week": "./src/domain/week.ts",
+    "./domain/weekly-dues": "./src/domain/weekly-dues.ts",
     "./auth/password": "./src/auth/password.ts",
     "./media": "./src/media/index.ts"
   },

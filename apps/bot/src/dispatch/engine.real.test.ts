@@ -116,10 +116,11 @@ describe("engine real (proceso Python) con el bot y Postgres", { skip }, () => {
       assert.equal(evaluation.status, "decided");
       assert.equal(evaluation.courierId, w.courier.id);
       assert.equal(evaluation.engineVersion, engine.version, "queda la versión del engine que decidió");
-      const response = evaluation.response as { ganador: string; motos: { id: string; elegible: boolean; score: number }[] };
+      const response = evaluation.response as { ganador: string; motos: { id: string; elegible: boolean; motivo: string | null }[] };
       assert.equal(response.ganador, String(w.courier.id));
       assert.equal(response.motos.length, 2, "el engine evaluó a las dos");
-      assert.ok(response.motos.every((m) => m.elegible));
+      // La comida ya está lista: con la de 3 km esperaría ~9 min de más, y queda fuera por eso.
+      assert.equal(response.motos.find((m) => m.id === String(far.id))?.motivo, "comida_espera");
       const [route] = await db.select().from(schema.courierRoutes);
       assert.deepEqual(route.stops, [{ tipo: "R", pedido: trip.id }, { tipo: "C", pedido: trip.id }], "la ruta con el id del pedido (el engine manda `pedido: null` para el nuevo)");
 

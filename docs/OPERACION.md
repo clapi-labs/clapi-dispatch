@@ -23,10 +23,10 @@ docker logs --tail 50 dispatch-bot-1        # registros del bot
 ```
 
 Lo importante:
-- Trabaja en una rama desde `dev` y vuelve con un PR a `dev`. El merge a `dev` construye las imágenes; desplegar aún es manual. Lo que hay por hacer: [`PLAN.md`](PLAN.md).
+- Trabaja en una rama desde `dev` y vuelve con un PR a `dev`. El merge a `dev` construye las imágenes y despliega staging solo. Lo que hay por hacer: [`PLAN.md`](PLAN.md).
 - Los secretos solo viven en `/opt/dispatch/.env`. Nunca en el repo ni en el chat.
 - Para volver atrás, despliega el hash anterior.
-- ¿Sin acceso? Sigue la sección 1: genera tu llave y pásale la `.pub` al administrador.
+- ¿Sin acceso? Sigue [ACCESO-SERVIDOR.md](ACCESO-SERVIDOR.md): genera tu llave y pásale la `.pub` al administrador.
 
 ## Entornos y direcciones
 
@@ -39,22 +39,7 @@ Salud del sistema: `https://bot.staging.dispatch.clapi.solutions/api/health` →
 
 ## 1. Entrar al servidor
 
-### Conseguir acceso (una vez)
-1. Genera tu llave **con contraseña** (la privada nunca sale de tu equipo):
-   ```bash
-   ssh-keygen -t ed25519 -f ~/.ssh/clapi_ed25519 -C "tu_nombre@clapi"
-   cat ~/.ssh/clapi_ed25519.pub
-   ```
-2. Pásale la **pública** (`.pub`) al administrador de infraestructura. Él la agrega a `infra/access/admins.json` y corre `infra/scripts/sync-admins.sh`.
-3. Nunca envíes el archivo sin `.pub`.
-
-### Conectarse
-```bash
-ssh -i ~/.ssh/clapi_ed25519 tu_usuario@staging.dispatch.clapi.solutions
-```
-La primera vez SSH pregunta si confías en la huella del servidor: responde `yes`. Sin terminal interactiva (scripts, `BatchMode`) falla con «Host key verification failed» hasta que la huella esté guardada; se resuelve conectando una vez a mano o con `-o StrictHostKeyChecking=accept-new`.
-
-Solo hay acceso por llave: sin `root` y sin contraseña. Tu usuario está en los grupos `dispatch-admins` y `docker`. Todo vive en `/opt/dispatch`.
+Cómo crear tu llave, pedir acceso y conectarte: [ACCESO-SERVIDOR.md](ACCESO-SERVIDOR.md). Solo hay acceso por llave, sin `root` ni contraseña; todo vive en `/opt/dispatch`. A producción entra solo quien lo necesita.
 
 ### Quitar o dar acceso (administrador de infraestructura)
 Editar `infra/access/admins.json` (usuario → llave pública), commitear y correr:
@@ -66,9 +51,9 @@ Crea las cuentas que falten, actualiza llaves, elimina las que ya no estén y re
 ## 2. Flujo de trabajo y CI
 
 1. Cada tarea en su propia rama desde `dev` actualizado (`feat/…`, `fix/…`, `docs/…`, `chore/…`), con un PR hacia `dev` que otra persona revisa. Commits en español, en el estilo del historial (ver `CLAUDE.md`).
-2. Antes del PR, en tu equipo: `npm run lint`, `npm run typecheck`, `npm test` y `npm run build`. CI todavía no corre en los PR hacia `dev` ([PLAN](PLAN.md) I-4, #77).
+2. Antes del PR, en tu equipo: `npm run lint`, `npm run typecheck`, `npm test` y `npm run build`. CI corre lo mismo en cada PR y `dev` no deja mezclar si falla.
 3. **Push a `dev`** (el merge del PR) → `images.yml` construye y publica las imágenes en GHCR con el hash del commit y, si todas salieron, `deploy-staging.yml` lo despliega a staging solo (sección 3). **Push a `main`**: solo publica las imágenes; **no despliega nada**.
-4. **PR de `dev` hacia `main`** → `ci.yml` corre lint, tipos, build, migraciones y la comprobación de esquema. Debe quedar en verde.
+4. **PR de `dev` hacia `main`** → `ci.yml` corre lo mismo. Debe quedar en verde antes de desplegar a producción (sección 3b).
 5. Cambios de esquema: edita `packages/shared/src/db/schema.ts`, corre `npm run db:generate` y commitea la migración nueva en `packages/shared/drizzle/`. Si falta, el CI falla.
 
 Seguimiento: pestaña *Actions* del repositorio.
@@ -79,6 +64,13 @@ Las `*.integration.test.ts`, las del portal (`apps/portal/src/**/*.test.ts`: ses
 
 ```bash
 docker run -d --rm --name dispatch-test-pg -e POSTGRES_USER=dispatch -e POSTGRES_PASSWORD=test -e POSTGRES_DB=dispatch_test -p 55432:5432 postgres:17-alpine && DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm run db:migrate && TEST_DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm test
+```
+
+**Escenarios automáticos** (#169, `apps/bot/src/escenarios/escenarios.test.ts`): en vez de pedir a mano por WhatsApp en staging, `npm run bot:escenarios` arma restaurantes y motos con su posición y lo que llevan, escribe como el restaurante, confirma y corre el tick con el engine de verdad, contra la misma base de pruebas. Al final imprime un reporte con ✅/❌ por escenario, la conversación de los que fallan y el resumen de las ráfagas de demanda alta (cuántos se confirmaron y se rechazaron, cuántos lleva cada moto, qué tiempos se dijeron y cuántas promesas ya ve vencidas el engine). WhatsApp y Google van simulados; OpenAI también, salvo con `ESCENARIOS_OPENAI=1`, que usa el modelo de verdad (el comando lee `.env.local`, de donde salen la llave y, si está, `TEST_DATABASE_URL`; gasta y puede variar un poco). Corre también en CI con `npm test`. Un escenario nuevo es un `it(...)` más en ese archivo: `restaurant`, `moto` y `carrying` arman el mundo, `chat(r).pide(...)` y `.confirma()` hablan como el restaurante, y `runTick()` despacha. Un problema conocido se marca con `{ todo: "…" }`: sale en el reporte sin tumbar CI. Con `ESCENARIOS_DETALLE=1` el reporte de las ráfagas trae, pedido por pedido, lo que se dijo, lo calculado y lo que quedó al asignar. En las ráfagas el reloj es simulado: pasan los minutos y el engine despacha cada pedido a su hora, sin esperar de verdad.
+
+```bash
+TEST_DATABASE_URL=postgres://dispatch:test@localhost:55432/dispatch_test npm run bot:escenarios
+TEST_DATABASE_URL=… ESCENARIOS_OPENAI=1 npm run bot:escenarios   # con OpenAI de verdad
 ```
 
 `npm run test:integration` corre solo las `*.integration.test.ts`. Sin `TEST_DATABASE_URL` todas se saltan (`npm test` no la necesita). En CI las corre el job `integration` (`npm test` con la base) con `REQUIRE_TEST_DATABASE=1`: si falta la base, fallan en vez de saltarse.
@@ -158,7 +150,7 @@ Servidor `dispatch-prod` (`116.203.152.235`), con la misma estructura que stagin
 
 Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un push. Las imágenes del commit las publica `images.yml` al hacer push a `main`. Volver atrás: el mismo botón con el hash anterior (de `main`); las migraciones no se revierten, igual que en staging.
 
-**Estado verificado de producción (21 de noviembre de 2026, commit `a86cda08`):**
+**Primer despliegue de producción (21 de noviembre de 2026, commit `a86cda08`):**
 - Primer despliegue vía `deploy-prod.yml` (1m27s): los 7 contenedores (`caddy`, `portal`, `bot`, `worker`, `engine`, `osrm`, `postgres`) sanos, consumiendo ~274 MiB en total del CX23 (4 GB).
 - Base limpia con las **77 zonas de servicio** (`service_zones`) importadas desde staging (0 viajes, 0 chats, 0 datos de prueba).
 - **Respaldo nocturno activo:** `/etc/cron.d/dispatch-backup` corre `30 8 * * *` UTC (3:30 a. m. Colombia) + backups de Hetzner (`backups = true`).
@@ -169,7 +161,8 @@ Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un pus
   docker exec dispatch-postgres-1 psql -U dispatch -d dispatch_restore_test -tAc "SELECT count(*) FROM service_zones;"
   docker exec dispatch-postgres-1 psql -U dispatch -d postgres -c "DROP DATABASE dispatch_restore_test;"
   ```
-- **Pendiente en consolas externas antes de abrir operación:** agregar la IP `116.203.152.235` (y opcionalmente IPv6 `2a01:4f8:1c18:68a8::/64`) a la restricción de `GOOGLE_MAPS_API_KEY` en Google Cloud Console, pasar los 2 monitores de HetrixTools → Telegram de staging a producción, y conectar el número real de WhatsApp en Meta (`BOT_ACTIVE=true`).
+- **Verificado el 1 de diciembre:** la llave de Google responde desde la IP de producción (Geocoding, Routes y Places), y los avisos de caída y recuperación de producción llegan al grupo de Telegram.
+- **Falta para abrir operación:** el número oficial de WhatsApp en Meta y `BOT_ACTIVE=true` ([PLAN](PLAN.md), «Para salir a producción»).
 
 ## 4. Secretos y configuración
 
@@ -227,28 +220,41 @@ Cada número debe escribirle «hola» al bot antes de probar: así queda conecta
 
 **Diagnóstico:** `docker logs --tail 50 dispatch-simulator-1`.
 
-**Estado actual (8 de noviembre de 2026):** encendido, con el engine en `auto`. Apagarlo al terminar las pruebas ([PLAN](PLAN.md), «Decisiones y pendientes del dueño»).
+**Estado:** encendido en staging, con el engine en `auto`, mientras los restaurantes prueban. Apagarlo cuando terminen ([PLAN](PLAN.md), «Después de salir»). El número de staging es el de prueba de Meta: solo le escribe a los destinatarios registrados en *API Setup* (máximo 5).
 
 ## 4c. Conectar a un domiciliario al GPS
 
-La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.traccar.org/client/) en el celular del domiciliario, no de WhatsApp. Pasos y por qué: [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Fase 5».
+La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.traccar.org/client/) en el celular del domiciliario, no de WhatsApp. Pasos y por qué: [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «GPS con Traccar».
 
-1. En Flota, en su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador es lo que autoriza a su celular: se le pasa solo a él.
-2. En la misma sección, toca **Enviar por WhatsApp** para mandarle un mensaje listo con su ID y la URL del servidor, cada dato en su línea para copiarlo fácil (requiere que el domiciliario haya escrito en las últimas 24 horas; si no, el portal te pide que primero le escribas «hola»).
-3. En la app [Traccar Client](https://www.traccar.org/client/):
-   - **Device identifier**: el ID generado (ej. `clapi-7`).
-   - **Server URL**: `https://<host del bot>/api/gps` (staging: `https://bot.staging.dispatch.clapi.solutions/api/gps`).
-   - **Location accuracy**: Alta (`high`).
-   - **Interval**: `10` s (reporta cada ~60 s cuando la moto está quieta para ahorrar batería).
-   - **Battery optimization**: Sin restricciones / Desactivada para que siga reportando con pantalla apagada.
-4. Al empezar el turno prende la app (además del «hola» por WhatsApp); al terminar la apaga. Si deja el GPS encendido fuera de turno, en Flota se sigue viendo su señal y en el mapa aparece en gris con borde verde («fuera de turno»).
-5. En Flota → **Mapa**, o en su tarjeta: «En vivo» cuando está en movimiento (ventana 30 s) o «Quieto» si reportó quieto (ventana 3 min por el latido en reposo de Traccar). Sin reporte pasa a «Sin señal» con la hora de su última ubicación, y el algoritmo no la elige hasta que vuelva a reportar.
+1. En Flota, agrégalo con su nombre y su WhatsApp **con el indicativo del país** (57 para Colombia). En su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador (`moto-` y 12 letras y números) es lo que autoriza a su celular: se le pasa solo a él.
+2. Pásale el identificador y la URL del servidor. **Enviar por WhatsApp** (en la misma sección) le manda un mensaje con cada dato en su línea, pero solo funciona si te escribió en las últimas 24 horas. Si no, pásaselos por otro medio para que los copie y pegue: el identificador distingue mayúsculas.
+3. En la app [Traccar Client](https://www.traccar.org/client/), los mismos ajustes para todos:
+
+   | Ajuste | Valor |
+   |---|---|
+   | Device identifier | El identificador generado |
+   | Server URL | `https://<host del bot>/api/gps` (producción: `https://bot.dispatch.clapi.solutions/api/gps`; staging: `https://bot.staging.dispatch.clapi.solutions/api/gps`) |
+   | Location accuracy | High |
+   | Distance | 0 (desactivado) |
+   | Interval | 10 s (viene en 300) |
+   | Stationary heartbeat | 60 s (es el mínimo; no desactivarlo) |
+   | Offline buffering y Wake lock | Activados |
+   | Stop detection | **Desactivado**: activado, deja de reportar con la moto quieta |
+   | Use system location | Desactivado |
+
+   En el celular: ubicación «Permitir todo el tiempo», batería «Sin restricciones» y notificaciones permitidas. Con datos móviles: un WiFi que intercepta las conexiones seguras no deja reportar.
+4. Prende la app y comprueba en Flota que sale **«En vivo»**. La app dice «Upload response 200» aunque el reporte se haya descartado (identificador mal copiado, o más de 100 m de error, común bajo techo): la prueba es verlo en Flota.
+5. Al empezar el turno prende la app y escribe «hola»; al terminar, la apaga y escribe «desactivado». Si deja el GPS encendido fuera de turno, en Flota se ve su señal y en el mapa aparece en gris con borde verde («fuera de turno»).
+
+**Si se configura antes de salir a producción:** que apague la app y no le escriba al bot hasta el día de la salida. La activación (la autorización de datos) solo corre para quien no tiene una ubicación reciente, y la ubicación se borra a las 24 horas sin reportar ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Activación»).
+
+En Flota → **Mapa**, o en su tarjeta: «En vivo» (reportó en movimiento hace menos de 30 s), «Quieto» (reportó quieto hace menos de 3 min) o «Sin señal» con la hora de su última ubicación; sin señal, el algoritmo no la elige hasta que vuelva a reportar.
 
 **Comprobar desde el servidor que llegan reportes:** `docker compose --env-file .env -f compose.yml exec -T postgres psql -U dispatch -d dispatch -c "select name, location_updated_at from couriers where simulated = false and location_updated_at is not null order by 2 desc"`.
 
 **Las posiciones se borran a las 24 horas.** Solo se guarda la última de cada moto; la de una moto que lleva más de un día sin reportar se borra, y a las evaluaciones del algoritmo de más de un día se les quitan las posiciones de las motos. Lo hace el tick cada 10 minutos (`purgeOldPositions`, `packages/shared/src/db/gps-retention.ts`). Las horas de cada servicio (llegó, recogió, entregó) se conservan con el pedido.
 
-**Activación guiada por WhatsApp y video de bienvenida.** Cuando un domiciliario real nuevo (sin activación previa ni señal GPS) escribe su primer «hola», el bot le pide autorización de datos/GPS (Ley 1581 de 2012, guardada en `courier_profiles`), le envía el video guía si ya está cargado junto con sus datos de Traccar Client y un botón **«✅ Listo, verificar»** que comprueba en vivo si ya llegó señal GPS antes de activarlo. Para cargar o reemplazar el video MP4 (H.264 + AAC, máximo **16 MB**; vive en `/data/media/onboarding/domiciliarios.mp4`, fuera de PostgreSQL y a salvo de `purgeOldMedia`):
+**El video de la activación.** Lo que le llega al domiciliario en su primer «hola» está en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Activación». Para cargar o reemplazar el video MP4 (H.264 + AAC, máximo **16 MB**; vive en `/data/media/onboarding/domiciliarios.mp4`, fuera de PostgreSQL y a salvo de `purgeOldMedia`):
 ```bash
 scp deploy/upload-courier-video.sh tu_usuario@IP:/opt/dispatch/upload-courier-video.sh.new
 ssh tu_usuario@IP 'cd /opt/dispatch && sudo install -o root -g docker -m 755 upload-courier-video.sh.new upload-courier-video.sh && rm upload-courier-video.sh.new'
@@ -326,7 +332,7 @@ Mide qué tan bien ubica el bot las direcciones contra puntos verificados en Goo
 
 ## 4f. Fotos de los chats
 
-Las fotos que mandan restaurantes y motorizados se ven en Conversaciones (miniatura en la burbuja y visor con zoom propio). **No se guardan en un servicio externo ni en PostgreSQL**: viven en el disco del mismo servidor, en el volumen Docker `media`. Decisión y números: [CAPACIDAD-CONVERSACIONES.md](CAPACIDAD-CONVERSACIONES.md), sección 3.
+Las fotos que mandan restaurantes y motorizados se ven en Conversaciones (miniatura en la burbuja y visor con zoom propio). **No se guardan en un servicio externo ni en PostgreSQL**: viven en el disco del mismo servidor, en el volumen Docker `media`. Decisión y números: [CAPACIDAD.md](CAPACIDAD.md), sección 3.
 
 **Cómo funciona**
 1. Llega la foto: el bot la baja de Meta (tope de 5 MB de entrada), comprueba que de verdad sea una imagen JPEG, PNG o WebP, la achica a 1.200 px de lado mayor y la guarda en WebP con calidad ~70 (suele quedar en 40–120 kB, sin ubicación ni datos de la cámara). Se procesan de a 2 a la vez (`MEDIA_CONCURRENCY`); las demás esperan su turno. El bot tiene `mem_limit: 768m` por esto.
@@ -354,10 +360,10 @@ docker compose logs bot | grep -E "fotos borradas|\[media\]"  # limpiezas y foto
 ```
 
 **Ojo con**
-- **Las fotos no entran en el backup de la base** (I-1): son a propósito efímeras (30 días) y no son lo único que hay del pedido. Un servidor perdido pierde las fotos de ese mes. Si algún día hay que respaldarlas, se copia el volumen aparte (`docker run --rm -v dispatch_media:/data -v "$PWD":/out alpine tar czf /out/media.tgz -C /data .`).
+- **Las fotos no entran en el respaldo de la base**: son a propósito efímeras (30 días) y no son lo único que hay del pedido. Un servidor perdido pierde las fotos de ese mes. Si algún día hay que respaldarlas, se copia el volumen aparte (`docker run --rm -v dispatch_media:/data -v "$PWD":/out alpine tar czf /out/media.tgz -C /data .`).
 - Si una foto no se puede bajar, pesa de más o no es una imagen, el mensaje queda solo con `[Imagen]` y el bot sigue (queda `[media] imagen descartada` o `no se pudo guardar` en el log).
 - Si el disco llega al 75 % por otra causa (Postgres, imágenes de Docker), la limpieza va a vaciar las fotos para compensar. Es lo esperado, pero es la señal de que hay que mirar qué más ocupa disco.
-- Solo imágenes por ahora: los PDF y otros documentos siguen sin guardarse (`PLAN.md`, C-3).
+- Solo imágenes: los PDF y otros documentos no se guardan ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
 ## 5. Usuarios del portal
 
@@ -367,8 +373,6 @@ cd /opt/dispatch
 ./create-user.sh correo@dominio.com "Nombre"
 ```
 Pide la contraseña oculta (mínimo 10 caracteres). Repetirlo con el mismo correo **cambia la contraseña**. Sin terminal interactiva se puede pasar con `USER_PASSWORD=... ./create-user.sh ...`, pero queda en el historial del shell: evítalo.
-
-> El usuario de pruebas `express@cali.test` tiene contraseña débil. Cambiarla o borrarlo antes de usar datos reales.
 
 Cada inicio de sesión queda en `portal_sessions`: 12 horas en el navegador y 30 días en el portal instalado en un celular. Para cerrar una sola (por ejemplo, la de un celular perdido), en el portal: insignia › **Alertas al celular** › **Sesiones abiertas** › **Cerrar**. Desactivar un usuario (`users.active = false`) cierra todas las suyas; cambiar `SESSION_SECRET` las cierra todas. Las alertas al celular y sus instrucciones: [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md), «Alertas al celular».
 
@@ -393,7 +397,7 @@ curl -s https://bot.staging.dispatch.clapi.solutions/api/health
 | No llegan las alertas al celular | En ese celular, **Alertas al celular** dice si están activas o bloqueadas, y **Enviar una de prueba** las prueba. En los registros del bot y del portal, `[alertas]` dice qué rechazó el servicio de notificaciones |
 | Con el interruptor de km por calle encendido, los viajes salen con `route_source = calle` | Google Routes no responde: ¿Routes API habilitada en la llave? `docker logs dispatch-bot-1 2>&1 \| grep 'Google Routes'`. Se cotiza con OSRM, sin afectar los pedidos |
 | Con el interruptor de km por calle encendido, los viajes salen con `route_source = linea_recta` | OSRM no responde: `docker ps` (¿`dispatch-osrm-1` healthy?) y `docker logs dispatch-bot-1 2>&1 \| grep '\[calles\]'`. Mientras tanto se cotiza en línea recta × 1,3, sin afectar los pedidos |
-| Un chat de prueba quedó con un pedido a medio armar que se mezcla con los nuevos | El borrador no vence ni se cancela todavía ([PLAN](PLAN.md) B-1). Se limpia a mano, abajo |
+| Un chat de prueba quedó trabado con un pedido a medio armar | El borrador vence solo a la hora sin mensajes, y «ya no» lo borra. Si hace falta antes, se limpia a mano, abajo |
 
 **Limpiar un chat de prueba** (solo staging): borra el pedido a medio armar y devuelve el chat al bot; los mensajes quedan.
 ```bash
@@ -405,7 +409,7 @@ docker exec dispatch-postgres-1 psql -U dispatch -d dispatch -c \
 
 Un servicio **externo** (HetrixTools) revisa el sistema cada minuto desde varios lugares fuera del servidor (si el servidor se cae, no puede avisar él mismo) y avisa a un **grupo de Telegram de la empresa** cuando algo falla y cuando se recupera. Issue #51.
 
-**Qué se vigila** (staging hoy; producción con los mismos pasos cuando exista):
+**Qué se vigila** (los mismos dos monitores en staging y en producción, cada uno con su dirección):
 
 | Monitor | Dirección | Falla si |
 |---|---|---|
@@ -467,7 +471,7 @@ Al terminar cada prueba: `docker start …` y comprobar el aviso de recuperació
 
 Lo borrado queda en el log del bot: `[tick] retención: …`. Postgres reutiliza el espacio de lo borrado, pero no lo devuelve al disco: si se necesita liberar de verdad, `VACUUM FULL` sobre la tabla (la bloquea mientras corre; hacerlo fuera de horario).
 
-**Respaldos.** `deploy/backup-db.sh` cada noche por cron, con 7 días de respaldos; cómo instalarlo y restaurar: `deploy/README.md`, «Respaldo de la base». En producción, además, activar los backups de Hetzner (`backups = true`).
+**Respaldos.** `deploy/backup-db.sh` cada noche por cron, con 7 días de respaldos; cómo instalarlo y restaurar: `deploy/README.md`, «Respaldo de la base». En producción, además, los backups de Hetzner (`backups = true`) y el simulacro de restauración de la sección 3b.
 
 ## 7. Infraestructura (solo el administrador)
 
@@ -480,4 +484,4 @@ tofu apply       # aplica (pide confirmación)
 ```
 - `terraform.tfstate` no se sube al repo ni se pierde: sin él, OpenTofu no reconoce los recursos. Guardar una copia aparte.
 - `cloud-init` solo corre en el primer arranque; cambiarlo no modifica un servidor existente.
-- Alta de servidor nuevo (p. ej. prod): copiar `infra/staging` a `infra/prod`, ajustar valores, `tofu apply`, apuntar el DNS, luego seguir `deploy/README.md` (crear `.env` y primer despliegue).
+- Alta de un servidor nuevo: copiar `infra/staging` a otra carpeta, ajustar valores, `tofu apply`, apuntar el DNS, luego seguir `deploy/README.md` (crear `.env` y primer despliegue). Así se creó `infra/prod`.

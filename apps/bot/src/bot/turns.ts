@@ -1,3 +1,4 @@
+import { PIN_ADDRESS } from "@dispatch/shared";
 import type { schema } from "@dispatch/shared/db";
 
 import type { IncomingMessage, TurnButton, TurnPin } from "@/services/whatsapp/types";
@@ -44,7 +45,7 @@ export function mergeTurns(rows: Row[], from: Sender, separateButton: (buttonId:
 
 /** La dirección con que se guarda la entrega de un pin. */
 export function pinAddress(pin: Pick<TurnPin, "label">) {
-  return pin.label ?? "Ubicación enviada por WhatsApp";
+  return pin.label ?? PIN_ADDRESS;
 }
 
 /** Cómo lee el modelo un pin que llegó en medio del texto. */

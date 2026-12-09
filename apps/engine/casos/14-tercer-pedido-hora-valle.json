@@ -1,6 +1,6 @@
 {
-  "nombre": "Hora valle: la misma situación, máximo 2 pedidos",
-  "descripcion": "Idéntico al caso 13 en hora valle. Aquí el límite es 2 pedidos por moto, así que Ana queda excluida. OJO: el límite de hora valle es un supuesto, falta confirmarlo con el cliente.",
+  "nombre": "Hora valle: la misma situación, gana la equidad",
+  "descripcion": "Idéntico al caso 13 en hora valle. Con el tope en 5, Ana ya no queda fuera por cupo, pero en valle la equidad pesa 60 % y Ana va cargada: gana Beto, libre y a tiempo.",
   "config": {
     "modo": "valle"
   },
@@ -78,7 +78,7 @@
     {
       "pedido": 1,
       "moto": "Beto",
-      "por": "Ana tiene la capacidad completa en hora valle (2); Beto es la libre más cercana"
+      "por": "Ana puede llevarlo, pero en valle pesa más la equidad y Beto está libre y llega a tiempo"
     }
   ]
 }

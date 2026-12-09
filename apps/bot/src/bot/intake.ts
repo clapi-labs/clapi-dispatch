@@ -1,9 +1,9 @@
-import { ESCALATION_MESSAGE, TAKEOVER_REASON, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
 
-import { remindWaitingForCentral } from "@/bot/advisor";
+import { remindWaitingForCentral, withdrawAdvisorQuery } from "@/bot/advisor";
 import { findCourier, findRemovedCourier, handleCourier } from "@/bot/courier";
 import { isBareThanks } from "@/bot/greeting";
 import { say } from "@/bot/messaging";
@@ -175,7 +175,17 @@ export async function handleIncoming(incoming: IncomingMessage) {
     // está hablando con él: el bot no se mete.
     const intervened = conversation.escalationReason === TAKEOVER_REASON;
     await meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, async () => {
-      if (!intervened && (await findRestaurantByPhone(message.phone))) await remindWaitingForCentral(conversation.id, message.phone, said);
+      if (!intervened && (await findRestaurantByPhone(message.phone))) {
+        // «Ya no va», «mejor no»: desiste del pedido que la central revisa. Se
+        // retira la consulta y el chat queda libre para el siguiente pedido (2/12:
+        // la central seguía revisando una dirección que el restaurante ya no quería).
+        if (said && looksLikeDropDraft(said) && (await withdrawAdvisorQuery(conversation.id))) {
+          await markHandled(conversation.id, messageId);
+          await say(conversation.id, message.phone, DRAFT_DROPPED_TEXT);
+          return;
+        }
+        await remindWaitingForCentral(conversation.id, message.phone, said);
+      }
     });
     return;
   }
@@ -281,4 +291,47 @@ async function claimPending(conversation: Conversation, throughId: number) {
       ),
     )
     .orderBy(asc(schema.messages.id));
+}
+
+/** Lo que trae un pedido nuevo o lo cambia: una foto, un pin, una dirección o un «ya no va». */
+function bringsNews(rows: { text: string; incoming: schema.IncomingPayload | null }[]): boolean {
+  return rows.some((r) => {
+    const p = r.incoming ?? { kind: "text" as const, text: r.text };
+    if (p.kind === "image" || p.kind === "location") return true;
+    if (p.kind !== "text") return false;
+    return looksLikeDropDraft(p.text) || (/\d/.test(p.text) && /#|\b(?:calle|cl|cll|carrera|cra|cr|kr|av|avenida|diagonal|transversal|conjunto|unidad|torre)\b/i.test(p.text));
+  });
+}
+
+/**
+ * La central respondió una consulta y el chat volvió al bot: lo que el
+ * restaurante escribió mientras esperaba (otra foto, «ya no va») se atiende de
+ * una vez, sin esperar a que vuelva a escribir (3/12: los pedidos de la cola
+ * quedaban quietos). Si la central dijo que no encuentra la dirección, solo si
+ * lo pendiente trae algo nuevo: un «hola» o «20 minutos» no necesita otra respuesta.
+ */
+export async function resumePending(conversationId: number, { onlyNews = false } = {}) {
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  if (!conversation || conversation.botPaused) return;
+  const [row] = await db
+    .select({ last: max(schema.messages.id) })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant")));
+  const last = row?.last;
+  if (!last || (conversation.processedThroughMessageId ?? 0) >= last) return;
+  if (onlyNews) {
+    const waiting = await db
+      .select({ text: schema.messages.text, incoming: schema.messages.incoming })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), gt(schema.messages.id, conversation.processedThroughMessageId ?? 0)));
+    if (!bringsNews(waiting)) return;
+  }
+  const pending = recentOnly(await claimPending(conversation, last));
+  const sender = { phone: conversation.phone, profileName: conversation.displayName };
+  for (const turn of mergeTurns(pending, sender, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
+    const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+    if (!fresh || fresh.botPaused) return;
+    const restaurant = await findRestaurantByPhone(conversation.phone);
+    await handleRestaurant({ conversation: fresh, message: turn, restaurant });
+  }
 }
