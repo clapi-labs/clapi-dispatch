@@ -162,7 +162,7 @@ Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un pus
   docker exec dispatch-postgres-1 psql -U dispatch -d postgres -c "DROP DATABASE dispatch_restore_test;"
   ```
 - **Verificado el 1 de diciembre:** la llave de Google responde desde la IP de producción (Geocoding, Routes y Places), y los avisos de caída y recuperación de producción llegan al grupo de Telegram.
-- **Falta para abrir operación:** el número oficial de WhatsApp en Meta y `BOT_ACTIVE=true` ([PLAN](PLAN.md), «Para salir a producción»).
+- **9 de diciembre:** `dev` pasó a `main` (#173, `9298e3e`). Se copió de staging la configuración real (tarifas, reglas de precio, zonas, restaurantes, km por calle) con el engine en `manual`, se subió el video de activación, se conectó el número oficial con la app de Meta publicada y se prendió el bot (`BOT_ACTIVE=true`). Una prueba de punta a punta funcionó y sus datos se borraron. Lo que falta para el piloto: [PLAN](PLAN.md), «Para salir a producción».
 
 ## 4. Secretos y configuración
 
