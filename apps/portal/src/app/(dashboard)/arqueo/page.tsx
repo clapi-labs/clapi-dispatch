@@ -267,6 +267,12 @@ export default function ArqueoPage() {
                 {row.adjustments?.length ? <span className="block text-[11px] text-ink-3 tabular-nums">{formatCOP(row.agencyShare)} del {rate}</span> : null}
               </span>
             </div>
+            {/* Escritorio: en su columna, antes de la fila de ajustes que ocupa todo el ancho. */}
+            {showDues && (
+              <span className="hidden justify-end md:flex">
+                <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
+              </span>
+            )}
             {/* Semana: los ajustes de la central sobre lo que debe, y agregar otro. */}
             {isWeek && row.courierId > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5 md:col-span-full md:mt-0">
@@ -283,11 +289,6 @@ export default function ArqueoPage() {
                   + Ajuste
                 </button>
               </div>
-            )}
-            {showDues && (
-              <span className="hidden justify-end md:flex">
-                <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
-              </span>
             )}
           </div>
         ))}
