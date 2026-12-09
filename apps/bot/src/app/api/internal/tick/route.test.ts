@@ -195,7 +195,7 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
       assert.ok((await heartbeat.lastWorkerTick())!.getTime() > first.getTime(), "cada vuelta lo actualiza");
     });
 
-    it("en la misma vuelta: recuerda lo que falta marcar y cierra la espera al cliente", async () => {
+    it("en la misma vuelta: recuerda lo que falta marcar, y la espera al cliente la decide la central", async () => {
       const w = await world({ courier: liveCourier() });
       const slow = await assignedTrip(w);
       await setAssignment(slow.trip.id, { assignedAt: minutesAgo(4) });
@@ -206,8 +206,9 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
       const body = await run();
       assert.deepEqual(body.reminded, [slow.trip.id]);
       assert.match(sentTo(w.courier.phone).map((m) => plain(m.text)).join(" | "), /¿ya vas por el pedido/);
-      assert.ok((await getAssignment(waiting.trip.id)).undeliveredAt, "se venció la espera al cliente");
-      assert.match(sentTo(w.restaurantConversation.phone).map((m) => plain(m.text)).join(" | "), /el cliente no contestó en 10 minutos/);
+      // Ya no hay espera automática: el pedido sigue con la moto y al restaurante no se le escribe.
+      assert.equal((await getAssignment(waiting.trip.id)).undeliveredAt, null);
+      assert.equal(sentTo(w.restaurantConversation.phone).length, 0);
     });
 
     it("en modo manual no asigna, pero lo demás sigue corriendo", async () => {

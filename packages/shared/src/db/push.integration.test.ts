@@ -180,6 +180,14 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual(await run(), []);
     });
 
+    it("cliente que no contesta: rojo apenas el domiciliario lo reporta (lo resuelve la central)", async () => {
+      const c = await courier();
+      const t = await trip(c, { assignedAt: ago(15), seenAt: ago(14), pickedUpAt: ago(8), customerWaitAt: ago(1) });
+      const alerts = await run();
+      assert.deepEqual(alerts.map((a) => [a.severity, a.url]), [["critical", `/viajes#pedido=${t.id}`]]);
+      assert.match(alerts[0].title, /^🚨 Cliente no contesta/);
+    });
+
     it("una moto en pausa en Flota es una emergencia", async () => {
       const c = await courier("paused");
       const alerts = await run();
@@ -198,14 +206,6 @@ describe("alertas al celular (Postgres)", { skip }, () => {
   });
 
   describe("🟠 naranja: requiere atención", () => {
-    it("cliente que no contesta: avisa apenas el domiciliario lo reporta", async () => {
-      const c = await courier();
-      const t = await trip(c, { assignedAt: ago(15), seenAt: ago(14), pickedUpAt: ago(8), customerWaitAt: ago(1) });
-      const alerts = await run();
-      assert.deepEqual(alerts.map((a) => [a.severity, a.url]), [["attention", `/viajes#pedido=${t.id}`]]);
-      assert.match(alerts[0].title, /^⚠️ Cliente no contesta/);
-    });
-
     it("el chat de un restaurante que pide ayuda es naranja", async () => {
       await chat("573001112233", { reason: "El restaurante dio datos confusos o pidió hablar con una persona." });
       const alerts = await run();

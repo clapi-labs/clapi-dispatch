@@ -21,9 +21,22 @@ describe("chargesOnCancel", () => {
 describe("textos de la cancelación", () => {
   it("a la moto, según si ya tenía el pedido", () => {
     assert.equal(courierCancelledText({ code: "A-57", errand: false, pickedUp: false }), "❌ Cancelaron el A-57: ya no lo llevas, no vayas a recogerlo 🙏");
-    // Con el pedido en la mano: lo devuelve, y le dice si cobra y cuánto.
-    assert.match(courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: 6000 }), /^❌ Cancelaron el A-57\. Devuélvele el pedido al restaurante y cóbrale el domicilio: \$\s?6\.000 🙏$/);
-    assert.equal(courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: null }), "❌ Cancelaron el A-57. Devuélvele el pedido al restaurante 🙏 Este domicilio no se cobra.");
+    // Con el pedido en la mano: lo devuelve apenas pueda, le dice si cobra y cuánto, y que lo marque.
+    assert.match(
+      courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: 6000, restaurant: "Donde Lucho" }),
+      /^❌ \*Cancelaron el A-57\*\.\n\n📦 Devuelve el pedido en Donde Lucho apenas puedas y cobra el domicilio: \$\s?6\.000\. Cuando lo entregues, toca «Ya lo devolví» 👇$/,
+    );
+    assert.equal(
+      courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: null }),
+      "❌ *Cancelaron el A-57*.\n\n📦 Devuelve el pedido al restaurante apenas puedas. Este domicilio no se cobra. Cuando lo entregues, toca «Ya lo devolví» 👇",
+    );
+    // El cliente no lo recibió y se llevó el datáfono: el motivo y los dos regresos.
+    assert.match(
+      courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: null, reason: "El cliente no recibió el pedido", datafono: true }),
+      /^❌ \*Cancelaron el A-57\*: el cliente no recibió el pedido\.\n\n📦 Devuelve el pedido y el datáfono al restaurante/,
+    );
+    // Un motivo interno no se le dice.
+    assert.doesNotMatch(courierCancelledText({ code: "A-57", errand: false, pickedUp: true, reason: "Pedido duplicado o de prueba" }), /duplicado/);
     assert.equal(courierCancelledText({ code: "A-15", errand: true, pickedUp: false }), "❌ Cancelaron el encargo A-15: ya no lo hagas 🙏");
   });
 
@@ -34,5 +47,13 @@ describe("textos de la cancelación", () => {
       plain(restaurantCancelledText({ code: "A-57", errand: false, charged: 8_000 })),
       "❌ Tu pedido A-57 quedó cancelado. Como el domiciliario ya había salido, se cobra el domicilio: $ 8.000.",
     );
+  });
+
+  it("al restaurante, el motivo si es de su cliente", () => {
+    assert.equal(
+      restaurantCancelledText({ code: "A-57", errand: false, charged: null, reason: "El cliente no recibió el pedido" }),
+      "❌ Tu pedido A-57 quedó cancelado. Motivo: el cliente no recibió el pedido.",
+    );
+    assert.equal(restaurantCancelledText({ code: "A-57", errand: false, charged: null, reason: "Accidente o novedad de la moto" }), "❌ Tu pedido A-57 quedó cancelado.");
   });
 });

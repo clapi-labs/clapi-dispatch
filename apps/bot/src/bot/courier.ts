@@ -27,14 +27,14 @@ import type { IncomingMessage } from "@/services/whatsapp/types";
 export type Courier = typeof schema.couriers.$inferSelect;
 
 /** Solo con `testNumber` (el simulador encendido): el saludo de un número de prueba al conectarse. */
+const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
+
 /** Al desconectarse: que apague el GPS, y cómo volver. */
 const DISCONNECTED_TEXT = "Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.";
 
 /** Quiere conectarse pero su celular no está mandando la ubicación. */
 const NO_GPS_TEXT =
   "📍 Para conectarte necesito tu ubicación: prende Traccar Client (el interruptor arriba) y, cuando esté prendido, vuelve a escribir *activo*.";
-
-const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
 
 /** Los últimos 10 dígitos: un motorizado guardado como "3001234567" y el
  *  wa_id "573001234567" de WhatsApp son la misma persona. */
@@ -400,8 +400,9 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       return;
     }
     // Sin ubicación no se le puede asignar nada: que prenda Traccar antes de
-    // quedar disponible. El número de prueba del simulador no lleva GPS.
-    if (!testNumber && !isGpsConnectedForOnboarding(courier)) {
+    // quedar disponible. El número de prueba y las motos del simulador no
+    // llevan Traccar.
+    if (!testNumber && !courier.simulated && !isGpsConnectedForOnboarding(courier)) {
       await say(conversation.id, message.phone, NO_GPS_TEXT);
       return;
     }

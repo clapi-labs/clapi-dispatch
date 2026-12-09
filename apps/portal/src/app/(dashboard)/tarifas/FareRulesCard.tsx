@@ -108,7 +108,6 @@ export function FareRulesCard({ zones }: { zones: { id: number; name: string }[]
       })
       .catch(() => setError("No se pudieron leer las reglas. Recarga la página."));
     // Solo al abrir la página.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Los inactivos solo salen si ya están en la regla que se edita.

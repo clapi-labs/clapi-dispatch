@@ -151,7 +151,7 @@ describe("courier-onboarding: flujo completo por WhatsApp (Postgres)", { skip: i
   const write = (w: World, text: string) => act(w, textFrom(w.courier.phone, text));
   const tap = (w: World, id: string) => act(w, buttonFrom(w.courier.phone, id));
 
-  it("flujo feliz completo: primer «hola» → aceptar Ley 1581 → video + Traccar → sin señal falla → con GPS activa y luego «hola» conecta normal", async () => {
+  it("flujo feliz completo: primer «hola» → aceptar Ley 1581 → video + Traccar → sin señal falla → con GPS activa y luego «activo» conecta solo con Traccar prendido", async () => {
     const videoFile = path.join(tempDir, "onboarding", "domiciliarios.mp4");
     const { mkdirSync } = await import("node:fs");
     mkdirSync(path.dirname(videoFile), { recursive: true });
@@ -210,16 +210,24 @@ describe("courier-onboarding: flujo completo por WhatsApp (Postgres)", { skip: i
     assert.equal(step4.length, 1);
     assert.match(plain(step4[0].text), /Ya recibimos tu ubicación en vivo y tu cuenta quedó activa/);
 
-    // 5. Al día siguiente se desconecta y vuelve a escribir «hola»: conecta directo sin repetir onboarding.
+    // 5. Al día siguiente se desconecta. Sin Traccar prendido, «activo» no lo
+    // conecta; con Traccar reportando, conecta directo sin repetir la activación.
     await db
       .update(schema.couriers)
       .set({ status: "offline", locationUpdatedAt: null })
       .where(eq(schema.couriers.id, w.courier.id));
     outbox.length = 0;
     classifier.next({ tipo: "otro" });
-    await write(w, "hola");
+    await write(w, "activo");
+    assert.equal((await getCourier(w.courier.id)).status, "offline");
+    assert.match(plain(sentTo(w.courier.phone)[0].text), /^📍 Para conectarte necesito tu ubicación/);
+
+    await db.update(schema.couriers).set({ locationUpdatedAt: minutesAgo(1) }).where(eq(schema.couriers.id, w.courier.id));
+    outbox.length = 0;
+    classifier.next({ tipo: "otro" });
+    await write(w, "activo");
     assert.equal((await getCourier(w.courier.id)).status, "available");
-    assert.match(plain(sentTo(w.courier.phone)[0].text), /^👋 Pedro, quedaste conectado\./);
+    assert.match(plain(sentTo(w.courier.phone)[0].text), /^👋 Pedro, quedaste conectado ✅/);
   });
 
   it("reutiliza el media_id cacheado del video para el segundo domiciliario y solo lo resube si cambia el MP4", async () => {

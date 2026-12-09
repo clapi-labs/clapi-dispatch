@@ -1,5 +1,6 @@
 import { ERRAND_REASON_PREFIX, isErrandReason } from "./errand";
 import { isRemovedCourierReason, REMOVED_COURIER_REASON_PREFIX } from "./fleet-removal";
+import type { ReturnDebtReason } from "./return-debts";
 
 /**
  * Alertas al celular (docs/INTERVENCION-MANUAL.md, «Alertas al celular»): el
@@ -267,12 +268,12 @@ export function datafonoLateMessage(debt: { id: number; courierName: string; res
 export function debtClaimMessage(claim: {
   id: number;
   restaurant: string;
-  reason: "datafono" | "plata" | null;
+  reason: ReturnDebtReason | null;
   closing: boolean;
   why: string;
   at: Date;
 }): PushMessage {
-  const what = claim.reason === "datafono" ? "datáfono" : claim.reason === "plata" ? "plata" : "pendiente";
+  const what = claim.reason === "datafono" ? "datáfono" : claim.reason === "plata" ? "plata" : claim.reason === "pedido" ? "pedido" : "pendiente";
   return {
     severity: "attention",
     title: `${SEVERITY_PREFIX.attention} Reclamo de ${what} · ${claim.restaurant}${claim.closing ? " (cierra)" : ""}`,

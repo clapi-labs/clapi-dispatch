@@ -163,11 +163,11 @@ before(async () => {
 // ---------------------------------------------------------------------------
 
 const PHONE = "573001112233";
-/** 3 p. m. en Cali (UTC−5): dentro del horario de 10:00 a 23:30. */
+/** 15:00 en Cali (UTC−5): dentro del horario de 10:00 a 23:30. */
 const OPEN_AT = Date.parse("2026-11-10T20:00:00Z");
-/** 3 a. m. en Cali: fuera de horario. */
+/** 03:00 en Cali: fuera de horario. */
 const CLOSED_AT = Date.parse("2026-11-11T08:00:00Z");
-/** 7 a. m. en Cali: ya es de mañana, pero todavía no abren (10:00). */
+/** 07:00 en Cali: ya es de mañana, pero todavía no abren (10:00). */
 const MORNING_AT = Date.parse("2026-11-11T12:00:00Z");
 
 const delivery = (over: Partial<Fields> = {}): Fields => ({
@@ -1640,7 +1640,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         { lat: 3.47, lng: -76.55 },
       ];
       const INSIDE = { lat: 3.45, lng: -76.53 };
-      /** Las 3:00 p. m. en Cali, como el reloj de estas pruebas. */
+      /** Las 15:00 en Cali, como el reloj de estas pruebas. */
       const at = (h: number, m: number) => new Date(Date.UTC(2026, 10, 10, h + 5, m));
 
       it("la zona está cerrada a esa hora: le dice el horario, no la toma y no escala", async () => {
@@ -1650,7 +1650,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         await assertNotEscalated(c);
-        assert.equal(c.reply, "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 6:00 a. m. a 2:00 p. m.");
+        assert.equal(c.reply, "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 06:00 a 14:00.");
         assert.equal(await c.draft(), null);
         assert.equal((await allTrips()).length, 0);
       });
@@ -1663,7 +1663,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
         await c.press(order.CONFIRM_BUTTON_ID, { at: at(15, 10) });
-        assert.match(c.reply, /A Pance llegamos de 6:00 a\. m\. a 3:05 p\. m\./);
+        assert.match(c.reply, /A Pance llegamos de 06:00 a 15:05\./);
         assert.equal((await allTrips()).length, 0);
       });
 
@@ -1674,7 +1674,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Pance" });
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
-        assert.match(c.reply, /A Cali llegamos de 6:00 a\. m\. a 2:00 p\. m\./);
+        assert.match(c.reply, /A Cali llegamos de 06:00 a 14:00\./);
       });
     });
 
@@ -1934,7 +1934,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.ok(await c.draft());
         await c.say("pedido", understood([complete()]), { at: new Date(CLOSED_AT) });
         assert.match(c.reply, /A esta hora ya no recibimos servicios/);
-        assert.match(c.reply, /Te esperamos mañana desde las 10:00 a\. m\./, "de madrugada se espera para el día siguiente");
+        assert.match(c.reply, /Te esperamos mañana desde las 10:00\./, "de madrugada se espera para el día siguiente");
         await assertNotEscalated(c);
         const row = await c.conversation();
         assert.equal(row.draft, null, "se descarta lo que estaba a medio armar");
@@ -1947,7 +1947,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: new Date(MORNING_AT) });
-        assert.match(c.reply, /Te esperamos hoy desde las 10:00 a\. m\./);
+        assert.match(c.reply, /Te esperamos hoy desde las 10:00\./);
         await assertNotEscalated(c);
       });
 
