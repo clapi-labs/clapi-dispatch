@@ -23,6 +23,7 @@ export * from "./system-health";
 export * from "./push";
 export * from "./return-debts";
 export * from "./demand";
+export * from "./promise-report";
 export * from "./courier-route";
 export * from "./courier-onboarding";
 export * from "./weekly-dues";

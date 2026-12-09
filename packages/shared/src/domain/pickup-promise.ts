@@ -1,0 +1,59 @@
+/**
+ * En cuánto llega el domiciliario, dicho al restaurante antes de confirmar
+ * (#160, docs/BOT.md, «Flujo básico», punto 4). Sale de simular el pedido
+ * en el engine sin asignarlo: cuándo llegaría al restaurante la moto que lo
+ * ganaría, con lo que ya lleva cada una.
+ *
+ * Se dice siempre por rangos y redondeado hacia arriba: el restaurante
+ * recibe un tope, no un cálculo. «Máximo 10» solo cuando estamos muy seguros.
+ */
+
+/** Pasado esto ninguna moto llega a tiempo y el pedido no se recibe. */
+export const MAX_PICKUP_MIN = 40;
+
+/** «Máximo 10 minutos» solo si el cálculo da esto o menos, con la moto libre y
+ *  su GPS al día: queda margen para lo que el cálculo no ve. */
+export const SURE_PICKUP_MIN = 7;
+
+/** Hasta aquí se dice «10 - 15 minutos». */
+export const STANDARD_PICKUP_MIN = 15;
+
+/** «Vuelve a escribir en X min», acotado a esto. */
+export const RETRY_MIN = 10;
+export const RETRY_MAX = 20;
+
+export type PickupPromise =
+  /** Llega a tiempo. `minutes` es el tope que se le dice (10, 15, 20… 40) o,
+   *  con `food`, cuándo estará lista la comida: la moto llega para entonces. */
+  | { kind: "ok"; minutes: number; food: boolean }
+  /** Ninguna moto llega en `MAX_PICKUP_MIN`: no se recibe, y debería bajar en `retryMin`. */
+  | { kind: "full"; retryMin: number };
+
+const ceil5 = (n: number) => Math.ceil(n / 5) * 5;
+
+/**
+ * El rango que se le dice al restaurante.
+ * - `arrivalMin`: minutos hasta que la mejor moto llega al restaurante.
+ * - `free`: esa moto no lleva nada y tiene GPS al día.
+ * - `readyInMin`: minutos hasta que la comida esté lista (0 si ya lo está).
+ */
+export function pickupPromise({ arrivalMin, free, readyInMin }: { arrivalMin: number; free: boolean; readyInMin: number }): PickupPromise {
+  if (arrivalMin > MAX_PICKUP_MIN) {
+    // Un pedido que entre en X min espera lo mismo menos X: la moto sigue su ruta igual.
+    return { kind: "full", retryMin: Math.min(RETRY_MAX, Math.max(RETRY_MIN, ceil5(arrivalMin - MAX_PICKUP_MIN))) };
+  }
+  const ready = Math.max(0, Math.ceil(readyInMin));
+  // La comida tarda más que la moto: llega para cuando esté lista. No es una demora nuestra.
+  if (ready > STANDARD_PICKUP_MIN && ready >= arrivalMin) return { kind: "ok", minutes: ready, food: true };
+  const t = Math.max(arrivalMin, ready);
+  if (t <= SURE_PICKUP_MIN && free) return { kind: "ok", minutes: 10, food: false };
+  if (t <= STANDARD_PICKUP_MIN) return { kind: "ok", minutes: STANDARD_PICKUP_MIN, food: false };
+  return { kind: "ok", minutes: ceil5(t), food: false };
+}
+
+/** Si el tiempo nuevo es peor que el que se le mostró: hay que decírselo antes de confirmar. */
+export function promiseGotWorse(shown: PickupPromise, now: PickupPromise): boolean {
+  if (now.kind === "full") return true;
+  if (shown.kind === "full") return false;
+  return now.minutes > shown.minutes;
+}

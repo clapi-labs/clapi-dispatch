@@ -11,6 +11,7 @@
  * cotización y confirmación, y cada una termina en su propio viaje.
  */
 
+import type { PickupPromise } from "./pickup-promise";
 import { normalizeName } from "./restaurant-identity";
 
 /** `datafono`: el cliente paga con tarjeta al recibir, y el domiciliario
@@ -184,6 +185,9 @@ export type OrderDraft = {
    *  (`summaryOf` en el bot). Confirmar pide la moto solo si sigue igual: si
    *  algo cambió, se le vuelve a mostrar. */
   resumenMostrado?: string | null;
+  /** El tiempo que se le mostró con el resumen (#160). Al confirmar se calcula
+   *  otra vez: si empeoró, se le dice antes de crear el pedido. */
+  tiempoMostrado?: PickupPromise | null;
   /** El restaurante solo preguntó el precio («¿cuánto a Pance?»): se le
    *  respondió sin pedirle que confirme. Pasa a pedido cuando decide
    *  mandarlo («dale», los datos del cliente, el tiempo). */
