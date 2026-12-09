@@ -43,11 +43,11 @@ export function duesStatus(week: string, paid: boolean, now: Date): DuesStatus {
 
 /** Lo que recibe la moto que debe un cuadre al escribir «hola». General a propósito: el detalle lo da la central. */
 export const DUES_BLOCKED_TEXT =
-  "⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.";
+  "⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.";
 
 /** Lo que recibe la moto conectada que se desconecta sola al vencer el plazo (sin pedidos encima). */
 export const DUES_DISCONNECTED_TEXT =
-  "⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.";
+  "⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.";
 
 /** Lo que recibe cuando la central marca que pagó y ya no debe nada. */
-export const DUES_CLEARED_TEXT = "✅ Quedaste al día con el cuadre. Escribe *hola* para conectarte.";
+export const DUES_CLEARED_TEXT = "✅ Quedaste al día con el cuadre. Prende Traccar Client y escribe *activo* para conectarte.";

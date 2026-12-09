@@ -24,7 +24,7 @@ export function isRemovedCourierReason(reason: string | null | undefined): boole
 
 /** El aviso que le llega al quitarlo de la flota. */
 export function courierRemovedText(name: string): string {
-  return `${firstName(name)}, la central te quitó de la flota: desde ya no te llegan servicios. Si quieres volver, escríbeme Hola y le aviso a la central 🙏`;
+  return `${firstName(name)}, la central te quitó de la flota: desde ya no te llegan servicios. Si quieres volver, escríbeme *activo* y le aviso a la central 🙏`;
 }
 
 /** Lo que se le responde si escribe estando fuera de la flota. */

@@ -56,6 +56,10 @@ export function CourierCard({
   const located = courier.lat != null && courier.lng != null;
   // En vivo, sin señal (con la hora de su última ubicación) o sin ubicación.
   const signal = signalState(courier, now);
+  // «Sin configurar» es solo para la que todavía no tiene identificador de GPS.
+  // Con identificador y sin ubicación es «sin señal»: las ubicaciones se borran
+  // a las 24 horas, y eso no la desconfigura.
+  const unconfigured = signal === "none" && !courier.hasGps;
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const off = courier.status === "offline";
@@ -138,19 +142,28 @@ export function CourierCard({
           aria-disabled={!located || signal === "none"}
           title={located && signal !== "none" ? "Abrir su última ubicación en el mapa" : undefined}
           className={`ease-ui flex flex-col justify-center rounded-xl px-3 py-2 ${
-            signal === "none"
+            unconfigured
               ? "pointer-events-none bg-sunken text-ink-3"
+              : signal === "none"
+                ? "pointer-events-none bg-warn-soft text-warn"
               : signal === "live" || signal === "still"
                 ? "bg-ok-soft text-ok can-hover:hover:bg-ok can-hover:hover:text-white"
                 : "bg-warn-soft text-warn can-hover:hover:bg-warn can-hover:hover:text-white"
           }`}
         >
-          {signal === "none" ? (
+          {unconfigured ? (
             <>
               <span className="flex items-center gap-1 text-sm font-semibold">
                 <LocateFixed size={14} /> GPS sin configurar
               </span>
-              <span className="text-[11px] opacity-80">{courier.hasGps ? "Su celular no ha reportado" : "Sin identificador"}</span>
+              <span className="text-[11px] opacity-80">Sin identificador</span>
+            </>
+          ) : signal === "none" ? (
+            <>
+              <span className="flex items-center gap-1 text-sm font-semibold">
+                <WifiOff size={14} /> Sin señal
+              </span>
+              <span className="text-[11px] opacity-80">Sin reportes en las últimas 24 h</span>
             </>
           ) : signal === "live" ? (
             <>
@@ -310,7 +323,7 @@ export function CourierCard({
           title={`${courier.name} tiene pendiente el cuadre de la semana pasada. ¿Conectar igual?`}
           points={[
             "Recibe pedidos normalmente mientras siga en turno.",
-            "Si se desconecta y vuelve a escribir hola, el bot le pide otra vez que cuadre.",
+            "Si se desconecta y vuelve a escribir activo, el bot le pide otra vez que cuadre.",
             "Al cuadrar, márcalo con «Pagó» en Finanzas.",
           ]}
           confirmLabel="Conectar igual"

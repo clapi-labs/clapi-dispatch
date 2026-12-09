@@ -104,8 +104,9 @@ export default function FlotaPage() {
   const connected = couriers.filter((c) => c.status !== "offline");
   const live = connected.filter((c) => hasSignal(c, now)).length;
   const offlineLive = couriers.filter((c) => c.status === "offline" && hasSignal(c, now)).length;
-  const lost = connected.filter((c) => signalState(c, now) === "lost").length;
-  const unconfigured = couriers.filter((c) => signalState(c, now) === "none").length;
+  // Con identificador y sin ubicación (se borra a las 24 h) también es «sin señal».
+  const lost = connected.filter((c) => signalState(c, now) === "lost" || (signalState(c, now) === "none" && c.hasGps)).length;
+  const unconfigured = couriers.filter((c) => signalState(c, now) === "none" && !c.hasGps).length;
 
   const counts = Object.fromEntries(FILTERS.map((f) => [f.key, couriers.filter((c) => c.status === f.key).length])) as Record<Filter, number>;
   const needle = query.trim().toLowerCase();

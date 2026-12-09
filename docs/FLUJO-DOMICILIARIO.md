@@ -15,13 +15,13 @@ La agencia nunca le escribe al cliente final. Con él hablan el restaurante y, s
 
 ### Conectar y terminar el turno
 
-- **Conectarse:** al escribir «hola» (o cualquier mensaje cuando está desconectado y sin pedidos), pasa a disponible en Flota y recibe el saludo con el recordatorio «Para desconectarte escribe desactivado.» Si debe el cuadre semanal vencido, no se conecta (abajo, «Cuadre semanal»).
+- **Conectarse:** la palabra es «activo» (también vale «hola» o cualquier mensaje cuando está desconectado y sin pedidos). Pasa a disponible en Flota y recibe el saludo, que le recuerda dejar Traccar Client prendido y que para desconectarse escribe «desactivado». **Sin ubicación no se conecta:** si su celular no ha reportado en los últimos 5 minutos, recibe «📍 Para conectarte necesito tu ubicación: prende Traccar Client… y vuelve a escribir *activo*.» y sigue desconectado. Si debe el cuadre semanal vencido, tampoco se conecta (abajo, «Cuadre semanal»).
 - **Terminar el turno:** al escribir «desactivado» (sin importar mayúsculas, tildes ni signos, o variantes directas como «desactivar» o «me desactivo»):
-  - Si no tiene pedidos abiertos, pasa a desconectado en Flota al instante, deja de recibir pedidos y recibe «Quedaste desconectado. Para volver escribe hola.». El GPS no se apaga ni cambia.
+  - Si no tiene pedidos abiertos, pasa a desconectado en Flota al instante, deja de recibir pedidos y recibe «Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.». El sistema no apaga el GPS: eso lo hace él en su celular.
   - Si todavía tiene pedidos abiertos (asignados, en camino o encima), sigue conectado y recibe «Termina primero lo que llevas y vuelve a escribir desactivado.». Si tiene una urgencia, escribe la novedad como siempre y la central resuelve.
-  - Si ya estaba desconectado, sigue desconectado y recibe «Ya estabas desconectado. Para volver escribe hola.».
+  - Si ya estaba desconectado, sigue desconectado y recibe «Ya estabas desconectado. Para volver, prende Traccar Client y escribe *activo*.».
   - La central conserva la opción de desconectar una moto desde Flota en cualquier momento.
-- **Quitado de la flota:** desconectar no es quitar. Si la central lo quita (Flota, «Quitar de la flota»), le llega «…la central te quitó de la flota: desde ya no te llegan servicios. Si quieres volver, escríbeme Hola y le aviso a la central». Si después escribe, el bot no lo toma por un restaurante nuevo: le responde que ya no está en la flota y su chat pasa a la central con el motivo «Quitado de la flota: … pide volver» y la alerta «🛵 Quiere volver a la flota». Volver no es automático: la central decide. Si lo agrega de nuevo en Flota con el mismo número, se reactiva su misma ficha (historial, vehículo, consentimiento y GPS) y su chat vuelve al bot; queda desconectado hasta que escriba «hola». Si ese número ahora es de un restaurante registrado, se atiende como restaurante.
+- **Quitado de la flota:** desconectar no es quitar. Si la central lo quita (Flota, «Quitar de la flota»), le llega «…la central te quitó de la flota: desde ya no te llegan servicios. Si quieres volver, escríbeme *activo* y le aviso a la central». Si después escribe, el bot no lo toma por un restaurante nuevo: le responde que ya no está en la flota y su chat pasa a la central con el motivo «Quitado de la flota: … pide volver» y la alerta «🛵 Quiere volver a la flota». Volver no es automático: la central decide. Si lo agrega de nuevo en Flota con el mismo número, se reactiva su misma ficha (historial, vehículo, consentimiento y GPS) y su chat vuelve al bot; queda desconectado hasta que escriba «activo». Si ese número ahora es de un restaurante registrado, se atiende como restaurante.
 
 ### Cuadre semanal
 
@@ -32,12 +32,12 @@ Cada moto le paga a la agencia su parte (10 %) de lo que generó de lunes a domi
 - **Desde cuándo:** desde la semana siguiente a la primera vez que corre (`settings.weekly_dues.desde`), para que nadie quede bloqueado por semanas que ya pagó antes de que existiera.
 - **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** (en rojo con «Debe» si ya venció). Marcado, se ve «✓ Pagó · mar 9:40 a. m.» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
 - **Al vencer el plazo** (el tick lo revisa cada minuto):
-  - La moto conectada y libre que debe queda desconectada y recibe «⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.». Si la ventana de 24 horas de WhatsApp ya se cerró, el mensaje no llega y lo ve al escribir.
+  - La moto conectada y libre que debe queda desconectada y recibe «⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.». Si la ventana de 24 horas de WhatsApp ya se cerró, el mensaje no llega y lo ve al escribir.
   - La que lleva pedidos los termina: el algoritmo ya no le da más y queda desconectada con el mismo mensaje al entregar el último.
   - La que está en emergencia la maneja la central.
-- **Escribir «hola» debiendo:** no se conecta y recibe «⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.». El mensaje es general a propósito: el detalle lo da la central.
-- **Al marcar «Pagó»:** si ya no debe nada y está desconectada, recibe «✅ Quedaste al día con el cuadre. Escribe *hola* para conectarte.».
-- **Excepción de la central:** en Flota la tarjeta muestra «Debe cuadre», y conectarla con el botón de encendido pide confirmar («… tiene pendiente el cuadre de la semana pasada. ¿Conectar igual?»). Con la confirmación queda conectada y recibe pedidos mientras siga en turno (`couriers.dues_waived_at`); si se desconecta y vuelve a escribir «hola», el bot le pide otra vez que cuadre. La excepción no cubre las semanas que venzan después.
+- **Escribir «activo» debiendo:** no se conecta y recibe «⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.». El mensaje es general a propósito: el detalle lo da la central.
+- **Al marcar «Pagó»:** si ya no debe nada y está desconectada, recibe «✅ Quedaste al día con el cuadre. Prende Traccar Client y escribe *activo* para conectarte.».
+- **Excepción de la central:** en Flota la tarjeta muestra «Debe cuadre», y conectarla con el botón de encendido pide confirmar («… tiene pendiente el cuadre de la semana pasada. ¿Conectar igual?»). Con la confirmación queda conectada y recibe pedidos mientras siga en turno (`couriers.dues_waived_at`); si se desconecta y vuelve a escribir «activo», el bot le pide otra vez que cuadre. La excepción no cubre las semanas que venzan después.
 
 Código: `packages/shared/src/domain/weekly-dues.ts` (el plazo y los textos), `packages/shared/src/db/weekly-dues.ts` (quién debe, «Pagó» y la desconexión), `disconnectOwingCouriers` y `notifyDuesCleared` en `apps/bot/src/bot/notify.ts`, el algoritmo en `loadCouriers` (`apps/bot/src/dispatch/engine.ts`), `POST /api/settlement/paid` y Finanzas en el portal.
 
@@ -298,7 +298,7 @@ El receptor acepta los tres formatos de Traccar Client: los datos en la URL, en 
 | En vivo | Reportó en movimiento hace menos de 30 s (o sin dato de quietud) | Se ve verde/azul/rojo en Flota y en el mapa; el algoritmo la puede elegir |
 | Quieto | El último reporte marcó que la moto está detenida (`locationMoving = false`) y reportó hace menos de 3 min | Sigue disponible para el algoritmo; en la tarjeta muestra «Quieto» con la hora del último reporte para aguantar el latido en reposo (~60–105 s) sin falsos «Sin señal» |
 | Sin señal | Tiene posición, pero venció su ventana (30 s en movimiento / 3 min quieto) | Flota y el mapa la muestran gris con la hora de su última ubicación; el algoritmo la excluye («sin GPS»). Vuelve sola con el siguiente reporte |
-| Sin ubicación | Nunca reportó, o su posición ya se borró | «GPS sin configurar» si no tiene identificador; si lo tiene, «Su celular no ha reportado» |
+| Sin ubicación | Nunca reportó, o su posición ya se borró (a las 24 h) | «GPS sin configurar» solo si no tiene identificador; si lo tiene, «Sin señal · Sin reportes en las últimas 24 h», y cuenta como sin señal arriba de Flota |
 
 - Perder la señal no cambia nada en la base: el portal lo calcula con su propio reloj, y lo ve en unos segundos.
 - Si el reloj del celular está a menos de un minuto del del servidor, la posición se guarda con la hora del servidor: un celular unos segundos atrasado no parpadea entre «en vivo» y «sin señal». Un reporte que el celular guardó sin conexión y envía tarde conserva su hora: esa posición ya es vieja.
@@ -329,6 +329,6 @@ La lista de entrega también trae «Cliente no contesta». El domiciliario esper
 ## Riesgos
 
 - **Que no toquen los botones.** Un estado mal marcado es peor que no tenerlo. Por eso se puede saltar pasos, se prueba primero con pocos y se miden los servicios que cierra la central a mano.
-- **Ventana de 24 horas.** Meta solo deja escribirle a quien nos escribió en las últimas 24 horas. Un domiciliario que lleva más tiempo sin escribir no recibe el mensaje 1: por eso escribe «hola» al empezar el turno, y un envío que Meta no entrega queda marcado con ⚠️ en su chat del portal.
+- **Ventana de 24 horas.** Meta solo deja escribirle a quien nos escribió en las últimas 24 horas. Un domiciliario que lleva más tiempo sin escribir no recibe el mensaje 1: por eso escribe «activo» al empezar el turno, y un envío que Meta no entrega queda marcado con ⚠️ en su chat del portal.
 - **Pedidos múltiples.** Los mensajes siguen siendo por viaje; con varias paradas, cada uno empieza con la ruta (ver «La ruta en los mensajes»). Dos pedidos del mismo restaurante son dos mensajes.
 - **GPS en la calle.** Ya reporta desde celulares reales, pero falta medir el error de las llegadas en conjuntos y zonas densas ([PLAN](PLAN.md), «Después de salir»). Los 100 metros de llegada (`gpsArrivalMeters`) y el minuto de permanencia (`gpsDwellSeconds`) son una propuesta.
