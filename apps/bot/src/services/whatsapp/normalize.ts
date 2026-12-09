@@ -83,5 +83,13 @@ function normalizeOne(message: WaMessage, profileName: string | null): IncomingM
     if (text) return { ...base, kind: "text", text };
   }
 
+  if (message.type === "audio" && "audio" in message) {
+    return { ...base, kind: "unsupported", type: "audio", file: { mediaId: message.audio.id, mime: message.audio.mime_type ?? null, filename: null, caption: null } };
+  }
+  if (message.type === "document" && "document" in message) {
+    const d = message.document;
+    return { ...base, kind: "unsupported", type: "document", file: { mediaId: d.id, mime: d.mime_type ?? null, filename: d.filename?.trim() || null, caption: d.caption?.trim() || null } };
+  }
+
   return { ...base, kind: "unsupported", type: message.type };
 }

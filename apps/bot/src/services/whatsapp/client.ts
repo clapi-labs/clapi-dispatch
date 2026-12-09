@@ -156,6 +156,22 @@ export function sendVideo(phone: string, video: VideoSource, caption?: string, o
   });
 }
 
+/** Una foto, un documento o una nota de voz ya subidos a Meta (`uploadMedia`).
+ *  La nota de voz (OGG/Opus) sale como las de WhatsApp, con su onda. */
+export function sendMedia(
+  phone: string,
+  media: { kind: "image"; id: string; caption?: string } | { kind: "document"; id: string; filename: string; caption?: string } | { kind: "audio"; id: string; voice: boolean },
+  options?: SendOptions,
+) {
+  const body =
+    media.kind === "audio"
+      ? { id: media.id, ...(media.voice ? { voice: true } : {}) }
+      : media.kind === "document"
+        ? { id: media.id, filename: media.filename, ...(media.caption ? { caption: media.caption } : {}) }
+        : { id: media.id, ...(media.caption ? { caption: media.caption } : {}) };
+  return post({ to: phone, ...context(options), type: media.kind, [media.kind]: body });
+}
+
 /** Tope de video en WhatsApp Cloud API (16 MB). */
 export const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
 
@@ -164,8 +180,8 @@ export const MAX_VIDEO_BYTES = 16 * 1024 * 1024;
  * para reutilizar su `media_id` en envíos de WhatsApp. Devuelve `null` si está
  * apagado, excede el tope o Meta rechaza la subida.
  */
-export async function uploadMedia(bytes: Buffer, mimeType: string, filename: string): Promise<string | null> {
-  if (bytes.length === 0 || bytes.length > MAX_VIDEO_BYTES) {
+export async function uploadMedia(bytes: Buffer, mimeType: string, filename: string, maxBytes = MAX_VIDEO_BYTES): Promise<string | null> {
+  if (bytes.length === 0 || bytes.length > maxBytes) {
     console.error(`[whatsapp] archivo fuera de tamaño permitido (${bytes.length} bytes): ${filename}`);
     return null;
   }
@@ -227,12 +243,13 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
  * del archivo y luego el archivo, ambos con el token. En el chat simulado el
  * id es una ruta local. `null` si no se pudo (o pesa más del tope).
  */
-export async function fetchMedia(mediaId: string): Promise<MediaFile | null> {
+/** `maxBytes`: el tope de lo que se descarga (una foto, 5 MB; un audio o un documento, más). */
+export async function fetchMedia(mediaId: string, maxBytes = MAX_IMAGE_BYTES): Promise<MediaFile | null> {
   try {
     if (env.whatsappSimulated) {
       const { readFile } = await import("node:fs/promises");
       const bytes = await readFile(mediaId);
-      if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`muy pesada (${bytes.length} bytes)`);
+      if (bytes.length > maxBytes) throw new Error(`muy pesada (${bytes.length} bytes)`);
       const ext = mediaId.toLowerCase().split(".").pop();
       const mimeType = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
       return { mimeType, bytes };
@@ -242,11 +259,11 @@ export async function fetchMedia(mediaId: string): Promise<MediaFile | null> {
     if (!meta.ok) throw new Error(`media ${meta.status}`);
     const { url, mime_type, file_size } = (await meta.json()) as { url: string; mime_type?: string; file_size?: number };
     // Meta dice el peso antes de descargar: una foto de más del tope ni se pide.
-    if (typeof file_size === "number" && file_size > MAX_IMAGE_BYTES) throw new Error(`muy pesada (${file_size} bytes)`);
+    if (typeof file_size === "number" && file_size > maxBytes) throw new Error(`muy pesada (${file_size} bytes)`);
     const file = await fetch(url, { headers: auth });
     if (!file.ok) throw new Error(`archivo ${file.status}`);
     const bytes = Buffer.from(await file.arrayBuffer());
-    if (bytes.length > MAX_IMAGE_BYTES) throw new Error(`muy pesada (${bytes.length} bytes)`);
+    if (bytes.length > maxBytes) throw new Error(`muy pesada (${bytes.length} bytes)`);
     return { mimeType: mime_type ?? "image/jpeg", bytes };
   } catch (error) {
     console.error("[whatsapp] no se pudo descargar el archivo", mediaId, error instanceof Error ? error.message : error);

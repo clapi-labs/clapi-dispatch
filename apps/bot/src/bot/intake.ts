@@ -12,7 +12,7 @@ import { handleRestaurant } from "@/bot/order";
 import { PICK_TRIP_PREFIX } from "@/bot/trip-updates";
 import { mergeTurns } from "@/bot/turns";
 import { recordMessage, upsertConversationOnInbound, type Conversation } from "@/db/queries/conversation";
-import { storeIncomingImage } from "@/services/media/store";
+import { storeFile, storeIncomingImage } from "@/services/media/store";
 import { simulatedSender } from "@/simulator/inbound";
 import { markRead, markReadAndTyping } from "@/services/whatsapp/client";
 import type { IncomingMessage } from "@/services/whatsapp/types";
@@ -89,6 +89,11 @@ function asText(message: IncomingMessage) {
     case "image":
       return `[Imagen]${message.caption ? ` ${message.caption}` : ""}`;
     default:
+      if (message.type === "audio") return "[Audio]";
+      if (message.type === "document") {
+        const f = message.file;
+        return `[Documento] ${f?.filename ?? "archivo"}${f?.caption ? `\n${f.caption}` : ""}`;
+      }
       return `[${message.type}]`;
   }
 }
@@ -127,7 +132,13 @@ export async function handleIncoming(incoming: IncomingMessage) {
   // La foto se baja, se achica y se guarda en disco antes de anotar el mensaje: así el
   // mensaje y su foto entran juntos y el portal nunca muestra uno sin la otra. Si falla,
   // el mensaje queda solo con su texto (`[Imagen]`).
-  const media = message.kind === "image" ? await storeIncomingImage(message.mediaId) : null;
+  // Un audio o un documento: el bot no lo lee, pero se guarda para que la central lo oiga o lo baje.
+  const media =
+    message.kind === "image"
+      ? await storeIncomingImage(message.mediaId)
+      : message.kind === "unsupported" && message.file
+        ? await storeFile({ mediaId: message.file.mediaId }, message.type === "audio" ? "audio" : "document", message.file.filename)
+        : null;
   const messageId = await recordMessage(conversation.id, "restaurant", asText(message), {
     waMessageId: message.waMessageId,
     incoming: asPayload(message),

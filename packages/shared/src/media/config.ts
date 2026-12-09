@@ -13,6 +13,7 @@ import path from "node:path";
 
 export const MEDIA_DEFAULTS = {
   retentionDays: 30,
+  audioRetentionDays: 7,
   maxMb: 3072,
   maxDiskPercent: 75,
 } as const;
@@ -20,8 +21,10 @@ export const MEDIA_DEFAULTS = {
 export type MediaConfig = {
   /** Carpeta raíz; adentro, una por día (`AAAA-MM-DD`). */
   dir: string;
-  /** Pasado este tiempo, la foto se borra. */
+  /** Pasado este tiempo, la foto o el documento se borra. */
   retentionDays: number;
+  /** Los audios duran menos: son lo que más se acumula y casi nunca se vuelven a oír. */
+  audioRetentionDays: number;
   /** Tope de espacio de la carpeta, en bytes. */
   maxBytes: number;
   /** Si el disco del servidor pasa de este porcentaje, se borra lo más viejo. */
@@ -39,6 +42,7 @@ export function mediaConfig(env: Record<string, string | undefined> = process.en
   return {
     dir: env.MEDIA_DIR?.trim() || path.join(os.tmpdir(), "clapi-dispatch-media"),
     retentionDays: Math.max(1, Math.floor(positiveNumber(env.MEDIA_RETENTION_DAYS, MEDIA_DEFAULTS.retentionDays))),
+    audioRetentionDays: Math.max(1, Math.floor(positiveNumber(env.MEDIA_AUDIO_RETENTION_DAYS, MEDIA_DEFAULTS.audioRetentionDays))),
     maxBytes: Math.floor(positiveNumber(env.MEDIA_MAX_MB, MEDIA_DEFAULTS.maxMb) * 1024 * 1024),
     maxDiskPercent: Math.min(percent, 100),
   };

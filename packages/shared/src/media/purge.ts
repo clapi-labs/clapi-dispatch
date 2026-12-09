@@ -7,7 +7,8 @@ import { dayFolder, isDayFolder, resolveMediaPath } from "./paths";
 /**
  * La limpieza de las fotos, con doble candado:
  *
- *   1. **Tiempo**: se borra lo que tiene más de `retentionDays`.
+ *   1. **Tiempo**: se borra lo que tiene más de `retentionDays` (los audios,
+ *      `audioRetentionDays`).
  *   2. **Espacio**: si la carpeta pasa de `maxBytes`, o el disco del servidor
  *      pasa de `maxDiskPercent`, se borra lo más viejo hasta quedar debajo.
  *
@@ -17,14 +18,15 @@ import { dayFolder, isDayFolder, resolveMediaPath } from "./paths";
  * muestre «imagen expirada» y no una imagen rota.
  */
 
-export type MediaRow = { id: number; path: string; bytes: number; createdAt: Date };
+/** `audio`: se borra con `audioRetentionDays` en vez de `retentionDays`. */
+export type MediaRow = { id: number; path: string; bytes: number; createdAt: Date; audio?: boolean };
 
 export type DiskUsage = { usedBytes: number; totalBytes: number };
 
 export type PurgeInput = {
   rows: MediaRow[];
   now: Date;
-  config: Pick<MediaConfig, "retentionDays" | "maxBytes" | "maxDiskPercent">;
+  config: Pick<MediaConfig, "retentionDays" | "maxBytes" | "maxDiskPercent"> & Partial<Pick<MediaConfig, "audioRetentionDays">>;
   /** Lo que ocupa hoy la carpeta de fotos, medido en disco (cuenta también lo huérfano). */
   folderBytes: number;
   /** El disco donde vive la carpeta; `null` si no se pudo medir (no se aplica ese tope). */
@@ -44,8 +46,10 @@ const byAge = (a: MediaRow, b: MediaRow) => a.createdAt.getTime() - b.createdAt.
 
 export function planPurge({ rows, now, config, folderBytes, disk }: PurgeInput): PurgePlan {
   const cutoff = now.getTime() - config.retentionDays * DAY_MS;
-  const ttl = rows.filter((r) => r.createdAt.getTime() < cutoff).sort(byAge);
-  const remaining = rows.filter((r) => r.createdAt.getTime() >= cutoff).sort(byAge);
+  const audioCutoff = now.getTime() - (config.audioRetentionDays ?? config.retentionDays) * DAY_MS;
+  const expired = (r: MediaRow) => r.createdAt.getTime() < (r.audio ? audioCutoff : cutoff);
+  const ttl = rows.filter(expired).sort(byAge);
+  const remaining = rows.filter((r) => !expired(r)).sort(byAge);
 
   const ttlBytes = ttl.reduce((sum, r) => sum + r.bytes, 0);
   let folder = folderBytes - ttlBytes;

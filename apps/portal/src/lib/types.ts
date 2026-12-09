@@ -283,10 +283,12 @@ export type ChatMedia =
       width: number | null;
       height: number | null;
       bytes: number;
+      /** El nombre de un documento («cotizacion.pdf»). */
+      name?: string | null;
       /** Solo el modo demo: una imagen incrustada en lugar de pedirla al servidor. */
       src?: string;
     }
-  | { status: "expired"; reason: "ttl" | "space" | null; retentionDays: number };
+  | { status: "expired"; reason: "ttl" | "space" | null; retentionDays: number; mime?: string | null };
 
 export type ChatMessage = {
   id: number;

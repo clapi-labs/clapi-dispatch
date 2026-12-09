@@ -802,7 +802,7 @@ async function respond(ctx: Context) {
     }
     // Solo botones, o algo que todavía no se lee (un audio, un sticker).
     if (!buttons.length) {
-      await say(conversation.id, message.phone, "Por ahora leo mensajes de texto y ubicaciones 🙏 ¿Me escribes la dirección de entrega?");
+      await say(conversation.id, message.phone, "Por ahora no puedo escuchar audios ni abrir archivos 🙏 ¿Me escribes la dirección de entrega?");
       return;
     }
     if (pressedConfirm && draft.entregas.some((d) => d.cotizacion)) confirms = true;
