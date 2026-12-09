@@ -60,6 +60,8 @@ export type Trip = {
   /** Avisó que el cliente no contesta, y cuándo pasó a devolver el pedido. */
   customerWaitAt?: string | null;
   undeliveredAt?: string | null;
+  /** Cuándo dijo el restaurante que estaría listo el pedido. */
+  readyAt?: string | null;
   /** Cuándo el bot le recordó que ya estaba listo. */
   pickupReminderAt?: string | null;
   deliveryPlace?: "customer" | "gate" | null;
