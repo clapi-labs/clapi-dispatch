@@ -71,6 +71,8 @@ type EngineResponse = {
   plan: EngineStop[] | null;
   /** `t_a_min`: minutos hasta que llega al restaurante; `desvio_min` es nulo si está libre. */
   motos: { id: string; elegible: boolean; motivo: string | null; t_a_min?: number; desvio_min?: number | null }[];
+  /** Sin ganadora y con todas las motos llenas: en cuánto llegaría la primera que se desocupa. */
+  llegada_sin_cupo_min?: number | null;
 };
 
 async function callEngine(request: unknown): Promise<EngineResponse> {
@@ -175,7 +177,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
 
 /** Los domicilios que esperan moto (los encargos no: los asigna la central). */
 async function loadPending(): Promise<SnapshotTrip[]> {
-  return db.select().from(schema.trips).where(and(eq(schema.trips.status, "pending"), deliveryTripCondition()));
+  // En orden de llegada: el engine los reserva así, el primero primero.
+  return db.select().from(schema.trips).where(and(eq(schema.trips.status, "pending"), deliveryTripCondition())).orderBy(asc(schema.trips.createdAt));
 }
 
 type Evaluated = { winner: number; faltan: number; plan: EngineStop[] | null } | null;
@@ -346,6 +349,8 @@ export async function simulatePickup(
     if (!built.ok) return null;
     const response = await callEngine(built.request);
     const winner = response.motos.find((m) => m.id === response.ganador);
+    // Todas llenas (con lo ya prometido): el tiempo es el de la primera que se desocupa, no el de siempre.
+    if (!winner && response.llegada_sin_cupo_min != null) return { arrivalMin: response.llegada_sin_cupo_min, free: false };
     if (!winner || winner.t_a_min == null) return null;
     return { arrivalMin: winner.t_a_min, free: winner.desvio_min == null };
   } catch (error) {

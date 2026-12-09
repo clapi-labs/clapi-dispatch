@@ -257,4 +257,24 @@ describe("buildEvaluarRequest: hora prometida (#161)", () => {
       },
     ]);
   });
+
+  it("en orden de llegada, y los que llegaron después van marcados", () => {
+    const at = (min: number) => new Date(now.getTime() + min * 60_000);
+    const current: SnapshotTrip = { ...trip, id: 5, createdAt: at(0) };
+    const pending: SnapshotTrip[] = [
+      { ...trip, id: 3, createdAt: at(-1), promisedPickupAt: promised },
+      { ...trip, id: 2, createdAt: at(-2), promisedPickupAt: promised },
+      { ...trip, id: 6, createdAt: at(1), promisedPickupAt: promised },
+    ];
+    const built = buildEvaluarRequest(current, [moto(1, ago(1000))], now, settings, pending);
+    assert.ok(built.ok);
+    assert.deepEqual(
+      built.request.reservas.map((r) => [r.pedido, r.posterior ?? false]),
+      [
+        [2, false],
+        [3, false],
+        [6, true],
+      ],
+    );
+  });
 });

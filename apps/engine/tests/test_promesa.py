@@ -65,31 +65,48 @@ class PromesaDelPedido(unittest.TestCase):
 
 
 class PedidoPrometidoSinMoto(unittest.TestCase):
-    """A está confirmado con hora prometida y espera moto; entra B."""
+    """A está confirmado con hora prometida y espera moto; entra B. A se reserva primero en la moto que
+    mejor lo cumple, y B se evalúa con esa moto ya comprometida."""
 
     reserva = {"pedido": 7, "restaurante": punto(6), "cliente": punto(9), "t_listo": 0, "prometido": 10}
 
     def evaluar(self, motos, reservas):
         return algoritmo.evaluar(motos, BASE, punto(-3, 3), 10, 0, modo="pico", reservas=reservas)
 
-    def test_b_no_se_lleva_la_unica_moto_que_le_llega_a_tiempo_a_a(self):
+    def test_b_no_se_lleva_la_moto_que_le_cumple_a_a(self):
         motos = [moto("M", punto(1)), moto("N", punto(-6))]
         self.assertEqual(self.evaluar(motos, ())["ganador"], "M")
         ev = self.evaluar(motos, (self.reserva,))
         self.assertEqual(ev["ganador"], "N")
-        self.assertEqual({m["id"]: m["motivo"] for m in ev["motos"]}["M"], "reserva")
+        self.assertNotEqual({m["id"]: m["motivo"] for m in ev["motos"]}["M"], None, "M queda fuera: ya es de A")
 
-    def test_si_otra_tambien_le_llega_a_a_no_frena_a_nadie(self):
+    def test_si_otra_moto_le_cumple_a_a_no_frena_a_nadie(self):
         motos = [moto("M", punto(1)), moto("N", punto(-6)), moto("O", punto(7))]
         self.assertEqual(self.evaluar(motos, (self.reserva,))["ganador"], "M")
 
-    def test_si_nadie_le_llegaba_a_a_no_frena_a_nadie(self):
+    def test_a_llego_primero_aunque_ya_no_le_lleguen_a_tiempo(self):
         tarde = dict(self.reserva, prometido=0.5)
-        self.assertEqual(self.evaluar([moto("M", punto(1)), moto("N", punto(-6))], (tarde,))["ganador"], "M")
+        self.assertEqual(self.evaluar([moto("M", punto(1)), moto("N", punto(-6))], (tarde,))["ganador"], "N")
 
-    def test_sin_otra_moto_b_espera(self):
+    def test_sin_otra_moto_b_va_despues_de_a(self):
         ev = self.evaluar([moto("M", punto(1))], (self.reserva,))
+        self.assertEqual(ev["ganador"], "M")
+        self.assertEqual(ev["motos"][0]["secuencia"], "Recoge #7 (reservado) → Entrega #7 (reservado) → Recoge nuevo → Entrega nuevo")
+        # Lo reservado no va en el plan: todavía no es de M.
+        self.assertEqual([p["pedido"] for p in ev["plan"]], [None, None])
+
+    def test_diez_pedidos_prometidos_llenan_dos_motos(self):
+        """La ráfaga: diez prometidos esperando con dos motos de cupo 5. El once ya no las ve libres."""
+        motos = [moto("M", punto(1)), moto("N", punto(-1))]
+        reservas = [dict(self.reserva, pedido=10 + i, restaurante=punto(0.3 * i), cliente=punto(2 + 0.3 * i), prometido=40)
+                    for i in range(10)]
+        self.assertEqual(self.evaluar(motos, ())["ganador"], "M")
+        ev = self.evaluar(motos, reservas)
         self.assertIsNone(ev["ganador"])
+        self.assertEqual({m["motivo"] for m in ev["motos"]}, {"capacidad"})
+        # Dice en cuánto llegaría la primera que se desocupe: el bot no promete el tiempo de siempre.
+        self.assertGreater(ev["llegada_sin_cupo_min"], 5)
+        self.assertIsNone(self.evaluar(motos, ())["llegada_sin_cupo_min"])
 
 
 class Contrato(unittest.TestCase):
