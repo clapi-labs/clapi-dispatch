@@ -18,7 +18,7 @@ import {
   type ReturnStopView,
   type SimulatorConfig,
 } from "@dispatch/shared/db";
-import { haversineKm, orderRoute, stopsForPhase, tripPhase, type DemandLevel, type TripPhase } from "@dispatch/shared";
+import { haversineKm, orderRoute, stopsForPhase, tripPhase, type DemandLevel, type ReturnDebtReason, type TripPhase } from "@dispatch/shared";
 
 import { handleIncoming } from "@/bot/intake";
 import { SIMULATED_ID_PREFIX } from "@/simulator/outbound";
@@ -248,7 +248,7 @@ export async function actFor(courierId: number, tripId: number) {
 
 /** Toca «Ya lo devolví» o «Ya pagué» por una moto simulada que se maneja
  *  sola, por el mismo camino que un toque de WhatsApp. */
-async function pressDebtDone(phone: string, debtId: number, reason: "datafono" | "plata") {
+async function pressDebtDone(phone: string, debtId: number, reason: ReturnDebtReason) {
   await handleIncoming({
     waMessageId: `${SIMULATED_ID_PREFIX}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     phone,

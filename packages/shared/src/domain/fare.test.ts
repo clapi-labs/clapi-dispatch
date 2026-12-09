@@ -13,8 +13,6 @@ import {
   type FareRule,
   type PricedZone,
 } from "./fare";
-import { medianKm, zoneCenter, zoneOfPoint } from "./fare-examples";
-import { insideRing } from "./service-zones";
 
 /**
  * El precio del domicilio (docs/DIRECCIONES-Y-ZONAS.md, «Precio del
@@ -188,32 +186,5 @@ describe("adjustmentZoneAt: el ajuste es de la zona de la entrega", () => {
     assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.0005, lng: -76.58 }, ZONES)?.name, "Pance");
     assert.equal(adjustmentZoneAt({ lat: 3.6, lng: -76.58 }, ZONES), null);
     assert.equal(adjustmentZoneAt({ lat: 3.32, lng: -76.58 }, []), null);
-  });
-});
-
-describe("tabla de ejemplos", () => {
-  it("el centro de una zona queda dentro, también en una L", () => {
-    const ele = [
-      { lat: 0, lng: 0 },
-      { lat: 0, lng: 2 },
-      { lat: 0.2, lng: 2 },
-      { lat: 0.2, lng: 0.2 },
-      { lat: 2, lng: 0.2 },
-      { lat: 2, lng: 0 },
-    ];
-    assert.ok(insideRing(zoneCenter(ele), ele));
-    const c = zoneCenter(PANCE.ring);
-    assert.ok(Math.abs(c.lat - 3.32) < 1e-9 && Math.abs(c.lng - -76.58) < 1e-9);
-  });
-
-  it("un restaurante es de la zona más pequeña que lo contiene", () => {
-    const sur = { id: 3, name: "Sur grande", ring: square(3.25, -76.65, 0.2), fareAdjustment: 0 };
-    assert.equal(zoneOfPoint({ lat: 3.32, lng: -76.58 }, [sur, PANCE])?.id, PANCE.id);
-    assert.equal(zoneOfPoint({ lat: 3.7, lng: -76.58 }, [sur, PANCE]), null);
-  });
-
-  it("los km típicos son la mediana", () => {
-    assert.equal(medianKm([3.1, 4.6, 3.9]), 3.9);
-    assert.equal(medianKm([3, 4]), 3.5);
   });
 });

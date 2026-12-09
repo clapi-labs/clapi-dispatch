@@ -80,7 +80,7 @@ const button =
   "ease-ui flex h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold focus-visible:outline-gold disabled:opacity-60";
 
 function when(iso: string) {
-  return new Date(iso).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+  return new Date(iso).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", hourCycle: "h23", minute: "2-digit" });
 }
 
 function Steps({ items }: { items: React.ReactNode[] }) {

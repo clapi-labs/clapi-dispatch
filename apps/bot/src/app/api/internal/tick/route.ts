@@ -1,7 +1,7 @@
 import { purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
-import { closeCustomerWaits, disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
+import { disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     console.error("[tick] no se pudo medir la demanda:", error);
   }
 
-  // Cuadre semanal vencido (miércoles 6:00 a. m.): la moto que debe y no lleva
+  // Cuadre semanal vencido (miércoles 06:00): la moto que debe y no lleva
   // nada queda desconectada; la que lleva pedidos, al entregar el último.
   // Antes del engine: así no alcanza a recibir uno nuevo en este tick.
   if (Date.now() - lastDuesSweep >= DUES_SWEEP_EVERY_MS) {
@@ -83,13 +83,6 @@ export async function POST(request: Request) {
     reminded = await remindCouriers();
   } catch (error) {
     console.error("[tick] no se pudieron mandar los recordatorios:", error);
-  }
-
-  // Al cliente que no contestó ya se le esperó: el pedido se devuelve.
-  try {
-    await closeCustomerWaits();
-  } catch (error) {
-    console.error("[tick] no se pudieron cerrar las esperas:", error);
   }
 
   // Con demanda baja, quien quedó libre y debe plata: «Aprovecha: pasa por X a

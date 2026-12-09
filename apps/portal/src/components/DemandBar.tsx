@@ -63,7 +63,7 @@ export function pendingLabel(pending: DemandData["pending"]) {
   return pending.minutesLeft <= 0 ? `${verb} ya` : `${verb} en ${pending.minutesLeft} min si sigue así`;
 }
 
-/** «2 pedidos no recibidos hoy (el último 8:40 p. m., Pizza Nona)». */
+/** «2 pedidos no recibidos hoy (el último 20:40, Pizza Nona)». */
 export function rejectedLabel(rejected: DemandData["rejected"]) {
   if (!rejected?.length) return null;
   const [last] = rejected;

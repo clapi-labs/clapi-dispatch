@@ -267,6 +267,12 @@ export default function ArqueoPage() {
                 {row.adjustments?.length ? <span className="block text-[11px] text-ink-3 tabular-nums">{formatCOP(row.agencyShare)} del {rate}</span> : null}
               </span>
             </div>
+            {/* Escritorio: en su columna, antes de la fila de ajustes que ocupa todo el ancho. */}
+            {showDues && (
+              <span className="hidden justify-end md:flex">
+                <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
+              </span>
+            )}
             {/* Semana: los ajustes de la central sobre lo que debe, y agregar otro. */}
             {isWeek && row.courierId > 0 && (
               <div className="mt-2 flex flex-wrap items-center gap-1.5 md:col-span-full md:mt-0">
@@ -283,11 +289,6 @@ export default function ArqueoPage() {
                   + Ajuste
                 </button>
               </div>
-            )}
-            {showDues && (
-              <span className="hidden justify-end md:flex">
-                <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
-              </span>
             )}
           </div>
         ))}
@@ -404,7 +405,7 @@ function AdjustmentDialog({ row, week, onClose, onSaved }: { row: SettlementRow;
   );
 }
 
-/** «mar 9:40 a. m.»: cuándo se marcó «Pagó». */
+/** «mar 09:40»: cuándo se marcó «Pagó». */
 function paidLabel(iso: string) {
   return `${DAY_NAMES[weekdayIndex(bogotaDate(new Date(iso)))].toLowerCase()} ${timeOfDay(iso)}`;
 }
@@ -431,7 +432,7 @@ function DuesButton({ row, onPaid, onUndo }: { row: SettlementRow; onPaid: () =>
       <button
         type="button"
         onClick={onPaid}
-        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 6:00 a. m."}
+        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 06:00"}
         className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${overdue ? "border-danger bg-danger-soft text-danger can-hover:hover:brightness-95" : "border-line bg-white text-ink-2 can-hover:hover:bg-sunken"}`}
       >
         Pagó

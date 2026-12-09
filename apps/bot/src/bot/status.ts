@@ -19,7 +19,7 @@ import type { Trip } from "@/db/queries/trips";
 const RECENT_DELIVERED_MS = 3 * 60 * 60_000;
 
 function time(date: Date) {
-  return date.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota" });
+  return date.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 }
 
 type Row = {
@@ -302,7 +302,7 @@ function describe(row: Row, withAddress: boolean) {
   if (trip.kind === "errand") {
     if (trip.status === "pending") return `🛍️ Encargo ${trip.code}: registrado, la central lo está coordinando.`;
     if (trip.status === "assigned" || trip.status === "en_route") return `🛍️ Encargo ${trip.code}: va ${courier}.\n\n${COURIER_CONTACT_NOTE}`;
-    if (trip.status === "delivered") return `🛍️ Encargo ${trip.code}: entregado${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}`;
+    if (trip.status === "delivered") return `🛍️ Encargo ${trip.code}: entregado${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}.`;
     return `❌ Encargo ${trip.code}: cancelado.`;
   }
   switch (trip.status) {
@@ -313,8 +313,7 @@ function describe(row: Row, withAddress: boolean) {
     case "en_route":
       return onTheWayText(row, where, courier);
     case "delivered":
-      // Sin punto final: la hora ya termina en "p. m.".
-      return `✅ ${trip.code}${where}: ${row.deliveryPlace === "gate" ? "quedó en portería" : "entregado"}${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}`;
+      return `✅ ${trip.code}${where}: ${row.deliveryPlace === "gate" ? "quedó en portería" : "entregado"}${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}.`;
     default:
       return `❌ ${trip.code}${where}: cancelado.`;
   }

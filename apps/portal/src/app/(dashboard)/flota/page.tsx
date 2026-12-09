@@ -78,6 +78,18 @@ export default function FlotaPage() {
     setCouriers((prev) => prev.map((c) => (c.id === id ? { ...c, isAdmin } : c)));
   }
 
+  async function setContact(id: number, name: string, phone: string): Promise<string | null> {
+    const res = await fetch(`/api/couriers/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone }),
+    }).catch(() => null);
+    if (!res?.ok) return ((await res?.json().catch(() => null)) as { error?: string } | null)?.error ?? "No se pudo guardar. Intenta de nuevo.";
+    const courier = (await res.json()) as Courier;
+    setCouriers((prev) => prev.map((c) => (c.id === id ? { ...c, name: courier.name, phone: courier.phone } : c)));
+    return null;
+  }
+
   async function setPhoto(id: number, photo: string | null) {
     const res = await fetch(`/api/couriers/${id}`, {
       method: "PATCH",
@@ -92,8 +104,9 @@ export default function FlotaPage() {
   const connected = couriers.filter((c) => c.status !== "offline");
   const live = connected.filter((c) => hasSignal(c, now)).length;
   const offlineLive = couriers.filter((c) => c.status === "offline" && hasSignal(c, now)).length;
-  const lost = connected.filter((c) => signalState(c, now) === "lost").length;
-  const unconfigured = couriers.filter((c) => signalState(c, now) === "none").length;
+  // Con identificador y sin ubicación (se borra a las 24 h) también es «sin señal».
+  const lost = connected.filter((c) => signalState(c, now) === "lost" || (signalState(c, now) === "none" && c.hasGps)).length;
+  const unconfigured = couriers.filter((c) => signalState(c, now) === "none" && !c.hasGps).length;
 
   const counts = Object.fromEntries(FILTERS.map((f) => [f.key, couriers.filter((c) => c.status === f.key).length])) as Record<Filter, number>;
   const needle = query.trim().toLowerCase();
@@ -203,6 +216,7 @@ export default function FlotaPage() {
             onRemove={() => remove(courier.id)}
             onPhoto={(photo) => setPhoto(courier.id, photo)}
             onAdmin={(on) => setAdmin(courier.id, on)}
+            onContact={(name, phone) => setContact(courier.id, name, phone)}
           />
         ))}
         {couriers.length > 0 && shown.length === 0 && <p className="col-span-full py-12 text-center text-sm text-ink-3">Ninguno coincide.</p>}

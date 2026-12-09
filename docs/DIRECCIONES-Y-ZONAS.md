@@ -131,7 +131,7 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 - Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
 - **El total nunca baja de 0.**
 
-**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
+**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
 
 **Qué devuelve:** los `km` y su fuente (`calle` o `linea_recta`), si se puede cotizar (`routable`: `false` si la entrega queda fuera de las zonas o del mapa de calles, o no hay ruta), dónde cayó (`coverage`: `ok`, `cerca`, `fuera` o `sin_zonas`), el `price` (`null` si no se puede cotizar o la tabla está vacía) y el desglose (`breakdown`). Sin precio, el bot pasa la entrega a la central.
 
@@ -155,16 +155,7 @@ Excepciones para trayectos que el mapa mide mal: por ejemplo, desde unos restaur
 
 - **Viajes:** al abrir la tarjeta de un pedido sale la distancia (y si es por calle), lo de la tabla, el ajuste de la zona (con su nombre) y el total. Si mandó una regla, sale su nombre y lo que habría costado por km.
 - **«Probar un punto» de Zonas:** con un restaurante elegido, también la regla si manda.
-- **Tabla de ejemplos de Tarifas:** «con regla» en las filas donde algún restaurante de la zona de origen tiene una regla a esa zona de destino; a esos los cobra la regla, no el total de la fila. Si el precio lo puso la central, o es de antes de este cambio, dice que no tiene desglose. El restaurante sigue viendo solo el total.
 - **Consulta de cobertura:** si la central dice «Sí, se hace» con el precio que calculó el bot, el viaje guarda el desglose; si pone otro precio, queda sin desglose.
-
-### Tabla de ejemplos
-
-Debajo de la tabla, en **Tarifas**: para cada zona de origen donde hay restaurantes y cada zona de destino, los **km típicos**, el precio de la tabla, el ajuste de la zona de destino y el total.
-
-- **Los km** (`fareExampleDistances` en `packages/shared/src/db/fare-examples.ts`, `GET /api/fares/ejemplos`): desde cada restaurante activo de la zona de origen (la más pequeña que lo contiene) hasta el centro de la zona de destino (`zoneCenter`: su centro de masa, o el punto de adentro más cercano a él si la zona tiene forma de L). El típico es la **mediana**, y entre paréntesis el rango (mínimo–máximo). Se miden como los mide el bot: por calle si está encendido; si OSRM no responde para alguna, lo dice, y las que quedan fuera del mapa de calles no entran. Con el interruptor apagado, la casilla **Medir por calle (como quedará al encender)** mide por calle solo para esta vista previa (`?medida=calle`): así se ve la tarifa nueva antes de encenderla, sin cambiar lo que cobra el bot.
-- **Los precios** se calculan en el navegador con lo que está escrito, **antes de guardar**: cambiar un precio, el km adicional o un ajuste cambia la tabla al momento. Al recargar sin guardar vuelve a lo guardado. Si la tabla por km tiene un error, los ejemplos usan la guardada.
-- Un selector «Desde» filtra por zona de origen. Los restaurantes fuera de toda zona no entran (se dice cuántos).
 
 ## Distancia por calle
 
@@ -175,7 +166,7 @@ Con qué km se cobra el domicilio (`deliveryDistance` y `quoteByDistance` en `pa
 **Cómo funciona:**
 
 - Con el interruptor `settings.routing_config.porCalle` **encendido**, el bot mide los km desde la recogida hasta la entrega con **Google Routes API** y, si Google no responde, con un **OSRM propio** (en el mismo servidor, con el mapa de OpenStreetMap de Cali, perfil de carro). Esos km, con un decimal, buscan el precio en la tabla de Tarifas (más el ajuste de la zona), igual que antes.
-- **Modelo híbrido.** Las cotizaciones en vivo van a Google porque OSM tiene giros prohibidos que no existen en la calle y el perfil de carro prefiere vías rápidas: Salsa y Ají → Reserva Campestre da 7,2 km en Google Maps y 8,7 km en OSRM (+21 %). Lo masivo se queda en OSRM, que cuesta $0: la tabla de ejemplos de Tarifas (`fareExampleDistances` pasa `osrmRouter()`, nunca llama a Google) y los minutos del engine (`apps/engine/calles.py`).
+- **Modelo híbrido.** Las cotizaciones en vivo van a Google porque OSM tiene giros prohibidos que no existen en la calle y el perfil de carro prefiere vías rápidas: Salsa y Ají → Reserva Campestre da 7,2 km en Google Maps y 8,7 km en OSRM (+21 %). Lo masivo se queda en OSRM, que cuesta $0: los minutos del engine (`apps/engine/calles.py`).
 - **Google Routes** (`packages/shared/src/domain/google-routes.ts`): `POST routes.googleapis.com/directions/v2:computeRoutes`, `DRIVE`, `TRAFFIC_UNAWARE`, `computeAlternativeRoutes`, solo `routes.distanceMeters`, tiempo límite de 1,5 s. Se toma la ruta **más corta** de las alternativas, con un decimal. Es el nivel Compute Routes Essentials (10.000 gratis al mes, luego US$ 5 por 1.000). **No** usar `TWO_WHEELER` ni `TRAFFIC_AWARE_OPTIMAL`: son de otro nivel y cuestan de 3 a 10 veces más. Las distancias **no se guardan** aparte: los Términos de Google prohíben cachearlas. Sí se guardan `trips.route_km` del viaje confirmado, y la cotización del borrador (`cotizacion`) se reutiliza mientras no cambie la recogida ni la dirección de entrega.
 - **Apagado** (por defecto), todo funciona exactamente como antes: línea recta × 1,3, sin consultar OSRM. Se enciende **al mismo tiempo** que se carga la tabla de precios hecha para km por calle: con la tabla de hoy todos los precios subirían de golpe. Cómo encenderlo: [OPERACION](OPERACION.md), «Mapa de calles (OSRM)».
 - **Cascada de respaldo:** Google → OSRM → línea recta × 1,3. Sin `GOOGLE_MAPS_API_KEY`, o si Google falla (4xx, 5xx, 429), tarda más de 1,5 s o responde sin ruta de carro, se mide con OSRM. Si OSRM no responde en 800 ms, o falla: línea recta × 1,3. El pedido no se frena, el restaurante no ve ningún error y la caída queda en el registro (`[calles] …`). Tras una caída de Google u OSRM no se le pregunta durante 30 s, para que las cotizaciones no esperen.
@@ -292,7 +283,7 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 Cada zona puede tener su horario, **desde** y **hasta** (hora de Cali, igual todos los días; puede pasar la medianoche). Se pone en el mapa de zonas, al editar la zona; vacío, la zona sigue el horario general. Son dos capas: el restaurante pide dentro de su horario ([BOT.md](BOT.md), «Horario»), y dentro de ese, la entrega solo se toma si su zona está abierta.
 
 - **Qué zona manda:** la de la **entrega**. Si el punto cae en varias zonas, la más pequeña que tenga horario (`closedZoneAt` en `apps/bot/src/bot/coverage.ts`).
-- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». No escala. Las demás entregas del pedido siguen.
+- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a 21:00.». No escala. Las demás entregas del pedido siguen.
 - **Se revisa en cada mensaje**, también en lo que ya tenía precio: un precio dado a las 8:55 en una zona que cierra a las 9:00 ya no se confirma a las 9:05.
 - **Lo ya creado sigue igual:** los pedidos confirmados no se tocan cuando la zona cierra.
 - «Probar» del mapa muestra el horario que manda en ese punto y si a esta hora se toma.

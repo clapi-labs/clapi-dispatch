@@ -88,11 +88,4 @@ describe("tabla de ejemplos de Tarifas: nunca llama a Google", () => {
       else process.env.OSRM_URL = previous.osrm;
     }
   });
-
-  it("fareExampleDistances mide con osrmRouter()", async () => {
-    const { readFile } = await import("node:fs/promises");
-    const source = await readFile(new URL("./fare-examples.ts", import.meta.url), "utf8");
-    assert.match(source, /measurer = osrmRouter\(\)/);
-    assert.match(source, /config, measurer\)/);
-  });
 });

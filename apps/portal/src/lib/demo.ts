@@ -41,9 +41,7 @@ const couriers: Courier[] = [
   { id: 6, name: "Diego Ramírez", phone: "573189990011", photo: null, status: "offline", lat: 3.4224, lng: -76.5405, locationUpdatedAt: ago(240), deliveriesThisShift: 0, lastAssignedAt: null, active: true, createdAt: ago(600) },
 ];
 
-const profiles = new Map<number, CourierProfile>([
-  [1, { vehiclePlate: "XYZ12F", vehicleType: "Moto", documentId: "1.144.123.456", emergencyContactName: "Marta Rodríguez", emergencyContactPhone: "3005551122" }],
-]);
+const profiles = new Map<number, CourierProfile>([[1, { gpsDeviceId: "moto-demo-1", gpsConsentAt: ago(300), onboardingCompletedAt: ago(300) }]]);
 
 // ---------------------------------------------------------------------------
 // Viajes
@@ -186,7 +184,7 @@ const threads = new Map<number, ChatMessage[]>([
     6,
     [
       msg("restaurant", "¿A qué hora cierran hoy?", 60 * 27),
-      msg("bot", "Atendemos hasta las 11 p. m. todos los días.", 60 * 26),
+      msg("bot", "Atendemos hasta las 23:00 todos los días.", 60 * 26),
     ],
   ],
 ]);
@@ -222,22 +220,12 @@ let fareRanges: FareRange[] = [
   { upToKm: null, price: 7_000, perKm: 1_000 },
 ];
 
-/** Zonas y km de ejemplo para la tabla de Tarifas. */
+/** Zonas de ejemplo con su ajuste, para Tarifas. */
 const fareZones = [
-  { id: 1, name: "Granada", fareAdjustment: 0, restaurants: 2 },
-  { id: 2, name: "San Fernando", fareAdjustment: 0, restaurants: 1 },
-  { id: 3, name: "Ciudad Jardín", fareAdjustment: 1_000, restaurants: 0 },
-  { id: 4, name: "Pance", fareAdjustment: 2_000, restaurants: 0 },
-];
-const fareExampleKm: [number, number, number, number][] = [
-  [1, 1, 0.8, 1.6],
-  [1, 2, 3.2, 4.1],
-  [1, 3, 9.4, 10.2],
-  [1, 4, 13.1, 14],
-  [2, 1, 3.4, 3.4],
-  [2, 2, 0.9, 0.9],
-  [2, 3, 6.2, 6.2],
-  [2, 4, 9.8, 9.8],
+  { id: 1, name: "Granada", fareAdjustment: 0 },
+  { id: 2, name: "San Fernando", fareAdjustment: 0 },
+  { id: 3, name: "Ciudad Jardín", fareAdjustment: 1_000 },
+  { id: 4, name: "Pance", fareAdjustment: 2_000 },
 ];
 
 // ---------------------------------------------------------------------------
@@ -327,38 +315,22 @@ async function handle(method: string, path: string, body: string | null, params:
     return json(c, 201);
   }
   if ((m = path.match(/^\/api\/couriers\/(\d+)\/profile$/))) {
-    const id = Number(m[1]);
-    if (method === "PUT") profiles.set(id, data);
-    return json(profiles.get(id) ?? { vehiclePlate: null, vehicleType: null, documentId: null, emergencyContactName: null, emergencyContactPhone: null });
+    return json(profiles.get(Number(m[1])) ?? { gpsDeviceId: null, gpsConsentAt: null, onboardingCompletedAt: null });
   }
   if ((m = path.match(/^\/api\/couriers\/(\d+)$/))) {
     const c = couriers.find((x) => x.id === Number(m![1]));
     if (c && typeof data.status === "string") c.status = data.status;
     if (c && data.active === false) c.active = false;
     if (c && "photo" in data) c.photo = data.photo;
+    if (c && typeof data.name === "string") c.name = data.name;
+    if (c && typeof data.phone === "string") c.phone = data.phone;
     return json(c ?? {});
   }
 
   if (path === "/api/settlement") return json(settlement(params));
 
-  if (path === "/api/fares/ejemplos") {
-    return json({
-      source: "calle",
-      fallbacks: 0,
-      unroutable: 0,
-      zones: fareZones,
-      restaurantsOutside: 0,
-      rows: fareExampleKm.map(([o, d, min, max]) => ({
-        originZoneId: o,
-        destinationZoneId: d,
-        restaurants: fareZones.find((z) => z.id === o)!.restaurants,
-        restaurantIds: [],
-        km: Math.round(((min + max) / 2) * 10) / 10,
-        kmMin: min,
-        kmMax: max,
-      })),
-    });
-  }
+  if (path === "/api/fares/ajustes" && method === "GET") return json(fareZones.map((z) => ({ id: z.id, name: z.name, fareAdjustment: z.fareAdjustment })));
+
   if (path === "/api/fares/ajustes" && method === "PUT") {
     for (const a of data.adjustments as { id: number; fareAdjustment: number }[]) {
       const z = fareZones.find((x) => x.id === a.id);

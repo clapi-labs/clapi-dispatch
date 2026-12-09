@@ -43,7 +43,7 @@ export async function listCouriers(): Promise<
     hasGps: boolean;
     simulator: SimulatorRole | null;
     /** Pendientes de regreso abiertos, por motivo. */
-    returnDebts: { datafono: number; plata: number } | null;
+    returnDebts: { datafono: number; plata: number; pedido: number } | null;
     /** Su ruta en orden, regresos incluidos: lo mismo que le llega por WhatsApp. */
     route: RouteStopView[];
     /** Debe un cuadre semanal vencido (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). */
@@ -193,44 +193,44 @@ export async function setCourierAdmin(id: number, isAdmin: boolean) {
   return courier ?? null;
 }
 
+/**
+ * Cambiar el nombre o el número (por ejemplo un número de Venezuela que quedó
+ * guardado con el 57). `taken`: ese número ya es de otra moto activa. El chat
+ * viejo se queda con el número anterior; el bot la reconoce por el nuevo
+ * apenas escriba.
+ */
+export async function updateCourierContact(id: number, input: { name: string; phone: string }): Promise<CourierRow | "taken" | null> {
+  const phone = toWaId(input.phone);
+  const [other] = await db
+    .select({ id: schema.couriers.id })
+    .from(schema.couriers)
+    .where(and(eq(schema.couriers.active, true), ne(schema.couriers.id, id), samePhone(schema.couriers.phone, phone)))
+    .limit(1);
+  if (other) return "taken";
+  const [courier] = await db.update(schema.couriers).set({ name: input.name, phone }).where(eq(schema.couriers.id, id)).returning();
+  return courier ?? null;
+}
+
 export async function setCourierPhoto(id: number, photo: string | null) {
   const [courier] = await db.update(schema.couriers).set({ photo }).where(eq(schema.couriers.id, id)).returning();
   return courier ?? null;
 }
 
-export type CourierProfile = Pick<
-  typeof schema.courierProfiles.$inferSelect,
-  "vehiclePlate" | "vehicleType" | "documentId" | "emergencyContactName" | "emergencyContactPhone"
->;
-
-export type CourierProfileWithGps = CourierProfile & {
+export type CourierProfileWithGps = {
   gpsDeviceId: string | null;
   gpsConsentAt: Date | null;
   onboardingCompletedAt: Date | null;
 };
 
-/** La ficha de "Ver más": vehículo y datos personales. Un motorizado al que
- *  todavía no se le ha llenado no tiene fila, y sale con todo vacío. */
+/** La ficha de "Ver más": el GPS y la activación. Un motorizado que todavía no
+ *  la tiene no tiene fila, y sale con todo vacío. */
 export async function getCourierProfile(courierId: number): Promise<CourierProfileWithGps> {
   const [row] = await db.select().from(schema.courierProfiles).where(eq(schema.courierProfiles.courierId, courierId)).limit(1);
   return {
-    vehiclePlate: row?.vehiclePlate ?? null,
-    vehicleType: row?.vehicleType ?? null,
-    documentId: row?.documentId ?? null,
-    emergencyContactName: row?.emergencyContactName ?? null,
-    emergencyContactPhone: row?.emergencyContactPhone ?? null,
     gpsDeviceId: row?.gpsDeviceId ?? null,
     gpsConsentAt: row?.gpsConsentAt ?? null,
     onboardingCompletedAt: row?.onboardingCompletedAt ?? null,
   };
-}
-
-export async function saveCourierProfile(courierId: number, profile: CourierProfile): Promise<CourierProfile> {
-  await db
-    .insert(schema.courierProfiles)
-    .values({ courierId, ...profile })
-    .onConflictDoUpdate({ target: schema.courierProfiles.courierId, set: { ...profile, updatedAt: new Date() } });
-  return profile;
 }
 
 /** Quitar de la flota sin borrar: su nombre sigue en el arqueo de los viajes

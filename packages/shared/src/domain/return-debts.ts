@@ -2,21 +2,23 @@ import { normalizeName } from "./restaurant-identity";
 
 /**
  * Pendientes de regreso (docs/FLUJO-DOMICILIARIO.md, «Pendientes de regreso»):
- * después de entregar, el domiciliario tiene que volver al restaurante porque
- * se llevó su datáfono o porque le quedó debiendo la comida. Lo declara él al
- * recoger; la agencia no maneja la plata: no hay montos, solo quién, a quién,
- * por qué y desde cuándo.
+ * el domiciliario tiene que volver al restaurante porque se llevó su datáfono,
+ * porque le quedó debiendo la comida, o porque cancelaron un pedido que ya
+ * había recogido y tiene que devolverlo. Los dos primeros los declara él al
+ * recoger; el pedido, el sistema al cancelar. La agencia no maneja la plata: no
+ * hay montos, solo quién, a quién, por qué y desde cuándo.
  *
  * Aquí lo que no depende de la base: qué dice el domiciliario cuando lo
  * escribe, cómo se agrupan y cuándo un datáfono lleva demasiado afuera. Lo
  * usan el bot, el portal y las alertas al celular.
  */
 
-export type ReturnDebtReason = "datafono" | "plata";
+export type ReturnDebtReason = "datafono" | "plata" | "pedido";
 
 export const DEBT_REASON_LABEL: Record<ReturnDebtReason, string> = {
   datafono: "Datáfono",
   plata: "Plata",
+  pedido: "Pedido",
 };
 
 // ---------------------------------------------------------------------------
@@ -183,6 +185,7 @@ export function datafonoLateAt(d: Pick<DebtRow, "reason" | "tripId" | "createdAt
 export function debtCloseText(reason: ReturnDebtReason, restaurant: string, codes: (string | null)[], { nudge = false } = {}): string {
   const list = joinCodes(codes);
   const of = list ? ` (${list})` : "";
+  if (reason === "pedido") return `📦 Devuelve el pedido${of} en ${restaurant} apenas puedas. Cuando lo entregues, toca «Ya lo devolví».`;
   if (nudge) {
     return reason === "datafono"
       ? `📢 Pasa por ${restaurant} a devolver el datáfono${of}. Cuando lo hagas, toca «Ya lo devolví».`
@@ -195,11 +198,12 @@ export function debtCloseText(reason: ReturnDebtReason, restaurant: string, code
 
 /** El título del botón que lo cierra (WhatsApp: máximo 20 caracteres). */
 export function debtCloseButtonTitle(reason: ReturnDebtReason): string {
-  return reason === "datafono" ? "✅ Ya lo devolví" : "✅ Ya pagué";
+  return reason === "plata" ? "✅ Ya pagué" : "✅ Ya lo devolví";
 }
 
 /** La confirmación al cerrarlo él. */
 export function debtClosedText(reason: ReturnDebtReason, restaurant: string): string {
+  if (reason === "pedido") return `✅ Anotado: devolviste el pedido en ${restaurant}.`;
   return reason === "datafono" ? `✅ Anotado: devolviste el datáfono en ${restaurant}.` : `✅ Anotado: le pagaste a ${restaurant}.`;
 }
 

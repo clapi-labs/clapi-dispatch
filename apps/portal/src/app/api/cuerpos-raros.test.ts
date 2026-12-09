@@ -29,7 +29,6 @@ before(async () => {
   const conversation = await import("./conversations/[id]/route");
   const couriers = await import("./couriers/route");
   const courier = await import("./couriers/[id]/route");
-  const profile = await import("./couriers/[id]/profile/route");
   const debts = await import("./pendientes/route");
   const debt = await import("./pendientes/[id]/route");
   const assign = await import("./trips/[id]/assign/route");
@@ -52,7 +51,6 @@ before(async () => {
     "POST /api/conversations/:id": (r: Request) => conversation.POST(r, id),
     "POST /api/couriers": (r: Request) => couriers.POST(r),
     "PATCH /api/couriers/:id": (r: Request) => courier.PATCH(r, id),
-    "PUT /api/couriers/:id/profile": (r: Request) => profile.PUT(r, id),
     "POST /api/pendientes": (r: Request) => debts.POST(r),
     "PUT /api/pendientes": (r: Request) => debts.PUT(r),
     "POST /api/pendientes/:id": (r: Request) => debt.POST(r, id),
@@ -106,7 +104,7 @@ describe("cuerpos raros en la API del portal (Postgres)", { skip: integrationSki
   });
 
   it("se están probando todas las rutas que leen JSON", () => {
-    assert.ok(Object.keys(handlers).length >= 25, `solo ${Object.keys(handlers).length}`);
+    assert.ok(Object.keys(handlers).length >= 24, `solo ${Object.keys(handlers).length}`);
   });
 
   for (const [label, raw] of NOT_OBJECTS) {
@@ -126,8 +124,7 @@ describe("cuerpos raros en la API del portal (Postgres)", { skip: integrationSki
 
   it("un objeto vacío tampoco rompe nada (en las rutas que no guardan algo por sí solo)", async () => {
     const failures: string[] = [];
-    // La ficha del motorizado con `{}` es una orden válida (dejar todo en blanco) y sobre un motorizado que no existe falla por la llave foránea: va aparte.
-    for (const name of Object.keys(handlers).filter((n) => n !== "PUT /api/couriers/:id/profile")) {
+    for (const name of Object.keys(handlers)) {
       try {
         const res = await send(name, "{}");
         if (res.status >= 500) failures.push(`${name} → ${res.status}`);
@@ -149,19 +146,6 @@ describe("cuerpos raros en la API del portal (Postgres)", { skip: integrationSki
         assert.equal(res.status, 400, raw);
       }
       assert.equal((await getAssignment(trip.id)).courierId, courier.id);
-    });
-
-    it("un cuerpo que no es un objeto no borra la ficha del motorizado (profile)", async () => {
-      const courier = await createCourier();
-      await db.insert(schema.courierProfiles).values({ courierId: courier.id, vehiclePlate: "ABC12D", vehicleType: "Moto" });
-      const real = await import("./couriers/[id]/profile/route");
-      for (const [, raw] of NOT_OBJECTS) {
-        const res = await real.PUT(request("PUT", `/api/couriers/${courier.id}/profile`, { raw: raw || undefined }), params({ id: courier.id }));
-        assert.equal(res.status, 400, raw);
-        assert.deepEqual(await res.json(), { error: "Cuerpo inválido" });
-      }
-      const [row] = await db.select().from(schema.courierProfiles);
-      assert.deepEqual([row.vehiclePlate, row.vehicleType], ["ABC12D", "Moto"]);
     });
 
     it("un cuerpo que no es un objeto no toca el chat (conversations)", async () => {

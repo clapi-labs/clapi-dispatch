@@ -8,7 +8,7 @@ describe("domiciliario quitado de la flota", () => {
   it("el aviso al quitarlo le dice que no le llegan servicios y cómo pedir volver, por su primer nombre", () => {
     const text = courierRemovedText("  Lauri Gómez ");
     assert.match(text, /^Lauri, la central te quitó de la flota/);
-    assert.match(text, /escríbeme Hola/);
+    assert.match(text, /escríbeme \*activo\*/);
   });
 
   it("si escribe estando fuera, se le dice que la central ya sabe que quiere volver", () => {

@@ -711,88 +711,6 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
     });
   });
 
-  describe("closeCustomerWaits(): vence la espera al cliente", () => {
-    async function waiting(w: World, minutes: number, over: Parameters<typeof assignedTrip>[1] = {}) {
-      const t = await ticketed(w, over);
-      await setAssignment(t.trip.id, { seenAt: minutesAgo(30), pickedUpAt: minutesAgo(25), customerWaitAt: minutesAgo(minutes) });
-      return t.trip;
-    }
-
-    it("pasados customerWaitMinutes: le dice al motorizado que devuelva el pedido y le avisa al restaurante", async () => {
-      const w = await world();
-      const t = await waiting(w, 11);
-      assert.deepEqual(await notify.closeCustomerWaits(), [t.id]);
-      assert.ok((await getAssignment(t.id)).undeliveredAt);
-
-      const [mine] = toCourier(w);
-      assert.equal(mine.text, `⏰ El cliente del pedido ${t.code} no contestó. Devuélvelo a Pizza Nona y toca «Devolví el pedido».`);
-      assert.deepEqual(mine.buttons.map((b) => b.id), [`returned:${t.id}`]);
-
-      const [theirs] = toRestaurant(w);
-      assert.equal(theirs.text, `⚠️ Pedido ${t.code}: el cliente no contestó en 10 minutos. El domiciliario te lo devuelve.`);
-      assert.equal(theirs.replyTo, t.sourceWaMessageId);
-    });
-
-    it("antes de que venza no hace nada", async () => {
-      const w = await world();
-      const t = await waiting(w, 5);
-      assert.deepEqual(await notify.closeCustomerWaits(), []);
-      assert.equal(outbox.length, 0);
-      assert.equal((await getAssignment(t.id)).undeliveredAt, null);
-    });
-
-    it("usa los minutos que configure la agencia, también en el aviso", async () => {
-      const w = await world();
-      await setBotConfig({ customerWaitMinutes: 3 });
-      const t = await waiting(w, 4);
-      assert.deepEqual(await notify.closeCustomerWaits(), [t.id]);
-      assert.match(toRestaurant(w)[0].text, /no contestó en 3 minutos/);
-    });
-
-    it("lo cierra una sola vez, aunque corran dos ticks a la vez", async () => {
-      const w = await world();
-      const t = await waiting(w, 12);
-      const [a, b] = await Promise.all([notify.closeCustomerWaits(), notify.closeCustomerWaits()]);
-      assert.equal(a.length + b.length, 1);
-      assert.deepEqual(await notify.closeCustomerWaits(), []);
-      assert.equal(toCourier(w).length, 1);
-      assert.equal(toRestaurant(w).length, 1);
-      assert.ok((await getAssignment(t.id)).undeliveredAt);
-    });
-
-    it("sin conversación del restaurante, igual le avisa al motorizado", async () => {
-      const w = await world();
-      const t = await waiting(w, 12, { conversationId: null });
-      assert.deepEqual(await notify.closeCustomerWaits(), [t.id]);
-      assert.equal(toCourier(w).length, 1);
-      assert.equal(toRestaurant(w).length, 0);
-    });
-
-    it("no toca lo que ya se entregó ni lo que ya no está en ruta", async () => {
-      const w = await world();
-      const done = await waiting(w, 12);
-      await deliverTrip(done.id, { place: "customer" });
-      const cancelled = await waiting(w, 12);
-      await db.update(schema.trips).set({ status: "cancelled" }).where(eq(schema.trips.id, cancelled.id));
-      outbox.length = 0;
-      assert.deepEqual(await notify.closeCustomerWaits(), []);
-      assert.equal(outbox.length, 0);
-    });
-
-    it("no vuelve sobre una espera que ya se cerró", async () => {
-      const w = await world();
-      const t = await waiting(w, 12);
-      await setAssignment(t.id, { undeliveredAt: minutesAgo(1) });
-      assert.deepEqual(await notify.closeCustomerWaits(), []);
-    });
-
-    it("sin cliente esperando no hace nada", async () => {
-      const w = await world();
-      await ticketed(w);
-      assert.deepEqual(await notify.closeCustomerWaits(), []);
-    });
-  });
-
   describe("entrega y cierre del servicio (notifyDelivered / notifyFinished)", () => {
     async function delivered(w: World, place: "customer" | "gate") {
       const { trip: t } = await ticketed(w);
@@ -1136,7 +1054,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   describe("remindClosingDebts(): antes de la hora límite del restaurante", () => {
     /** 23:10 en Cali: faltan 20 minutos para las 23:30 (la hora límite por defecto). */
     const NEAR_CLOSE = new Date("2026-11-11T04:10:00Z");
-    /** 8:00 p. m. en Cali: falta mucho. */
+    /** 20:00 en Cali: falta mucho. */
     const EARLY = new Date("2026-11-11T01:00:00Z");
 
     it("avisa una sola vez, con el mismo caso claro que el reclamo", async () => {
@@ -1163,7 +1081,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const w = await world();
       await db.update(schema.restaurants).set({ orderDeadline: "20:30" }).where(eq(schema.restaurants.id, w.restaurant.id));
       const { debt } = await debtWithDeliveredTrip(w, "datafono");
-      // 8:00 p. m.: faltan 30 para las 20:30, justo en la ventana (closingDebtMinutes = 30).
+      // 20:00: faltan 30 para las 20:30, justo en la ventana (closingDebtMinutes = 30).
       assert.deepEqual(await notify.remindClosingDebts(EARLY), [debt.id]);
     });
 
@@ -1277,8 +1195,27 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       await setAssignment(t.id, { pickedUpAt: new Date() });
       await cancelTrip(t.id, { reason: "El cliente canceló", charge: true });
       await notify.notifyCancelled(t.id, w.courier.id);
-      assert.match(plain(toCourier(w)[0].text), new RegExp(`Cancelaron el ${t.code}\\. Devuélvele el pedido al restaurante y cóbrale el domicilio: \\$ 8\\.000`));
-      assert.match(plain(toRestaurant(w)[0].text), new RegExp(`Tu pedido ${t.code} quedó cancelado\\. Como el domiciliario ya había salido, se cobra el domicilio: \\$ 8\\.000\\.`));
+      const [mine] = toCourier(w);
+      assert.match(plain(mine.text), new RegExp(`Cancelaron el ${t.code}\\*: el cliente canceló\\. 📦 Devuelve el pedido en Pizza Nona apenas puedas y cobra el domicilio: \\$ 8\\.000\\.`));
+      assert.match(plain(toRestaurant(w)[0].text), new RegExp(`Tu pedido ${t.code} quedó cancelado\\. Motivo: el cliente canceló\\. Como el domiciliario ya había salido, se cobra el domicilio: \\$ 8\\.000\\.`));
+      // Queda el pendiente de devolverlo, y el botón lo cierra.
+      const [debt] = (await openReturnDebts(w.courier.id)).filter((d) => d.reason === "pedido");
+      assert.equal(debt.tripId, t.id);
+      assert.deepEqual(mine.buttons.map((b) => b.id), [`debtok:${debt.id}`]);
+    });
+
+    it("el cliente no recibió el pedido: el «quedé debiendo» se cierra y el datáfono va con el pedido", async () => {
+      const w = await world();
+      const { trip: t } = await ticketed(w, { deliveryFee: 8_000 });
+      await setAssignment(t.id, { pickedUpAt: new Date() });
+      for (const reason of ["plata", "datafono"] as const) {
+        await declareReturnDebt({ courierId: w.courier.id, reason, restaurantName: "Pizza Nona", restaurantId: w.restaurant.id, tripId: t.id, declaredBy: "courier" });
+      }
+      await cancelTrip(t.id, { reason: "El cliente no recibió el pedido", charge: true });
+      await notify.notifyCancelled(t.id, w.courier.id);
+      const open = (await openReturnDebts(w.courier.id)).map((d) => d.reason).sort();
+      assert.deepEqual(open, ["datafono", "pedido"], "la plata se cierra: la comida vuelve al restaurante");
+      assert.match(plain(toCourier(w)[0].text), /: el cliente no recibió el pedido\. 📦 Devuelve el pedido y el datáfono en Pizza Nona apenas puedas/);
     });
 
     it("con la casilla desmarcada no le escribe al restaurante, y un viaje que no se canceló no avisa a nadie", async () => {

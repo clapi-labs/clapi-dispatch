@@ -1,3 +1,5 @@
+import { splitPhone } from "./phone-countries";
+
 export function formatCOP(value: number): string {
   return new Intl.NumberFormat("es-CO", {
     style: "currency",
@@ -25,6 +27,9 @@ export function formatPhone(phone: string): string {
   if (digits.length === 12 && digits.startsWith("57")) {
     return `+57 ${digits.slice(2, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
   }
+  // Un número de otro país (Flota y Restaurantes): su indicativo y el resto en grupos de 3.
+  const { code, local } = splitPhone(digits);
+  if (code !== "57") return `+${code} ${local.replace(/(\d{3})(?=\d{3,})/g, "$1 ")}`;
   return phone;
 }
 
@@ -48,9 +53,9 @@ export function durationLabel(totalSeconds: number): string {
   return `${hours} h ${minutes % 60} min`;
 }
 
-/** «3:42 p. m.», en hora de Cali: la hora de la última ubicación de una moto. */
+/** «15:42», en hora de Cali y en 24 horas: la hora de la última ubicación de una moto. */
 export function timeOfDay(at: Date | string): string {
-  return new Date(at).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" });
+  return new Date(at).toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 }
 
 /** "hace 2 min", "hace 1 h" — para el indicador de espera de la comanda. */

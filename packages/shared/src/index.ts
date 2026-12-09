@@ -5,7 +5,6 @@ export * from "./domain/gps";
 export * from "./domain/coordinates";
 export * from "./domain/service-zones";
 export * from "./domain/fare";
-export * from "./domain/fare-examples";
 export * from "./domain/return-debts";
 export * from "./domain/errand";
 export * from "./domain/places";

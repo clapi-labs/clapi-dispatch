@@ -22,7 +22,7 @@ import {
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
-import { datafonoLateAt, matchRestaurant } from "../domain/return-debts";
+import { datafonoLateAt, matchRestaurant, type ReturnDebtReason } from "../domain/return-debts";
 import { formatClock, isOpen, lastOpening } from "../domain/service-hours";
 import { diskAlertLevel, diskAlertMessage, type DiskLevel, type DiskUsage } from "../domain/system-health";
 import { getBotConfig } from "./bot-config";
@@ -316,7 +316,7 @@ const datafonoLate: AlertSource<{ id: number; courierName: string; restaurant: s
 const debtClaim: AlertSource<{
   id: number;
   restaurant: string;
-  reason: "datafono" | "plata" | null;
+  reason: ReturnDebtReason | null;
   closing: boolean;
   why: string;
   at: Date;

@@ -228,7 +228,7 @@ En 10.
 
 Lugar: Centro Comercial Aquarela, local [número].
 
-Horario: De 2:00 p. m. a 7:30 p. m.
+Horario: De 14:00 a 19:30
 
 Quedo muy pendiente de todo.
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
-import { CANCEL_REASONS, chargesOnCancel } from "@dispatch/shared/domain/trip-cancel";
+import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
 import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
@@ -11,7 +11,7 @@ import { ChargeAdjustDialog } from "@/components/ChargeAdjustDialog";
 import { Modal } from "@/components/Modal";
 import { PhoneLink } from "@/components/PhoneLink";
 import type { DeliveryOutcome } from "@/components/TripsProvider";
-import { formatCOP, initials } from "@/lib/format";
+import { formatCOP, initials, timeOfDay } from "@/lib/format";
 import type { Trip } from "@/lib/types";
 import { clock, useAfter, useNow } from "@/lib/use-now";
 
@@ -45,7 +45,7 @@ function Timer({ trip }: { trip: Trip }) {
     return (
       <span className={`${pill} bg-clapi-soft text-clapi-ink`}>
         <CheckCircle2 size={13} className="text-ok" />
-        {at ? at.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }) : "Finalizado"}
+        {at ? at.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" }) : "Finalizado"}
       </span>
     );
   }
@@ -166,7 +166,8 @@ const FIELD = "ease-ui h-10 w-full min-w-0 rounded-xl bg-sunken px-3 text-sm out
 function CancelTripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
   const errand = trip.kind === "errand";
   const withCourier = trip.courierId !== null;
-  const [choice, setChoice] = useState<string | null>(null);
+  // Con el cliente sin contestar, lo normal es cancelar porque no lo recibió.
+  const [choice, setChoice] = useState<string | null>(() => (trip.blockageKind === "customer_no_answer" ? NOT_RECEIVED_REASON : null));
   const [other, setOther] = useState("");
   const [charge, setCharge] = useState(() => withCourier && chargesOnCancel(trip));
   const [notifyRestaurant, setNotifyRestaurant] = useState(true);
@@ -424,6 +425,12 @@ export const TripCard = memo(function TripCard({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-3">
           {tag && <span className="rounded-full bg-gold px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-deep">{tag}</span>}
+          {/* La hora en que el restaurante dijo que estaría listo: así se ve sin abrir la tarjeta. */}
+          {!errand && trip.readyAt && (
+            <span title="Cuándo dijo el restaurante que estaría listo" className="rounded-full bg-clapi-soft px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-ink">
+              Listo {timeOfDay(trip.readyAt)}
+            </span>
+          )}
           {errand ? <ErrandBadge trip={trip} /> : <PhaseBadge trip={trip} alert={phaseAlert} />}
           {!errand && <PromiseBadge trip={trip} />}
         </div>
@@ -455,37 +462,40 @@ export const TripCard = memo(function TripCard({
             <ChargeHistory trip={trip} />
             {/* Las indicaciones que el bot sacó del pedido: referencias del lugar, con cuánto paga, etc. */}
             {trip.notes && !errand && <p className="text-xs leading-snug text-ink">{trip.notes}</p>}
-            {/* El cliente final no tiene chat con el bot: su número solo llama. */}
-            {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call />}
             {!trip.notes && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs text-ink-3">Sin información adicional</span>}
-            {/* Con el pedido en la mano ya no: eso lo arregla la central hablando con él. */}
-            {trip.status === "en_route" && isBeforePickup(tripPhase(trip)) && (
-              <button
-                type="button"
-                onClick={() => setAssigning(true)}
-                className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
-              >
-                <ArrowRightLeft size={13} /> Pasar a otra moto
-              </button>
-            )}
-            {(trip.status === "delivered" || trip.status === "cancelled") && (
-              <button
-                type="button"
-                onClick={() => setAdjusting(true)}
-                className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
-              >
-                <Pencil size={13} /> Ajustar valor
-              </button>
-            )}
-            {(trip.status === "pending" || isTripOpen(trip)) && (
-              <button
-                type="button"
-                onClick={() => setCancelling(true)}
-                className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
-              >
-                <X size={13} /> Cancelar {errand ? "encargo" : "pedido"}
-              </button>
-            )}
+            {/* El teléfono y las acciones en una fila, todos del mismo alto. El cliente
+                final no tiene chat con el bot: su número solo llama. */}
+            <div className="flex w-full flex-wrap items-center gap-2">
+              {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call className="h-8! rounded-xl! px-3! text-xs!" />}
+              {/* Con el pedido en la mano ya no: eso lo arregla la central hablando con él. */}
+              {trip.status === "en_route" && isBeforePickup(tripPhase(trip)) && (
+                <button
+                  type="button"
+                  onClick={() => setAssigning(true)}
+                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                >
+                  <ArrowRightLeft size={13} /> Pasar a otra moto
+                </button>
+              )}
+              {(trip.status === "delivered" || trip.status === "cancelled") && (
+                <button
+                  type="button"
+                  onClick={() => setAdjusting(true)}
+                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                >
+                  <Pencil size={13} /> Ajustar valor
+                </button>
+              )}
+              {(trip.status === "pending" || isTripOpen(trip)) && (
+                <button
+                  type="button"
+                  onClick={() => setCancelling(true)}
+                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
+                >
+                  <X size={13} /> Cancelar {errand ? "encargo" : "pedido"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

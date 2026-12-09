@@ -39,7 +39,8 @@ const view = () => ({
   tripId: returnDebts.tripId,
   tripCode: trips.code,
   createdAt: returnDebts.createdAt,
-  deliveredAt: assignments.deliveredAt,
+  // Un pedido cancelado ya no se usa: su datáfono cuenta como afuera desde la cancelación.
+  deliveredAt: sql<Date | null>`coalesce(${assignments.deliveredAt}, ${trips.cancelledAt})`.mapWith(assignments.deliveredAt),
   declaredBy: returnDebts.declaredBy,
   reminderAt: returnDebts.reminderAt,
   claimedAt: returnDebts.claimedAt,
@@ -127,14 +128,14 @@ export async function openGroupOf(debt: ReturnDebtView): Promise<DebtGroup<Retur
  * Cierra el grupo de un pendiente. La central cierra todo el grupo. El
  * domiciliario, con un datáfono, solo los de pedidos ya entregados (el de un
  * pedido que todavía lleva lo sigue usando); con plata, todo lo que le debe a
- * ese restaurante. Devuelve los que cerró.
+ * ese restaurante; un pedido devuelto, siempre. Devuelve los que cerró.
  */
 export async function resolveReturnDebtGroup(debtId: number, by: { kind: "courier" } | { kind: "central"; userId: number | null }): Promise<ReturnDebtView[]> {
   const debt = await getReturnDebt(debtId);
   if (!debt || debt.resolvedAt) return [];
   const group = await openGroupOf(debt);
   if (!group) return [];
-  const closable = group.debts.filter((d) => by.kind === "central" || d.reason === "plata" || d.deliveredAt !== null || d.tripId === null);
+  const closable = group.debts.filter((d) => by.kind === "central" || d.reason !== "datafono" || d.deliveredAt !== null || d.tripId === null);
   if (!closable.length) return [];
   const closed = await db
     .update(returnDebts)
@@ -264,15 +265,15 @@ export async function returnDebtsForPortal(historyDays = 7): Promise<{ open: Ret
 }
 
 /** Cuántos pendientes abiertos tiene cada domiciliario, por motivo: para Flota. */
-export async function openReturnDebtCounts(): Promise<Map<number, { datafono: number; plata: number }>> {
+export async function openReturnDebtCounts(): Promise<Map<number, { datafono: number; plata: number; pedido: number }>> {
   const rows = await db
     .select({ courierId: returnDebts.courierId, reason: returnDebts.reason, n: sql<number>`count(*)::int` })
     .from(returnDebts)
     .where(isNull(returnDebts.resolvedAt))
     .groupBy(returnDebts.courierId, returnDebts.reason);
-  const counts = new Map<number, { datafono: number; plata: number }>();
+  const counts = new Map<number, { datafono: number; plata: number; pedido: number }>();
   for (const r of rows) {
-    const c = counts.get(r.courierId) ?? { datafono: 0, plata: 0 };
+    const c = counts.get(r.courierId) ?? { datafono: 0, plata: 0, pedido: 0 };
     c[r.reason] += r.n;
     counts.set(r.courierId, c);
   }
