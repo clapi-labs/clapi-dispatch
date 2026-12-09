@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { createLiveRouterFromEnv } from "../domain/google-routes";
+import { createLiveRouterFromEnv, type RouteObserver } from "../domain/google-routes";
 import { createRoadRouter, straightRouteKm, type RoadDistance, type RoadRouter, type RoadSource } from "../domain/road-distance";
 import type { GeoPoint } from "../domain/dispatch/types";
 import { db } from "./client";
@@ -8,6 +8,7 @@ import { adjustmentZoneAt, fareBreakdown, fareRuleAt, type FareBreakdown, type P
 import { serviceVerdictAt } from "../domain/service-zones";
 import { listFareRules, type FareRuleView } from "./fare-rules";
 import { getFareRanges } from "./fares";
+import { recordRouteUsage } from "./metering";
 import { settings } from "./schema";
 import { listServiceZones } from "./service-zones";
 
@@ -73,11 +74,22 @@ export function osrmRouter(): RoadRouter {
   return osrm;
 }
 
+/** Cada medición con Google, o con el respaldo porque Google no respondió
+ *  (docs/METRICAS-Y-COSTOS.md). Sin llave no hay nada que contar. Google cobra
+ *  lo que responde bien, también si no encontró ruta. */
+const measureUsage: RouteObserver = async (google, distance) => {
+  if (google === "off") return;
+  const answered = google === "ok" || google === "no_route";
+  // Sin ruta en OSRM también lo midió OSRM, aunque la distancia venga vacía.
+  const backup = distance.source === "linea_recta" && distance.routable ? "linea_recta" : "calle";
+  await recordRouteUsage({ called: google !== "cooldown", ok: answered, billable: answered, fallback: answered ? null : backup });
+};
+
 let live: RoadRouter | null = null;
 /** Cotización en vivo: Google Routes → OSRM → línea recta × 1,3. Sin
  *  `GOOGLE_MAPS_API_KEY` (el portal no la tiene) salta directo a OSRM. */
 function liveRouter(): RoadRouter {
-  live ??= createLiveRouterFromEnv(process.env);
+  live ??= createLiveRouterFromEnv(process.env, measureUsage);
   return live;
 }
 

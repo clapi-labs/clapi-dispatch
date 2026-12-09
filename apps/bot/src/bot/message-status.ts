@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull, not, or, sql } from "drizzle-orm";
 
-import { db, schema } from "@dispatch/shared/db";
+import { waBillable } from "@dispatch/shared";
+import { db, recordDelivery, schema } from "@dispatch/shared/db";
 
 import type { WaStatus } from "@/services/whatsapp/types";
 
@@ -9,6 +10,8 @@ const NOT_DELIVERED = "⚠️ No se pudo entregar por WhatsApp";
 /**
  * Lo que Meta avisa de un mensaje nuestro. Nunca se responde:
  *
+ * - Todos: si lo cobra, en qué categoría y si llegó, para las métricas
+ *   (docs/METRICAS-Y-COSTOS.md).
  * - `read`: si el mensaje era para el motorizado del viaje, queda la hora en
  *   que lo leyó. Lo que lea el restaurante no cuenta.
  * - `failed`: se marca en el hilo del portal, porque el envío había salido bien
@@ -16,6 +19,17 @@ const NOT_DELIVERED = "⚠️ No se pudo entregar por WhatsApp";
  *   24 horas).
  */
 export async function handleMessageStatus(status: WaStatus) {
+  const seconds = Number(status.timestamp);
+  await recordDelivery({
+    waMessageId: status.id,
+    at: seconds > 0 ? new Date(seconds * 1000) : new Date(),
+    // Leído también es entregado: si el otro acuse se pierde, este basta.
+    delivered: status.status === "delivered" || status.status === "read",
+    failed: status.status === "failed",
+    billable: waBillable(status.pricing),
+    category: status.pricing?.category?.toLowerCase() ?? null,
+  });
+
   if (status.status === "failed") {
     const detail = status.errors?.[0];
     console.error("[whatsapp] mensaje no entregado", status.id, JSON.stringify(detail ?? null));

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  doublePrecision,
   date,
   index,
   integer,
@@ -19,7 +20,9 @@ import type { Interpretation, OrderDraft, PaymentMethod } from "../domain/extrac
 import type { OfferOutcome } from "../domain/dispatch/types";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
 import type { DemandConfig, DemandLevel, DemandMetrics, DemandSignal } from "../domain/demand";
+import type { AllocationPhase, UsageAudience, UsageKind, UsageSender, UsageSignal } from "../domain/metering";
 import type { ReturnDebtReason } from "../domain/return-debts";
+import type { DayUsage } from "../domain/usage-stats";
 
 /**
  * Esquema de CLAPI Dispatch.
@@ -304,6 +307,10 @@ export const trips = pgTable(
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
     cancelReason: text("cancel_reason"),
     cancelFee: integer("cancel_fee"),
+    /** Quién lo canceló: el restaurante (aunque lo haya hecho la central porque
+     *  él lo pidió), la central, o `undelivered` si se cerró sin entregar. Nulo
+     *  en los de antes de este dato. */
+    cancelledBy: text("cancelled_by").$type<"restaurant" | "central" | "undelivered">(),
 
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -938,6 +945,107 @@ export const demandChanges = pgTable(
   },
   (t) => [index("demand_changes_at_idx").on(t.at)],
 );
+
+// ---------------------------------------------------------------------------
+// Métricas y costos (docs/METRICAS-Y-COSTOS.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * Todo lo que se mide, una fila por cosa: un mensaje, una llamada a OpenAI o a
+ * Google, o una señal (pasó por la central, el bot se equivocó). Solo conteos y
+ * datos de cobro, nunca el contenido. Sin llaves foráneas a propósito: medir no
+ * puede frenar un pedido, y borrar un restaurante no borra lo que costó.
+ */
+export const usageEvents = pgTable(
+  "usage_events",
+  {
+    id: serial("id").primaryKey(),
+    kind: text("kind").notNull().$type<UsageKind>(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    conversationId: integer("conversation_id"),
+    restaurantId: integer("restaurant_id"),
+    /** Con quién es la conversación. */
+    audience: text("audience").$type<UsageAudience>(),
+    /** El pedido que se estaba armando (`OrderDraft.claveMedicion`). Si termina
+     *  en uno o más viajes, sus eventos pasan a ellos (`usage_allocations`). */
+    orderKey: text("order_key"),
+    /** Mensaje: salió (o llegó). Llamada: el proveedor respondió bien. */
+    ok: boolean("ok").notNull().default(true),
+
+    // Mensajes. El acuse de Meta puede llegar antes que el registro del envío:
+    // los dos escriben la misma fila, por su wamid.
+    waMessageId: text("wa_message_id"),
+    sender: text("sender").$type<UsageSender>(),
+    /** Mensaje: si Meta lo cobra, según su acuse (nulo: aún no lo informa).
+     *  Google: si esa respuesta se cobra. */
+    billable: boolean("billable"),
+    category: text("category"),
+    /** Meta cobra al entregar, no al enviar. */
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+
+    // OpenAI. `inputTokens` no incluye los que salieron de la caché.
+    model: text("model"),
+    inputTokens: integer("input_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    outputTokens: integer("output_tokens"),
+    images: integer("images"),
+
+    /** Ruta: `false` si ni se llamó a Google porque acababa de fallar. */
+    called: boolean("called").notNull().default(true),
+    /** Ruta: con qué se midió porque Google no respondió. */
+    fallback: text("fallback").$type<"calle" | "linea_recta">(),
+    signal: text("signal").$type<UsageSignal>(),
+  },
+  (t) => [
+    uniqueIndex("usage_events_wa_message_idx").on(t.waMessageId),
+    index("usage_events_at_idx").on(t.at),
+    index("usage_events_order_key_idx").on(t.orderKey),
+    index("usage_events_conversation_idx").on(t.conversationId, t.id),
+  ],
+);
+
+/**
+ * A qué servicios pertenece cada evento y qué parte le toca a cada uno (las
+ * partes de un evento suman 1). Un evento sin filas aquí es gasto sin servicio.
+ */
+export const usageAllocations = pgTable(
+  "usage_allocations",
+  {
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => usageEvents.id, { onDelete: "cascade" }),
+    tripId: integer("trip_id").notNull(),
+    share: doublePrecision("share").notNull(),
+    /** `postsale`: llegó cuando el servicio ya había terminado. */
+    phase: text("phase").notNull().$type<AllocationPhase>(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.tripId] }), index("usage_allocations_trip_idx").on(t.tripId)],
+);
+
+/**
+ * Los precios, en USD (y la tasa a COP). Solo se agregan filas: cada costo usa
+ * el precio vigente cuando ocurrió. El primero de cada clave vale también para
+ * lo anterior. Las claves: `domain/metering.ts`, `priceUnit`.
+ */
+export const usagePrices = pgTable(
+  "usage_prices",
+  {
+    id: serial("id").primaryKey(),
+    key: text("key").notNull(),
+    value: doublePrecision("value").notNull(),
+    effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("usage_prices_key_idx").on(t.key, t.effectiveFrom)],
+);
+
+/** Los totales de cada día de Cali, por hora. No se borran nunca: quedan
+ *  cuando el detalle (`usage_events`) pasa su tiempo de retención. */
+export const usageDaily = pgTable("usage_daily", {
+  day: text("day").primaryKey(),
+  data: jsonb("data").notNull().$type<DayUsage>(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /** Un pedido que no se recibió porque ninguna moto llegaba al restaurante en
  *  40 min (#160): la central lo ve en la página de demanda. */

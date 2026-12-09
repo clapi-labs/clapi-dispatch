@@ -28,6 +28,7 @@ Cada tema vive en un solo documento; los demás lo enlazan. Lo que falta por hac
 | [`docs/CONVERSACIONES-REALES.md`](docs/CONVERSACIONES-REALES.md) | Conversaciones reales del cliente, base de los casos de prueba |
 | [`docs/INFRAESTRUCTURA.md`](docs/INFRAESTRUCTURA.md) | Qué hay y por qué: arquitectura, entornos, servicios y decisiones de infraestructura |
 | [`docs/OPERACION.md`](docs/OPERACION.md) | Cómo se opera: desplegar, secretos, simulador, GPS de los domiciliarios, mapa de calles, fotos, usuarios, diagnóstico y avisos |
+| [`docs/METRICAS-Y-COSTOS.md`](docs/METRICAS-Y-COSTOS.md) | Qué es un servicio, qué se mide, cuánto cuesta y cómo actualizar los precios |
 | [`docs/ACCESO-SERVIDOR.md`](docs/ACCESO-SERVIDOR.md) | Crear tu llave y pedir acceso SSH al servidor |
 | [`docs/SEGURIDAD.md`](docs/SEGURIDAD.md) | Reglas mínimas de seguridad, qué hacer si se filtra una llave y la rutina mensual |
 | [`deploy/README.md`](deploy/README.md) | El servidor desde cero: primer despliegue, secretos y respaldo de la base |

@@ -1,4 +1,5 @@
 import { haversineKm, looksLikeMultiUnit, splitDoor } from "@dispatch/shared";
+import { recordGeocodeUsage } from "@dispatch/shared/db";
 
 import { env } from "../../env";
 import { mapsLinkIn, resolveMapsLink } from "./maps-link";
@@ -565,10 +566,16 @@ export async function requestGeocode(
     });
     if (!response.ok) {
       console.error(`[geocode] error HTTP ${response.status}`);
+      await recordGeocodeUsage({ ok: false, billable: false });
       return { kind: "failed" };
     }
-    return { kind: "response", data: (await response.json()) as GoogleGeocodeResponse };
+    const data = (await response.json()) as GoogleGeocodeResponse;
+    // Google cobra lo que responde, también si no encontró la dirección.
+    const answered = data.status === "OK" || data.status === "ZERO_RESULTS";
+    await recordGeocodeUsage({ ok: answered, billable: answered });
+    return { kind: "response", data };
   } catch (error) {
+    await recordGeocodeUsage({ ok: false, billable: false });
     console.error("[geocode] no se pudo consultar:", error instanceof Error ? error.message : error);
     return { kind: "failed" };
   }

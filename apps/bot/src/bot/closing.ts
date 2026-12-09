@@ -7,7 +7,7 @@ import {
   minutesLeft,
   normalizeDraft,
 } from "@dispatch/shared";
-import { db, getServiceHours, hoursFor, listRestaurants, normalizePhone, schema } from "@dispatch/shared/db";
+import { db, getServiceHours, hoursFor, listRestaurants, meterTurn, normalizePhone, schema } from "@dispatch/shared/db";
 
 import { say } from "@/bot/messaging";
 
@@ -77,7 +77,7 @@ export async function handleClosing(now = new Date()): Promise<number[]> {
     // Ya se le dijo en esta jornada, con otro pedido: no se repite.
     if (await remindedSince(c.id, opening)) continue;
 
-    await say(c.id, c.phone, closingReminderMessage(restaurantHours.deadline), { replyTo: draft.mensajeOrigen });
+    await meterTurn({ conversationId: c.id }, () => say(c.id, c.phone, closingReminderMessage(restaurantHours.deadline), { replyTo: draft.mensajeOrigen }));
     reminded.push(c.id);
   }
   return reminded;

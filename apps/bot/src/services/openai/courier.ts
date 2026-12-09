@@ -1,4 +1,5 @@
 import { env } from "@/env";
+import { callOpenAi } from "./usage";
 
 /**
  * Qué quiere decir un mensaje escrito del motorizado. Lo normal es que no
@@ -24,9 +25,7 @@ const PROMPT = `Eres la central de una agencia de domicilios en Cali. Un motoriz
 /** Si OpenAI falla, el mensaje se trata como novedad: que lo vea una persona. */
 export async function classifyCourierMessage(text: string): Promise<CourierIntent> {
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.openai.apiKey}` },
+    const response = await callOpenAi({
       body: JSON.stringify({
         model: env.openai.chatModel,
         response_format: { type: "json_object" },

@@ -466,6 +466,7 @@ Al terminar cada prueba: `docker start …` y comprobar el aviso de recuperació
 | `messages` (los chats: es el único historial, no hay coexistencia con WhatsApp Business) | 365 días (mínimo 30) | `RETENTION_MESSAGES_DAYS` |
 | `engine_evaluations` (las que esperan moto no se borran nunca) | 30 días | `RETENTION_ENGINE_EVALUATIONS_DAYS` |
 | `processed_messages` (webhooks ya atendidos) | 14 días | `RETENTION_PROCESSED_MESSAGES_DAYS` |
+| `usage_events` (detalle de [métricas y costos](METRICAS-Y-COSTOS.md), por meses completos; los totales por día se guardan siempre) | 400 días (mínimo 90) | `RETENTION_USAGE_EVENTS_DAYS` |
 | `trips`, `assignments` | Siempre (Finanzas) | — |
 
 Lo borrado queda en el log del bot: `[tick] retención: …`. Postgres reutiliza el espacio de lo borrado, pero no lo devuelve al disco: si se necesita liberar de verdad, `VACUUM FULL` sobre la tabla (la bloquea mientras corre; hacerlo fuera de horario).

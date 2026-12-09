@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 
-import { db, nextTripCode, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
+import { db, nextTripCode, noteTripCreated, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
 import { fullAddress, requiresCashReturn, tripPhase, type DeliveryDraft, type FareSplit, type TripPhase } from "@dispatch/shared";
 
 /** La recogida de un restaurante registrado, con su detalle ("Local 12") si lo tiene. */
@@ -71,6 +71,7 @@ export async function createTrip(
       ...fareSplitColumns(draft.cotizacion?.desglose ?? null, price),
     })
     .returning();
+  noteTripCreated(trip.id);
   return trip;
 }
 

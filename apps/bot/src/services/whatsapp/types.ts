@@ -1,3 +1,5 @@
+import type { WaPricing } from "@dispatch/shared";
+
 /** Forma del webhook de la Cloud API — solo lo que usamos. Igual que CLAPI. */
 
 export type WaTextMessage = {
@@ -66,6 +68,10 @@ export type WaStatus = {
   id: string;
   status: "sent" | "delivered" | "read" | "failed";
   recipient_id: string;
+  /** Segundos desde 1970, como texto. */
+  timestamp?: string;
+  /** Si Meta lo cobra y en qué categoría. No todos los acuses lo traen. */
+  pricing?: WaPricing;
   errors?: { code?: number; title?: string }[];
 };
 
@@ -98,6 +104,8 @@ export type IncomingMessage = {
   timestamp: Date;
   /** El wamid del mensaje que citó, si respondió a uno. */
   replyTo?: string | null;
+  /** El wamid de cada mensaje del turno, si son varios. */
+  turnMessageIds?: string[];
 } & (
   /** Un turno: lo que el restaurante mandó seguido, junto (`bot/turns.ts`).
    *  `images`: fotos (ids de Meta); el texto es su pie de foto o lo que se

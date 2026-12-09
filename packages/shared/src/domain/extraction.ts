@@ -159,6 +159,8 @@ export type TripUpdate = Partial<
 > & {
   /** Cuándo se dijo el tiempo (ISO), para contar desde ahí. */
   desde: string;
+  /** Con qué clave se mide este cambio hasta saber de qué pedido habla. */
+  claveMedicion?: string;
   /** «El cliente ya contestó», «ya baja»: el restaurante habló con su cliente
    *  y la moto que lo espera debe saberlo (`bot/trip-updates.ts`). */
   clienteSale?: boolean;
@@ -207,6 +209,9 @@ export type OrderDraft = {
   recordatorioCierre?: boolean;
   /** Última vez que este borrador recibió datos del restaurante o de la central. */
   actualizadoEn?: string | null;
+  /** Con qué clave se mide lo que cuesta este pedido, desde su primer mensaje
+   *  hasta que se confirma (docs/METRICAS-Y-COSTOS.md). No cambia el pedido. */
+  claveMedicion?: string;
 };
 
 /** Tiempo máximo que un borrador abandonado sin asesor sigue activo antes de

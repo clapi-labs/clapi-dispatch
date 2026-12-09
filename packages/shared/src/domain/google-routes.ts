@@ -1,5 +1,5 @@
 import type { GeoPoint } from "./dispatch/types";
-import { createRoadRouter, type RoadDistance, type RoadRouter, type RoadRouterOptions } from "./road-distance";
+import { createRoadRouter, type RoadDistance, type RoadRouter } from "./road-distance";
 
 /**
  * Km del domicilio con Google Routes API, para las cotizaciones en vivo del
@@ -50,8 +50,16 @@ export type GoogleRoutesOptions = {
 
 type GoogleRoutesBody = { routes?: { distanceMeters?: number }[]; error?: { message?: string; status?: string } };
 
-/** Un cliente de Google Routes: `distance` devuelve los km, o `null` si no se
- *  pudo medir con Google (sin llave, caída, tiempo, o sin ruta de carro). */
+/**
+ * Qué pasó con Google: `ok`; `no_route`, respondió sin ruta de carro; `failed`,
+ * no respondió bien; `cooldown`, ni se llamó porque acababa de fallar; `off`,
+ * no hay llave.
+ */
+export type GoogleOutcome = "ok" | "no_route" | "failed" | "cooldown" | "off";
+
+/** Un cliente de Google Routes: `measure` devuelve los km y qué pasó; `distance`
+ *  solo los km, o `null` si no se pudo medir con Google (sin llave, caída,
+ *  tiempo, o sin ruta de carro). */
 export function createGoogleRoutes(options: GoogleRoutesOptions) {
   const timeoutMs = options.timeoutMs ?? GOOGLE_TIMEOUT_MS;
   const retryAfterMs = options.retryAfterMs ?? GOOGLE_RETRY_AFTER_MS;
@@ -61,56 +69,66 @@ export function createGoogleRoutes(options: GoogleRoutesOptions) {
   let downUntil = 0;
   let down = false;
 
+  async function measure(from: GeoPoint, to: GeoPoint): Promise<{ km: number | null; outcome: GoogleOutcome }> {
+    if (!options.apiKey) return { km: null, outcome: "off" };
+    if (now() < downUntil) return { km: null, outcome: "cooldown" };
+    try {
+      const response = await doFetch(GOOGLE_ROUTES_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Goog-Api-Key": options.apiKey, "X-Goog-FieldMask": "routes.distanceMeters" },
+        body: JSON.stringify({
+          origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
+          destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
+          travelMode: "DRIVE",
+          routingPreference: "TRAFFIC_UNAWARE",
+          computeAlternativeRoutes: true,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const body = (await response.json().catch(() => null)) as GoogleRoutesBody | null;
+      if (!response.ok) throw new Error(`HTTP ${response.status} ${body?.error?.status ?? ""} ${body?.error?.message ?? ""}`.trim());
+      if (down) log("[calles] Google Routes volvió a responder: se cotiza otra vez con Google.");
+      down = false;
+      const km = shortestRouteKm(body?.routes);
+      // 200 sin ruta de carro: Google está sano, pero no sirve para este par.
+      if (km === null) log("[calles] Google Routes no devolvió ruta de carro: se mide con OSRM.");
+      return { km, outcome: km === null ? "no_route" : "ok" };
+    } catch (error) {
+      const reason = error instanceof Error ? (error.name === "TimeoutError" ? `no respondió en ${timeoutMs} ms` : error.message) : String(error);
+      if (!down) log(`[calles] Google Routes falló (${reason}): se usa OSRM y se reintenta en ${retryAfterMs / 1000} s.`);
+      down = true;
+      downUntil = now() + retryAfterMs;
+      return { km: null, outcome: "failed" };
+    }
+  }
+
   return {
+    measure,
     async distance(from: GeoPoint, to: GeoPoint): Promise<number | null> {
-      if (!options.apiKey || now() < downUntil) return null;
-      try {
-        const response = await doFetch(GOOGLE_ROUTES_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Goog-Api-Key": options.apiKey, "X-Goog-FieldMask": "routes.distanceMeters" },
-          body: JSON.stringify({
-            origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } },
-            destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } },
-            travelMode: "DRIVE",
-            routingPreference: "TRAFFIC_UNAWARE",
-            computeAlternativeRoutes: true,
-          }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        const body = (await response.json().catch(() => null)) as GoogleRoutesBody | null;
-        if (!response.ok) throw new Error(`HTTP ${response.status} ${body?.error?.status ?? ""} ${body?.error?.message ?? ""}`.trim());
-        if (down) log("[calles] Google Routes volvió a responder: se cotiza otra vez con Google.");
-        down = false;
-        const km = shortestRouteKm(body?.routes);
-        // 200 sin ruta de carro: Google está sano, pero no sirve para este par.
-        if (km === null) log("[calles] Google Routes no devolvió ruta de carro: se mide con OSRM.");
-        return km;
-      } catch (error) {
-        const reason = error instanceof Error ? (error.name === "TimeoutError" ? `no respondió en ${timeoutMs} ms` : error.message) : String(error);
-        if (!down) log(`[calles] Google Routes falló (${reason}): se usa OSRM y se reintenta en ${retryAfterMs / 1000} s.`);
-        down = true;
-        downUntil = now() + retryAfterMs;
-        return null;
-      }
+      return (await measure(from, to)).km;
     },
   };
 }
 
 export type GoogleRoutes = ReturnType<typeof createGoogleRoutes>;
 
+/** Se llama con cada medición en vivo, para contar las llamadas y los respaldos. */
+export type RouteObserver = (google: GoogleOutcome, distance: RoadDistance) => Promise<unknown>;
+
 /** El medidor de las cotizaciones en vivo: Google primero; si no responde, el
  *  OSRM propio, que a su vez cae a línea recta × 1,3. */
-export function createLiveRouter(google: GoogleRoutes, osrm: RoadRouter): RoadRouter {
+export function createLiveRouter(google: GoogleRoutes, osrm: RoadRouter, observe?: RouteObserver): RoadRouter {
   return {
     async distance(from: GeoPoint, to: GeoPoint): Promise<RoadDistance> {
-      const km = await google.distance(from, to);
-      if (km !== null) return { km, source: "google", routable: true };
-      return osrm.distance(from, to);
+      const { km, outcome } = await google.measure(from, to);
+      const distance: RoadDistance = km !== null ? { km, source: "google", routable: true } : await osrm.distance(from, to);
+      await observe?.(outcome, distance);
+      return distance;
     },
   };
 }
 
 /** Atajo para el proceso: lee la llave y OSRM del entorno. */
-export function createLiveRouterFromEnv(env: Record<string, string | undefined>, osrmOptions: Partial<RoadRouterOptions> = {}): RoadRouter {
-  return createLiveRouter(createGoogleRoutes({ apiKey: env.GOOGLE_MAPS_API_KEY ?? "" }), createRoadRouter({ url: env.OSRM_URL ?? "", ...osrmOptions }));
+export function createLiveRouterFromEnv(env: Record<string, string | undefined>, observe?: RouteObserver): RoadRouter {
+  return createLiveRouter(createGoogleRoutes({ apiKey: env.GOOGLE_MAPS_API_KEY ?? "" }), createRoadRouter({ url: env.OSRM_URL ?? "" }), observe);
 }

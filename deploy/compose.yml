@@ -91,6 +91,7 @@ services:
       MEDIA_CONCURRENCY: ${MEDIA_CONCURRENCY:-2}
       # Retención en días (domain/retention.ts); vacío = el valor por defecto, 0 = sin borrar.
       RETENTION_MESSAGES_DAYS: ${RETENTION_MESSAGES_DAYS:-}
+      RETENTION_USAGE_EVENTS_DAYS: ${RETENTION_USAGE_EVENTS_DAYS:-}
       RETENTION_ENGINE_EVALUATIONS_DAYS: ${RETENTION_ENGINE_EVALUATIONS_DAYS:-}
       RETENTION_PROCESSED_MESSAGES_DAYS: ${RETENTION_PROCESSED_MESSAGES_DAYS:-}
     volumes:
@@ -134,10 +135,11 @@ services:
       # Las fotos de los chats, solo lectura: las escribe y las limpia el bot.
       MEDIA_DIR: /data/media
       MEDIA_RETENTION_DAYS: ${MEDIA_RETENTION_DAYS:-30}
-      # Quién ve «Salud del sistema» (/salud), correos separados por coma; vacío = todos.
+      # Quién ve «Salud del sistema» (/salud; vacío = todos) y «Costos» (/costos; vacío = nadie), correos separados por coma.
       PORTAL_ADMIN_EMAILS: ${PORTAL_ADMIN_EMAILS:-}
       # Solo para mostrarla en /salud: la aplica el bot.
       RETENTION_MESSAGES_DAYS: ${RETENTION_MESSAGES_DAYS:-}
+      RETENTION_USAGE_EVENTS_DAYS: ${RETENTION_USAGE_EVENTS_DAYS:-}
       RETENTION_ENGINE_EVALUATIONS_DAYS: ${RETENTION_ENGINE_EVALUATIONS_DAYS:-}
       RETENTION_PROCESSED_MESSAGES_DAYS: ${RETENTION_PROCESSED_MESSAGES_DAYS:-}
     volumes:
