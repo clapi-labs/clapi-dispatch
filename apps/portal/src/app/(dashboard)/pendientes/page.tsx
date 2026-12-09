@@ -2,7 +2,7 @@
 
 import { datafonoLateAt, groupDebts, joinCodes } from "@dispatch/shared/domain/return-debts";
 import { sameRestaurant } from "@dispatch/shared";
-import { AlertCircle, Check, Clock, CreditCard, Plus, Send, Wallet } from "lucide-react";
+import { AlertCircle, Check, Clock, CreditCard, Package, Plus, Send, Wallet } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 
 import { ConfirmDialog, Modal } from "@/components/Modal";
@@ -21,6 +21,7 @@ const toRow = (d: ReturnDebt): DebtRow => ({ ...d, createdAt: new Date(d.created
 const REASON = {
   datafono: { label: "Datáfono", icon: CreditCard, tone: "bg-clapi-soft text-clapi-ink" },
   plata: { label: "Plata", icon: Wallet, tone: "bg-gold-soft text-gold-ink" },
+  pedido: { label: "Devolver pedido", icon: Package, tone: "bg-danger-soft text-danger" },
 } as const;
 
 /**

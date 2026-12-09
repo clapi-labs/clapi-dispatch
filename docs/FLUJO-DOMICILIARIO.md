@@ -128,6 +128,7 @@ Después de entregar, a veces tiene que volver al restaurante:
 
 - **Datáfono:** el cliente pagó con tarjeta y él lleva la máquina del restaurante, que la necesita de vuelta.
 - **Plata:** no pudo pagar la comida al recogerla y le quedó debiendo al restaurante, que acepta que pague más tarde, incluso al final del día.
+- **Pedido:** cancelaron un pedido que ya había recogido (por ejemplo, el cliente no lo recibió) y tiene que devolver la comida. Este no lo declara él: lo crea el sistema al cancelar, va siempre en su ruta («Devuelve el pedido en Donde Lucho») y se cierra con «✅ Ya lo devolví» (ver «Cliente que no contesta»).
 
 La agencia no maneja las bases ni la plata de los domiciliarios: **decirlo es responsabilidad del domiciliario**, y el sistema lleva esos pendientes y se los muestra a la central. No se registran montos: solo quién, a quién, por qué y desde cuándo. Tabla `return_debts`; las reglas están en `packages/shared/src/domain/return-debts.ts` y lo de la base en `packages/shared/src/db/return-debts.ts`.
 
@@ -317,7 +318,17 @@ Cómo se enciende y se usa: [OPERACION.md](OPERACION.md), «Simulador».
 
 ## Cliente que no contesta
 
-La lista de entrega también trae «Cliente no contesta». El domiciliario espera hasta 10 minutos (`customerWaitMinutes`) sin recibir pedidos, y el restaurante recibe el aviso para contactar al cliente, porque la agencia nunca le escribe. Si el restaurante logra hablar con su cliente y escribe «ya contestó», «ya sale» o «ya baja», el bot se lo pasa a la moto («el restaurante habló con el cliente y ya sale») y la espera vuelve a contar desde ahí; si la espera ya se había cumplido y la moto va de regreso, el chat pasa a la central para decidir si vuelve (`routeCustomerComing` en `apps/bot/src/bot/trip-updates.ts`). Si el cliente sale, marca la entrega. Si no, le llega «Devolví el pedido», el restaurante se entera y, al tocarlo, el viaje se cancela. Hoy un pedido devuelto no suma al arqueo.
+La lista de entrega también trae «Cliente no contesta». Al tocarlo:
+
+1. **Al domiciliario:** «Listo 👍 Ya le avisamos a la central. Espera ahí: la central te dice qué hacer. Si el cliente sale, marca la entrega.», con los botones de entrega. Mientras espera no recibe pedidos nuevos.
+2. **A la central:** alerta urgente al celular (🚨 «Cliente no contesta · A-07», ver [INTERVENCION-MANUAL](INTERVENCION-MANUAL.md), «Alertas al celular») y el pedido sale marcado en Viajes. **Al restaurante el bot no le escribe**: la central habla con él y decide.
+3. **Si el cliente sale**, el domiciliario marca la entrega como siempre. Si el restaurante le escribe al bot «ya contestó», «ya sale» o «ya baja», el bot se lo pasa a la moto («el restaurante habló con el cliente y ya sale») (`routeCustomerComing` en `apps/bot/src/bot/trip-updates.ts`).
+4. **Si no lo recibe**, la central cancela el pedido en Viajes con el motivo **«El cliente no recibió el pedido»**, que ya viene elegido. Se cobra el domicilio por regla (la moto ya salió) y la central lo puede cambiar.
+   - Al restaurante, si se deja marcado: «❌ Tu pedido A-07 quedó cancelado. Motivo: el cliente no recibió el pedido. Como el domiciliario ya había salido, se cobra el domicilio: $7.000.»
+   - Al domiciliario: «❌ *Cancelaron el A-07*: el cliente no recibió el pedido. 📦 Devuelve el pedido en Donde Lucho apenas puedas y cobra el domicilio: $7.000. Cuando lo entregues, toca «Ya lo devolví» 👇», con el botón **«✅ Ya lo devolví»**.
+   - Queda el pendiente de regreso **«Pedido»** (ver «Pendientes de regreso»). Si al recoger había tocado «Quedé debiendo», ese pendiente de plata se cierra: la comida vuelve al restaurante y ya no la debe. Si se llevó el datáfono, el mensaje dice «Devuelve el pedido y el datáfono» y un solo regreso cierra los dos.
+
+Ya no hay espera automática: el sistema no da el pedido por no entregado al pasar los minutos, lo decide la central.
 
 ## Cuando la central interviene
 

@@ -118,7 +118,7 @@ export type Courier = {
    *  con quién va ahora. */
   simulator?: { role: "simulated" | "test" | "real"; partner: string | null } | null;
   /** Pendientes de regreso abiertos, por motivo (Pendientes). */
-  returnDebts?: { datafono: number; plata: number } | null;
+  returnDebts?: { datafono: number; plata: number; pedido: number } | null;
   /** Debe un cuadre semanal vencido: al conectarla desde Flota, la central lo confirma. */
   owesDues?: boolean;
   /** Su ruta en orden, con los regresos al restaurante como paradas (`B`). */
@@ -132,7 +132,8 @@ export type ReturnDebt = {
   courierName: string;
   restaurantId: number | null;
   restaurantName: string;
-  reason: "datafono" | "plata";
+  /** `pedido`: devolver un pedido cancelado que ya había recogido. */
+  reason: "datafono" | "plata" | "pedido";
   tripId: number | null;
   tripCode: string | null;
   createdAt: string;

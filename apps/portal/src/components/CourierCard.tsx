@@ -102,6 +102,7 @@ export function CourierCard({
               {[
                 courier.returnDebts.datafono && `💳 ${courier.returnDebts.datafono > 1 ? `${courier.returnDebts.datafono} datáfonos` : "Datáfono"}`,
                 courier.returnDebts.plata && `💵 Debe ${courier.returnDebts.plata > 1 ? `${courier.returnDebts.plata} pedidos` : "plata"}`,
+                courier.returnDebts.pedido && `📦 Devolver ${courier.returnDebts.pedido > 1 ? `${courier.returnDebts.pedido} pedidos` : "pedido"}`,
               ]
                 .filter(Boolean)
                 .join(" · ")}

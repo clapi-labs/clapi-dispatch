@@ -25,7 +25,7 @@ export type ReturnStop = {
   reason: ReturnDebtReason;
   restaurantId: number | null;
   restaurantName: string;
-  /** Si va en la ruta: el datáfono siempre; la plata, desde que se le pidió
+  /** Si va en la ruta: el datáfono y el pedido devuelto siempre; la plata, desde que se le pidió
    *  pasar a pagar (demanda baja con la moto libre, «Mandar ya» o porque
    *  recoge en ese restaurante). */
   inRoute: boolean;
@@ -108,7 +108,10 @@ export type RouteLine =
 
 /** «Recoge A-08 en Donde Lucho», «Devuelve el datáfono en Donde Lucho». */
 export function routeLineText(line: RouteLine): string {
-  if (line.tipo === "B") return line.reason === "datafono" ? `Devuelve el datáfono en ${line.restaurant}` : `Paga en ${line.restaurant}`;
+  if (line.tipo === "B") {
+    if (line.reason === "pedido") return `Devuelve el pedido en ${line.restaurant}`;
+    return line.reason === "datafono" ? `Devuelve el datáfono en ${line.restaurant}` : `Paga en ${line.restaurant}`;
+  }
   const zone = line.zone ? ` (${line.zone})` : "";
   switch (line.tipo) {
     case "R":
@@ -148,10 +151,11 @@ export function routeText(lines: RouteLine[]): string | null {
 /** «♻️ Aprovecha y devuelve el datáfono en Donde Lucho»: recoge donde tiene un
  *  pendiente y lo hace en la misma vuelta. */
 export function sameTripReturnText(reasons: ReturnDebtReason[], restaurant: string): string | null {
-  const datafono = reasons.includes("datafono");
-  const plata = reasons.includes("plata");
-  if (!datafono && !plata) return null;
-  const what = datafono && plata ? "devuelve el datáfono y paga" : datafono ? "devuelve el datáfono" : "paga";
+  const parts = [reasons.includes("pedido") && "devuelve el pedido", reasons.includes("datafono") && "devuelve el datáfono", reasons.includes("plata") && "paga"].filter(
+    (p): p is string => !!p,
+  );
+  if (!parts.length) return null;
+  const what = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} y ${parts[parts.length - 1]}`;
   return `♻️ *Aprovecha y ${what} en ${restaurant}.*`;
 }
 

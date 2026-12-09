@@ -78,13 +78,18 @@ type Parada = {
   listo_ts?: number;
   /** En `R`, la hora prometida al restaurante: un pedido nuevo no la puede pasar (#161). */
   prometido_ts?: number;
-  motivo?: ReturnDebtReason;
+  motivo?: EngineReason;
   restaurante_id?: number;
 };
 
 /** Un pendiente que no va en la ruta (la plata con demanda alta): solo sirve
  *  para la ventaja del mismo restaurante. */
-type Pendiente = { pedido: number; motivo: ReturnDebtReason; punto: [number, number]; restaurante_id?: number };
+type Pendiente = { pedido: number; motivo: EngineReason; punto: [number, number]; restaurante_id?: number };
+
+/** El engine conoce dos motivos de regreso. Devolver un pedido cancelado va
+ *  como el datáfono: siempre en la ruta y sin aplazarse por la plata. */
+type EngineReason = "datafono" | "plata";
+const engineReason = (reason: ReturnDebtReason): EngineReason => (reason === "plata" ? "plata" : "datafono");
 
 export type EvaluarRequest = {
   ahora: number;
@@ -139,7 +144,7 @@ function paradasDe(c: SnapshotCourier, trips: SnapshotActiveTrip[], level: Deman
   return stops.map(({ tipo, pedido }): Parada => {
     if (tipo === "B") {
       const r = returns.find((x) => x.id === pedido)!;
-      return { tipo, punto: point(r.location!), pedido, motivo: r.reason, ...restaurantField(r.restaurantId) };
+      return { tipo, punto: point(r.location!), pedido, motivo: engineReason(r.reason), ...restaurantField(r.restaurantId) };
     }
     const t = located.find((x) => x.id === pedido)!;
     const punto = point(tipo === "C" || tipo === "W" ? t.deliveryLocation! : t.pickupLocation!);
@@ -162,7 +167,7 @@ function paradasDe(c: SnapshotCourier, trips: SnapshotActiveTrip[], level: Deman
 function pendientesDe(c: SnapshotCourier): Pendiente[] {
   return (c.returns ?? [])
     .filter((r) => !r.inRoute && r.location)
-    .map((r) => ({ pedido: r.id, motivo: r.reason, punto: point(r.location!), ...restaurantField(r.restaurantId) }));
+    .map((r) => ({ pedido: r.id, motivo: engineReason(r.reason), punto: point(r.location!), ...restaurantField(r.restaurantId) }));
 }
 
 /** Los demás pendientes con hora prometida, con recogida y entrega ubicadas, en

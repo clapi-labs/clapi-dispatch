@@ -260,7 +260,7 @@ stateDiagram-v2
     pending --> en_route: el despacho le da moto (al confirmar o en un tick)
     en_route --> pending: la central se lo quita a la moto antes de recoger
     en_route --> delivered: el motorizado marca la entrega (al cliente o en portería)
-    en_route --> cancelled: el cliente no contestó y el pedido se devolvió
+    en_route --> cancelled: el cliente no recibió el pedido y la central lo canceló
     delivered --> [*]: terminó al entregar (un pendiente de regreso va aparte)
     cancelled --> [*]
 ```

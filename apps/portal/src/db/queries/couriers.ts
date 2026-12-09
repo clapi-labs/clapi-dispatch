@@ -43,7 +43,7 @@ export async function listCouriers(): Promise<
     hasGps: boolean;
     simulator: SimulatorRole | null;
     /** Pendientes de regreso abiertos, por motivo. */
-    returnDebts: { datafono: number; plata: number } | null;
+    returnDebts: { datafono: number; plata: number; pedido: number } | null;
     /** Su ruta en orden, regresos incluidos: lo mismo que le llega por WhatsApp. */
     route: RouteStopView[];
     /** Debe un cuadre semanal vencido (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). */

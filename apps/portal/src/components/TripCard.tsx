@@ -1,7 +1,7 @@
 "use client";
 
 import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
-import { CANCEL_REASONS, chargesOnCancel } from "@dispatch/shared/domain/trip-cancel";
+import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
 import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
@@ -166,7 +166,8 @@ const FIELD = "ease-ui h-10 w-full min-w-0 rounded-xl bg-sunken px-3 text-sm out
 function CancelTripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
   const errand = trip.kind === "errand";
   const withCourier = trip.courierId !== null;
-  const [choice, setChoice] = useState<string | null>(null);
+  // Con el cliente sin contestar, lo normal es cancelar porque no lo recibió.
+  const [choice, setChoice] = useState<string | null>(() => (trip.blockageKind === "customer_no_answer" ? NOT_RECEIVED_REASON : null));
   const [other, setOther] = useState("");
   const [charge, setCharge] = useState(() => withCourier && chargesOnCancel(trip));
   const [notifyRestaurant, setNotifyRestaurant] = useState(true);
