@@ -85,7 +85,7 @@ function Chips({ items }: { items: { id: number; name: string }[] }) {
  * km y el ajuste de la zona. Cada regla se guarda sola, con su botón, aparte
  * de «Guardar cambios» de la tabla.
  */
-export function FareRulesCard({ zones, onRules }: { zones: { id: number; name: string }[]; onRules: (rules: FareRuleItem[]) => void }) {
+export function FareRulesCard({ zones }: { zones: { id: number; name: string }[] }) {
   const [rules, setRules] = useState<FareRuleItem[] | null>(null);
   const [restaurants, setRestaurants] = useState<{ id: number; name: string; active: boolean }[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -95,7 +95,6 @@ export function FareRulesCard({ zones, onRules }: { zones: { id: number; name: s
 
   function show(next: FareRuleItem[]) {
     setRules(next);
-    onRules(next);
   }
 
   useEffect(() => {

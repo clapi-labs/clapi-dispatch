@@ -4,7 +4,6 @@ export * from "./trip-lifecycle";
 export * from "./errands";
 export * from "./fares";
 export * from "./fare-rules";
-export * from "./fare-examples";
 export * from "./restaurants";
 export * from "./quote";
 export * from "./bot-config";
