@@ -58,39 +58,42 @@ function PlatformLogo({ size = "md" }: { size?: "md" | "sm" }) {
 }
 
 /** Vive siempre sobre el azul noche del cascarón. `compact` deja solo la
- *  campana en pantallas angostas: en la cabecera del celular no cabe el texto. */
-function SoundButton({ compact }: { compact?: boolean }) {
+ *  campana en pantallas angostas: en la cabecera del celular no cabe el texto.
+ *  `iconOnly`: solo la campana, también en escritorio (la fila del riel). */
+function SoundButton({ compact, iconOnly }: { compact?: boolean; iconOnly?: boolean }) {
   const { soundOn, setSoundOn } = useTrips();
   const Icon = soundOn ? Bell : BellOff;
+  const label = soundOn ? "Alertas sonoras activas: toca para silenciar" : "Alertas silenciadas: toca para activarlas";
   return (
     <button
       type="button"
       onClick={() => setSoundOn(!soundOn)}
-      aria-label={soundOn ? "Silenciar alertas" : "Activar alertas sonoras"}
-      className={`ease-ui flex shrink-0 items-center gap-2 rounded-xl text-xs font-medium focus-visible:outline-gold ${
-        compact ? "h-10 w-10 justify-center sm:w-auto sm:px-3" : "h-10 px-3"
-      } ${soundOn ? "bg-white/10 text-white" : "text-white/50 hover:bg-white/5"}`}
+      aria-label={label}
+      title={label}
+      className={`ease-ui flex h-10 shrink-0 items-center gap-2 rounded-xl text-xs font-medium focus-visible:outline-gold ${
+        iconOnly ? "w-10 justify-center" : compact ? "w-10 justify-center sm:w-auto sm:px-3" : "px-3"
+      } ${soundOn ? "bg-white/10 text-white hover:bg-white/15" : "bg-white/5 text-white/50 hover:bg-white/10"}`}
     >
       <Icon size={16} />
-      <span className={compact ? "hidden sm:inline" : ""}>{soundOn ? "Alertas activas" : "Silenciado"}</span>
+      {!iconOnly && <span className={compact ? "hidden sm:inline" : ""}>{soundOn ? "Alertas activas" : "Silenciado"}</span>}
     </button>
   );
 }
 
 /** El estado del bot, siempre a la vista: "En vivo" mientras el portal le llega
  *  al servidor. En el celular se va el robot para que quepa al lado de la campana. */
-function LiveStatus({ compact }: { compact?: boolean }) {
+function LiveStatus({ compact, grow }: { compact?: boolean; grow?: boolean }) {
   const { online } = useTrips();
   return (
     <span
       role="status"
-      className={`flex h-10 shrink-0 items-center gap-2 rounded-xl text-xs font-semibold text-white ${compact ? "px-2.5" : "px-3"} ${
+      className={`flex h-10 items-center gap-2 rounded-xl text-xs font-semibold text-white ${grow ? "min-w-0 flex-1" : "shrink-0"} ${compact ? "px-2.5" : "px-3"} ${
         online ? "bg-white/10" : "bg-danger/30"
       }`}
     >
       <Bot size={16} className={compact ? "hidden sm:block" : ""} />
-      {online ? "En vivo" : "Sin conexión"}
-      <span className={`h-2 w-2 rounded-full ${online ? "bg-ok" : "bg-danger"}`} />
+      <span className="truncate">{online ? "En vivo" : "Sin conexión"}</span>
+      <span className={`h-2 w-2 shrink-0 rounded-full ${online ? "bg-ok" : "bg-danger"}`} />
     </span>
   );
 }
@@ -173,19 +176,21 @@ function ClientMenu({ variant }: { variant: "rail" | "header" }) {
 
       {open && (
         // Relleno y no margen entre el botón y el menú: el cursor cruza sin que el menú se cierre.
-        <div className={`absolute z-50 ${rail ? "bottom-full left-0 right-0 pb-2" : "right-0 top-full w-64 pt-2"}`}>
+        // En el riel sale hacia arriba, alineado a la izquierda y con su propio ancho:
+        // el riel es angosto y el texto de las alertas no cabía.
+        <div className={`absolute z-50 w-72 ${rail ? "bottom-full left-0 pb-2" : "right-0 top-full pt-2"}`}>
           <div role="menu" className="rounded-2xl bg-surface p-1.5 text-ink shadow-xl ring-1 ring-line">
-            {!rail && <p className="truncate px-3 pb-1.5 pt-1 text-xs font-semibold text-ink-3">{BRAND.client.name}</p>}
+            <p className="truncate border-b border-line px-3 pb-2 pt-1.5 text-xs font-semibold text-ink-3">{BRAND.client.name}</p>
             <Link
               href="/alertas"
               role="menuitem"
               onClick={() => setOpen(false)}
-              className="ease-ui flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-ink can-hover:hover:bg-sunken"
+              className="ease-ui mt-1 flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-ink can-hover:hover:bg-sunken"
             >
               <BellRing size={16} className="shrink-0" />
-              <span className="whitespace-nowrap">Alertas al celular</span>
+              <span className="min-w-0 flex-1 truncate">Alertas al celular</span>
               {push && (
-                <span className={`ml-auto text-[11px] font-semibold ${push === "on" ? "text-ok" : push === "denied" ? "text-danger" : "text-ink-3"}`}>
+                <span className={`shrink-0 rounded-md bg-sunken px-1.5 py-0.5 text-[11px] font-semibold ${push === "on" ? "text-ok" : push === "denied" ? "text-danger" : "text-ink-3"}`}>
                   {push === "on" ? "Activas" : push === "denied" ? "Bloqueadas" : "Apagadas"}
                 </span>
               )}
@@ -294,12 +299,13 @@ export function AppShell({
   return (
     <div className="flex h-full">
       {/* Escritorio: riel lateral, el cascarón CLAPI. */}
-      <aside className="hidden w-64 shrink-0 flex-col bg-clapi-deep px-5 py-6 text-white lg:flex">
-        <div className="mb-12 px-1">
+      {/* La lista se desplaza por dentro si no cabe: así nunca se monta sobre el bloque de abajo. */}
+      <aside className="hidden h-full w-64 shrink-0 flex-col bg-clapi-deep px-5 py-6 text-white lg:flex">
+        <div className="mb-8 shrink-0 px-1">
           <PlatformLogo />
         </div>
 
-        <nav className="flex flex-col gap-3">
+        <nav className="no-scrollbar -mx-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1">
           {nav.map(({ href, label, icon: Icon }) => {
             const active = pathname?.startsWith(href);
             const badge = badgeFor(href, pending, needsHelp);
@@ -307,7 +313,7 @@ export function AppShell({
               <Link
                 key={href}
                 href={href}
-                className={`ease-ui flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium focus-visible:outline-gold ${
+                className={`ease-ui flex h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-sm font-medium focus-visible:outline-gold ${
                   active ? "bg-clapi text-white" : "text-white/60 hover:bg-white/5 hover:text-white"
                 }`}
               >
@@ -319,11 +325,14 @@ export function AppShell({
           })}
         </nav>
 
-        {/* Abajo: el estado del bot, las alertas y, al pie, el cliente (con "Cerrar sesión"). */}
-        <div className="mt-auto flex flex-col gap-3">
-          <LiveStatus />
-          <PauseButton />
-          <SoundButton />
+        {/* Abajo, siempre a la vista: en una fila el estado del bot, pausar y las
+            alertas sonoras; al pie, el cliente (con "Cerrar sesión"). */}
+        <div className="mt-4 flex shrink-0 flex-col gap-2 border-t border-white/10 pt-4">
+          <div className="flex items-center gap-2">
+            <LiveStatus grow />
+            <PauseButton compact />
+            <SoundButton iconOnly />
+          </div>
           <ClientMenu variant="rail" />
         </div>
       </aside>
