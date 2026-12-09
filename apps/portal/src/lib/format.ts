@@ -1,3 +1,5 @@
+import { splitPhone } from "./phone-countries";
+
 export function formatCOP(value: number): string {
   return new Intl.NumberFormat("es-CO", {
     style: "currency",
@@ -25,6 +27,9 @@ export function formatPhone(phone: string): string {
   if (digits.length === 12 && digits.startsWith("57")) {
     return `+57 ${digits.slice(2, 5)} ${digits.slice(5, 8)} ${digits.slice(8)}`;
   }
+  // Un número de otro país (Flota y Restaurantes): su indicativo y el resto en grupos de 3.
+  const { code, local } = splitPhone(digits);
+  if (code !== "57") return `+${code} ${local.replace(/(\d{3})(?=\d{3,})/g, "$1 ")}`;
   return phone;
 }
 

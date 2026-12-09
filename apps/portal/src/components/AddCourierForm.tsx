@@ -4,25 +4,27 @@ import { UserPlus } from "lucide-react";
 import { useState } from "react";
 
 import { Modal } from "@/components/Modal";
+import { PhoneInput } from "@/components/PhoneInput";
+import { DEFAULT_COUNTRY, joinPhone, type PhoneCountryCode } from "@/lib/phone-countries";
 
 export function AddCourierForm({ collapsed, onCreated }: { collapsed: boolean; onCreated: () => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
+  const [phone, setPhone] = useState<{ code: PhoneCountryCode; local: string }>({ code: DEFAULT_COUNTRY, local: "" });
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
+    if (!name.trim() || !phone.local.trim()) return;
     setBusy(true);
     // Sin ubicación al crearse: la real la reporta Traccar Client desde su celular (#53).
     await fetch("/api/couriers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, phone }),
+      body: JSON.stringify({ name, phone: joinPhone(phone.code, phone.local) }),
     });
     setName("");
-    setPhone("");
+    setPhone({ code: DEFAULT_COUNTRY, local: "" });
     setBusy(false);
     setOpen(false);
     onCreated();
@@ -53,20 +55,14 @@ export function AddCourierForm({ collapsed, onCreated }: { collapsed: boolean; o
               placeholder="Nombre completo"
               className="ease-ui h-11 rounded-xl bg-sunken px-3.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40"
             />
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              inputMode="tel"
-              placeholder="Celular (3001234567)"
-              className="ease-ui h-11 rounded-xl bg-sunken px-3.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40"
-            />
+            <PhoneInput code={phone.code} local={phone.local} onChange={setPhone} />
             <div className="flex gap-2">
               <button type="button" onClick={() => setOpen(false)} className="ease-ui h-10 flex-1 rounded-xl bg-sunken text-sm font-semibold text-ink-2">
                 Cancelar
               </button>
               <button
                 type="submit"
-                disabled={busy || !name.trim() || !phone.trim()}
+                disabled={busy || !name.trim() || !phone.local.trim()}
                 className="ease-ui h-10 flex-1 rounded-xl bg-clapi text-sm font-semibold text-white disabled:opacity-50"
               >
                 Guardar

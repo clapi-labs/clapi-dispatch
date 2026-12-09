@@ -4,21 +4,12 @@ import { isTripOpen } from "@dispatch/shared/domain/phase";
 import { Pencil, RotateCcw, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { PhoneLink } from "@/components/PhoneLink";
+import { PhoneInput } from "@/components/PhoneInput";
 import { useTrips } from "@/components/TripsProvider";
 import { durationLabel, elapsedLabel } from "@/lib/format";
+import { isCompletePhone, joinPhone, splitPhone } from "@/lib/phone-countries";
 import type { Courier, CourierProfile } from "@/lib/types";
 import { useNow } from "@/lib/use-now";
-
-type Draft = Record<keyof CourierProfile, string>;
-
-const FIELDS: { key: keyof CourierProfile; label: string; placeholder: string; max: number; inputMode?: "numeric" | "tel"; wide?: boolean }[] = [
-  { key: "vehiclePlate", label: "Placa", placeholder: "ABC12D", max: 12 },
-  { key: "vehicleType", label: "Moto", placeholder: "Marca y modelo", max: 60 },
-  { key: "documentId", label: "Cédula", placeholder: "Número de cédula", max: 20, inputMode: "numeric", wide: true },
-  { key: "emergencyContactName", label: "Contacto de emergencia", placeholder: "Nombre", max: 60 },
-  { key: "emergencyContactPhone", label: "Teléfono del contacto", placeholder: "3001234567", max: 20, inputMode: "tel" },
-];
 
 function Heading({ children }: { children: React.ReactNode }) {
   return <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-ink-3">{children}</p>;
@@ -33,43 +24,44 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function ProfileForm({ profile, onSave, onCancel }: { profile: CourierProfile; onSave: (draft: Draft) => Promise<boolean>; onCancel: () => void }) {
-  const [draft, setDraft] = useState(() => Object.fromEntries(FIELDS.map((f) => [f.key, profile[f.key] ?? ""])) as Draft);
+function ContactForm({ courier, onSave, onCancel }: { courier: Courier; onSave: (name: string, phone: string) => Promise<string | null>; onCancel: () => void }) {
+  const [name, setName] = useState(courier.name);
+  const [phone, setPhone] = useState(() => splitPhone(courier.phone));
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const complete = name.trim() !== "" && isCompletePhone(phone.code, phone.local);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (!complete) return;
     setBusy(true);
-    setFailed(false);
+    setError(null);
     // Si guardó, quien lo abrió ya cerró este formulario: solo queda algo que pintar si falló.
-    if (await onSave(draft)) return;
+    const failed = await onSave(name.trim(), joinPhone(phone.code, phone.local));
+    if (!failed) return;
     setBusy(false);
-    setFailed(true);
+    setError(failed);
   }
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 gap-2">
-        {FIELDS.map((f) => (
-          <label key={f.key} className={`flex min-w-0 flex-col gap-1 ${f.wide ? "col-span-2" : ""}`}>
-            <span className="truncate text-[11px] text-ink-3">{f.label}</span>
-            <input
-              value={draft[f.key]}
-              onChange={(e) => setDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
-              placeholder={f.placeholder}
-              maxLength={f.max}
-              inputMode={f.inputMode}
-              className={`ease-ui h-10 min-w-0 rounded-xl bg-sunken px-3 outline-none focus:ring-2 focus:ring-clapi/40 ${
-                f.key === "vehiclePlate" ? "uppercase placeholder:normal-case" : ""
-              }`}
-            />
-          </label>
-        ))}
+      <label className="flex min-w-0 flex-col gap-1">
+        <span className="text-[11px] text-ink-3">Nombre</span>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={80}
+          className="ease-ui h-11 min-w-0 rounded-xl bg-sunken px-3.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40"
+        />
+      </label>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-[11px] text-ink-3">WhatsApp</span>
+        <PhoneInput code={phone.code} local={phone.local} onChange={setPhone} />
       </div>
-      {failed && <p className="rounded-lg bg-danger-soft px-3 py-2 text-danger">No se pudo guardar. Intenta de nuevo.</p>}
+      {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-danger">{error}</p>}
       <div className="flex gap-2">
-        <button type="submit" disabled={busy} className="ease-ui h-10 flex-1 rounded-xl bg-clapi text-sm font-semibold text-white disabled:opacity-50">
+        <button type="submit" disabled={busy || !complete} className="ease-ui h-10 flex-1 rounded-xl bg-clapi text-sm font-semibold text-white disabled:opacity-50">
           Guardar
         </button>
         <button type="button" onClick={onCancel} className="ease-ui h-10 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2">
@@ -82,11 +74,20 @@ function ProfileForm({ profile, onSave, onCancel }: { profile: CourierProfile; o
 
 /**
  * Lo que se despliega con "Ver más" en la tarjeta de Flota. El viaje en curso
- * y el ritmo salen de los viajes que el portal ya tiene cargados; el vehículo
- * y los datos personales se piden recién acá, al abrir, para que una flota
- * grande no cargue la ficha de todos en cada sondeo.
+ * y el ritmo salen de los viajes que el portal ya tiene cargados; el GPS y la
+ * activación se piden recién acá, al abrir, para que una flota grande no
+ * cargue la ficha de todos en cada sondeo.
  */
-export function CourierDetails({ courier, onAdmin }: { courier: Courier; onAdmin: (on: boolean) => Promise<void> }) {
+export function CourierDetails({
+  courier,
+  onAdmin,
+  onContact,
+}: {
+  courier: Courier;
+  onAdmin: (on: boolean) => Promise<void>;
+  /** Guarda el nombre y el número; devuelve el error que mostrar, o null si guardó. */
+  onContact: (name: string, phone: string) => Promise<string | null>;
+}) {
   const { trips, loaded } = useTrips();
   const now = new Date(useNow(30_000));
   const [profile, setProfile] = useState<CourierProfile | null>(null);
@@ -134,16 +135,10 @@ export function CourierDetails({ courier, onAdmin }: { courier: Courier; onAdmin
     setGpsStatus({ ok: true, text: "Enviado por WhatsApp ✅" });
   }
 
-  async function save(draft: Draft) {
-    const res = await fetch(`/api/couriers/${courier.id}/profile`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(draft),
-    }).catch(() => null);
-    if (!res?.ok) return false;
-    setProfile(await res.json());
-    setEditing(false);
-    return true;
+  async function save(name: string, phone: string) {
+    const failed = await onContact(name, phone);
+    if (!failed) setEditing(false);
+    return failed;
   }
 
   // Admin con prioridad en la asignación (#120).
@@ -232,30 +227,9 @@ export function CourierDetails({ courier, onAdmin }: { courier: Courier; onAdmin
       ) : !profile ? (
         <p className="animate-pulse text-ink-3">Cargando ficha…</p>
       ) : editing ? (
-        <ProfileForm profile={profile} onSave={save} onCancel={() => setEditing(false)} />
+        <ContactForm courier={courier} onSave={save} onCancel={() => setEditing(false)} />
       ) : (
         <>
-          <section>
-            <Heading>Vehículo</Heading>
-            <dl>
-              <Row label="Placa">{profile.vehiclePlate && <span className="font-mono">{profile.vehiclePlate}</span>}</Row>
-              <Row label="Moto">{profile.vehicleType}</Row>
-            </dl>
-          </section>
-
-          <section>
-            <Heading>Datos personales</Heading>
-            <dl>
-              <Row label="Cédula">{profile.documentId}</Row>
-              <Row label="Contacto de emergencia">{profile.emergencyContactName}</Row>
-              <Row label="Teléfono del contacto">
-                {profile.emergencyContactPhone && (
-                  <PhoneLink phone={profile.emergencyContactPhone} name={profile.emergencyContactName ?? `Contacto de ${courier.name}`} />
-                )}
-              </Row>
-            </dl>
-          </section>
-
           <section>
             <Heading>GPS</Heading>
             <dl>
@@ -302,7 +276,7 @@ export function CourierDetails({ courier, onAdmin }: { courier: Courier; onAdmin
             onClick={() => setEditing(true)}
             className="ease-ui flex h-9 items-center justify-center gap-1.5 rounded-lg bg-sunken font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
           >
-            <Pencil size={13} /> Editar datos
+            <Pencil size={13} /> Editar nombre o número
           </button>
         </>
       )}

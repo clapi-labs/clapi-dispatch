@@ -81,7 +81,6 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Margen de unos 300 m en el borde de un rango de la tabla de tarifas.
 
 **Portal**
-- Teléfonos de otros países en Flota: aviso del indicativo y poder editar el teléfono (un número extranjero guardado con 57 no recibe mensajes).
 - Registro de quién hizo cada acción manual (asignar, pasar a otra moto, cancelar, marcar entrega).
 - Aviso si la central escribe un precio raro al responder una consulta (por ejemplo $200).
 - PDF y documentos en los chats (hoy solo imágenes); enviar imágenes y PDF desde el portal.

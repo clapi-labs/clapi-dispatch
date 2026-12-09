@@ -226,7 +226,7 @@ Cada número debe escribirle «hola» al bot antes de probar: así queda conecta
 
 La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.traccar.org/client/) en el celular del domiciliario, no de WhatsApp. Pasos y por qué: [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «GPS con Traccar».
 
-1. En Flota, agrégalo con su nombre y su WhatsApp **con el indicativo del país** (57 para Colombia). En su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador (`moto-` y 12 letras y números) es lo que autoriza a su celular: se le pasa solo a él.
+1. En Flota, agrégalo con su nombre y su WhatsApp, eligiendo el país (Colombia por defecto; también Venezuela, Ecuador, Perú y Panamá). Si quedó con el país equivocado, se corrige en «Ver más» → **Editar nombre o número**. En su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador (`moto-` y 12 letras y números) es lo que autoriza a su celular: se le pasa solo a él.
 2. Pásale el identificador y la URL del servidor. **Enviar por WhatsApp** (en la misma sección) le manda un mensaje con cada dato en su línea, pero solo funciona si te escribió en las últimas 24 horas. Si no, pásaselos por otro medio para que los copie y pegue: el identificador distingue mayúsculas.
 3. En la app [Traccar Client](https://www.traccar.org/client/), los mismos ajustes para todos:
 

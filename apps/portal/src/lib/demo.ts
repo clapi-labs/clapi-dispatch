@@ -41,9 +41,7 @@ const couriers: Courier[] = [
   { id: 6, name: "Diego Ramírez", phone: "573189990011", photo: null, status: "offline", lat: 3.4224, lng: -76.5405, locationUpdatedAt: ago(240), deliveriesThisShift: 0, lastAssignedAt: null, active: true, createdAt: ago(600) },
 ];
 
-const profiles = new Map<number, CourierProfile>([
-  [1, { vehiclePlate: "XYZ12F", vehicleType: "Moto", documentId: "1.144.123.456", emergencyContactName: "Marta Rodríguez", emergencyContactPhone: "3005551122" }],
-]);
+const profiles = new Map<number, CourierProfile>([[1, { gpsDeviceId: "moto-demo-1", gpsConsentAt: ago(300), onboardingCompletedAt: ago(300) }]]);
 
 // ---------------------------------------------------------------------------
 // Viajes
@@ -327,15 +325,15 @@ async function handle(method: string, path: string, body: string | null, params:
     return json(c, 201);
   }
   if ((m = path.match(/^\/api\/couriers\/(\d+)\/profile$/))) {
-    const id = Number(m[1]);
-    if (method === "PUT") profiles.set(id, data);
-    return json(profiles.get(id) ?? { vehiclePlate: null, vehicleType: null, documentId: null, emergencyContactName: null, emergencyContactPhone: null });
+    return json(profiles.get(Number(m[1])) ?? { gpsDeviceId: null, gpsConsentAt: null, onboardingCompletedAt: null });
   }
   if ((m = path.match(/^\/api\/couriers\/(\d+)$/))) {
     const c = couriers.find((x) => x.id === Number(m![1]));
     if (c && typeof data.status === "string") c.status = data.status;
     if (c && data.active === false) c.active = false;
     if (c && "photo" in data) c.photo = data.photo;
+    if (c && typeof data.name === "string") c.name = data.name;
+    if (c && typeof data.phone === "string") c.phone = data.phone;
     return json(c ?? {});
   }
 

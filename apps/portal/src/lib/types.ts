@@ -167,11 +167,6 @@ export type ReturnDebtsData = {
 };
 
 export type CourierProfile = {
-  vehiclePlate: string | null;
-  vehicleType: string | null;
-  documentId: string | null;
-  emergencyContactName: string | null;
-  emergencyContactPhone: string | null;
   /** Lo que se configura en la app de su celular para reportar el GPS. */
   gpsDeviceId?: string | null;
   /** Cuándo autorizó el uso de datos y ubicación GPS (Ley 1581). */

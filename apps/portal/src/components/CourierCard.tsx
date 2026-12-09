@@ -33,6 +33,7 @@ export function CourierCard({
   onRemove,
   onPhoto,
   onAdmin,
+  onContact,
 }: {
   courier: Courier;
   /** La hora con la que se calcula si la moto sigue «en vivo» (la página la avanza sola). */
@@ -44,6 +45,8 @@ export function CourierCard({
   onPhoto: (photo: string | null) => Promise<void>;
   /** Marca o desmarca al administrador con prioridad en la asignación (#120). */
   onAdmin: (on: boolean) => Promise<void>;
+  /** Cambia el nombre o el número; devuelve el error que mostrar, o null si guardó. */
+  onContact: (name: string, phone: string) => Promise<string | null>;
 }) {
   const status = STATUS[courier.status];
   const { trips } = useTrips();
@@ -354,7 +357,7 @@ export function CourierCard({
         <ChevronDown size={14} className={`ease-ui ${expanded ? "rotate-180" : ""}`} />
       </button>
 
-      {expanded && <CourierDetails courier={courier} onAdmin={onAdmin} />}
+      {expanded && <CourierDetails courier={courier} onAdmin={onAdmin} onContact={onContact} />}
     </article>
   );
 }
