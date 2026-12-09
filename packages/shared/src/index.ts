@@ -23,3 +23,4 @@ export * from "./domain/pickup-promise";
 export * from "./domain/promise-report";
 export * from "./domain/retention";
 export * from "./domain/system-health";
+export * from "./domain/weekly-dues";

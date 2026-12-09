@@ -267,6 +267,13 @@
       "when": 1796678552544,
       "tag": "0037_tiempo_calculado",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796794389744,
+      "tag": "0038_cuadre_y_ajustes",
+      "breakpoints": true
     }
   ]
 }

@@ -109,7 +109,7 @@ export function closedNoticeDue(now: Date, opensAt: string, lastNoticeAt: Date |
  *  «hoy»; de noche y de madrugada, «mañana». */
 export function closedMessage(now: Date, opensAt: string) {
   const morning = caliMinutes(now) >= MORNING_FROM_MINUTES && caliMinutes(now) < (parseClock(opensAt) ?? 0);
-  return `A esta hora ya no recibimos servicios para tu restaurante 🙏 Te esperamos ${morning ? "hoy" : "mañana"} desde las ${formatClock(opensAt)}`;
+  return `A esta hora ya no recibimos servicios 🙏 Te esperamos ${morning ? "hoy" : "mañana"} desde las ${formatClock(opensAt)}`;
 }
 
 /** El recordatorio a quien tiene un pedido a medio armar cerca del cierre. La

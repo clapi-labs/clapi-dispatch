@@ -1,4 +1,4 @@
-import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyErrandCreated, notifyUnassigned } from "@/bot/notify";
+import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyDuesCleared, notifyErrandCreated, notifyUnassigned } from "@/bot/notify";
 
 import { isInternal } from "../auth";
 
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
  * - `removedCourier`: la central lo quitó de la flota; se le avisa.
  * - `cancelled`: la central canceló viajes; se le avisa a la moto que lo
  *   llevaba y, si la central lo dejó marcado, al restaurante.
+ * - `duesCleared`: la central marcó «Pagó» en Finanzas; si la moto quedó al
+ *   día y está desconectada, se le dice que ya puede escribir «hola».
  */
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response("Unauthorized", { status: 401 });
@@ -29,6 +31,7 @@ export async function POST(request: Request) {
     courierGps,
     gpsUrl,
     removedCourier,
+    duesCleared,
   } = (await request.json()) as {
     assigned?: number[];
     delivered?: number[];
@@ -39,6 +42,7 @@ export async function POST(request: Request) {
     courierGps?: number;
     gpsUrl?: string;
     removedCourier?: number;
+    duesCleared?: number;
   };
 
   if (typeof debtNudge === "number") {
@@ -55,6 +59,11 @@ export async function POST(request: Request) {
 
   if (typeof removedCourier === "number") {
     await notifyCourierRemoved(removedCourier);
+    return Response.json({ ok: true });
+  }
+
+  if (typeof duesCleared === "number") {
+    await notifyDuesCleared(duesCleared);
     return Response.json({ ok: true });
   }
 

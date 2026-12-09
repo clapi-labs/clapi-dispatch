@@ -14,6 +14,7 @@ import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import { CANCEL_REQUEST_REASON_PREFIX } from "../domain/cancel-request";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
 import { db } from "./client";
+import { getFinanceConfig } from "./finance";
 import { assignments, conversations, courierRoutes, couriers, engineEvaluations, trips } from "./schema";
 import { assignableByHand, dispatchableCourier } from "./simulator-flag";
 
@@ -267,14 +268,21 @@ async function releaseCourier(courierId: number) {
  * asigna el engine en el siguiente tick. Un pendiente de regreso (el datáfono,
  * la plata) no lo deja ocupado. `false` si el viaje ya no estaba en ruta (un
  * doble toque, o el portal y el motorizado marcándolo a la vez): no es un
- * error, ya se hizo.
+ * error, ya se hizo. Si el cliente pagó con datáfono, queda el recargo de ese
+ * momento (docs/INTERVENCION-MANUAL.md, «Ajustes en las cuentas»).
  */
 export async function deliverTrip(tripId: number, { place }: { place: DeliveryPlace }): Promise<boolean> {
   const now = new Date();
+  // Con datáfono, el recargo de ese momento queda en el viaje (finance.ts).
+  const { datafonoSurcharge } = await getFinanceConfig();
 
   const [trip] = await db
     .update(trips)
-    .set({ status: "delivered", updatedAt: now })
+    .set({
+      status: "delivered",
+      updatedAt: now,
+      datafonoSurcharge: sql`case when ${trips.paymentMethod} = 'datafono' then ${datafonoSurcharge}::int else 0 end`,
+    })
     .where(and(eq(trips.id, tripId), eq(trips.status, "en_route")))
     .returning({ id: trips.id });
   if (!trip) return false;

@@ -129,7 +129,7 @@ describe("closedMessage", () => {
   it("de noche espera mañana; antes de abrir, hoy", () => {
     assert.equal(
       closedMessage(cali(23, 40), "10:00"),
-      "A esta hora ya no recibimos servicios para tu restaurante 🙏 Te esperamos mañana desde las 10:00 a. m.",
+      "A esta hora ya no recibimos servicios 🙏 Te esperamos mañana desde las 10:00 a. m.",
     );
     assert.match(closedMessage(cali(1, 40), "10:00"), /mañana desde las 10:00 a\. m\./);
     assert.match(closedMessage(cali(9, 30), "10:00"), /hoy desde las 10:00 a\. m\./);

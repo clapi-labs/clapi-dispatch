@@ -1,7 +1,7 @@
 import { purgeOldMedia, purgeOldPositions, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
-import { closeCustomerWaits, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
+import { closeCustomerWaits, disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -13,6 +13,11 @@ export const dynamic = "force-dynamic";
 /** Cada cuánto se borran las posiciones de más de 24 horas: no hace falta en cada tick. */
 const PURGE_EVERY_MS = 10 * 60_000;
 let lastPurge = 0;
+
+/** Cada cuánto se revisa quién debe el cuadre semanal: el plazo es una vez por
+ *  semana y la moto que debe ya no recibe pedidos, no hace falta en cada tick. */
+const DUES_SWEEP_EVERY_MS = 60_000;
+let lastDuesSweep = 0;
 
 /** Cada cuánto se limpian las fotos de los chats (por días y por espacio): es barato, pero no hace falta en cada tick. */
 const MEDIA_PURGE_EVERY_MS = 60 * 60_000;
@@ -43,6 +48,19 @@ export async function POST(request: Request) {
     await runDemand();
   } catch (error) {
     console.error("[tick] no se pudo medir la demanda:", error);
+  }
+
+  // Cuadre semanal vencido (miércoles 6:00 a. m.): la moto que debe y no lleva
+  // nada queda desconectada; la que lleva pedidos, al entregar el último.
+  // Antes del engine: así no alcanza a recibir uno nuevo en este tick.
+  if (Date.now() - lastDuesSweep >= DUES_SWEEP_EVERY_MS) {
+    lastDuesSweep = Date.now();
+    try {
+      const disconnected = await disconnectOwingCouriers();
+      if (disconnected.length) console.log(`[tick] desconectadas por cuadre pendiente: ${disconnected.join(", ")}`);
+    } catch (error) {
+      console.error("[tick] no se pudo revisar el cuadre semanal:", error);
+    }
   }
 
   // El engine es el único que asigna en automático.

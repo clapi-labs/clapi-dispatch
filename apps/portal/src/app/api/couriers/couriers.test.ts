@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, declareReturnDebt, schema } from "@dispatch/shared/db";
+import { db, declareReturnDebt, schema, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
@@ -129,6 +129,42 @@ describe("flota del portal (Postgres)", { skip: integrationSkip }, () => {
       await assignedTrip(courier.id);
       await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, courier.id));
       assert.deepEqual((await list())[0].route, []);
+    });
+  });
+
+  describe("cuadre semanal en Flota", () => {
+    const list = async () => (await (await couriers.GET()).json()) as { owesDues: boolean }[];
+    /** Una entrega de hace tres semanas, con el cuadre contando desde mucho antes: ese plazo ya venció. */
+    async function owing() {
+      await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
+      const courier = await createCourier({ status: "available" });
+      const trip = await assignedTrip(courier.id);
+      const at = minutesAgo(21 * 24 * 60);
+      await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
+      await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+      await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, courier.id));
+      return courier;
+    }
+
+    it("la lista dice quién debe, y conectarla pide confirmar: con la confirmación queda conectada y con la excepción anotada", async () => {
+      const courier = await owing();
+      assert.equal((await list())[0].owesDues, true);
+
+      const refused = await patch(courier.id, { status: "available" });
+      assert.equal(refused.status, 409);
+      assert.equal(((await refused.json()) as { owesDues: boolean }).owesDues, true);
+      assert.equal((await getCourier(courier.id)).status, "offline");
+
+      assert.equal((await patch(courier.id, { status: "available", waiveDues: true })).status, 200);
+      const after = await getCourier(courier.id);
+      assert.equal(after.status, "available");
+      assert.ok(after.duesWaivedAt);
+    });
+
+    it("desconectarla no pide nada", async () => {
+      const courier = await owing();
+      await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, courier.id));
+      assert.equal((await patch(courier.id, { status: "offline" })).status, 200);
     });
   });
 

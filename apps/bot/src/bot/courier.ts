@@ -8,11 +8,12 @@ import {
   getReturnDebt,
   openReturnDebts,
   openTripCondition,
+  owesDues,
   resolveReturnDebtGroup,
   schema,
   simulatorEnabled,
 } from "@dispatch/shared/db";
-import { debtClosedText, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
+import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
 import { handleOnboardingButton, handleOnboardingMessage, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
@@ -233,6 +234,7 @@ async function markReturned(tripId: number) {
  * - «Llevo datáfono», «quedé debiendo en X», «ya devolví el datáfono», «ya le
  *   pagué a X»: declara o cierra un pendiente de regreso.
  * - «Desactivado»: termina su turno si no lleva pedidos encima.
+ * - «Hola» desconectado: lo conecta, salvo que deba el cuadre semanal.
  */
 export async function handleCourier(courier: Courier, conversation: Conversation, message: IncomingMessage) {
   const button = message.kind === "button" ? parseCourierButton(message.buttonId) : null;
@@ -380,6 +382,12 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   // Sin viajes y desconectado: escribir es conectarse. En pausa no: esa la
   // pone y la quita la central.
   if (!trips.length && courier.status === "offline") {
+    // Debe el cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): no
+    // se conecta hasta que la central marque que pagó.
+    if (!testNumber && !courier.isAdmin && (await owesDues(courier.id))) {
+      await say(conversation.id, message.phone, DUES_BLOCKED_TEXT);
+      return;
+    }
     await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, courier.id));
     const first = courier.name.split(" ")[0];
     await say(

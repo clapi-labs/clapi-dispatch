@@ -56,6 +56,16 @@ Lo cobrado cuenta en Finanzas como un viaje más de esa moto, el día en que se 
 
 Código: `cancelTrip` en `packages/shared/src/db/trip-lifecycle.ts`, la regla y los textos en `packages/shared/src/domain/trip-cancel.ts`, `POST /api/trips/:id/cancel`, el aviso en `notifyCancelled` (`apps/bot/src/bot/notify.ts`) y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/trips/cancel.test.ts`.
 
+### Ajustes en las cuentas
+
+Finanzas suma lo generado por cada moto y saca el 10 % de la agencia. La central tiene tres formas de ajustarlo; todas quedan con el motivo y con quién lo hizo.
+
+- **Recargo por datáfono.** Cuando el cliente paga con datáfono, el restaurante le paga a la moto un valor de más (por defecto $1.000). Se configura en Tarifas, «Recargo por datáfono» (`settings.finance_config`; 0 lo apaga), aparte de la tabla por km. Se fija en el viaje al entregarlo, con el valor de ese momento (`trips.datafono_surcharge`), y suma a lo generado de la moto, así que la agencia saca su 10 % también de ahí. No se le dice al restaurante en el chat: se maneja por dentro. Finanzas muestra cuánto del total es recargo, y el detalle del viaje lo muestra aparte del domicilio.
+- **Ajustar valor de un viaje.** En Viajes, un pedido entregado o cancelado tiene **«Ajustar valor»** en su detalle: el domicilio y el recargo de uno entregado, o lo cobrado al cancelar, con un motivo obligatorio. Finanzas toma el valor nuevo y el detalle del viaje muestra el rastro («Domicilio: $6.000 → $8.000 · el cliente pagó 8.000 (Laura)», en `trip_charge_adjustments`). Viajes solo muestra los de hoy: para corregir algo de otro día, un ajuste en Finanzas.
+- **Ajustes por moto y semana.** En Finanzas, vista de la semana, cada moto tiene **«+ Ajuste»**: «Debe menos» o «Debe más», el valor y el motivo (un descuento, un bono, algo que quedó debiendo). Suma o resta directo a lo que le debe a la agencia esa semana, que es lo que se cuadra el martes; se ve junto a la moto, cambia «Para la agencia» y sale en el PDF. Una moto con un ajuste y sin viajes esa semana aparece igual. Se quita con la ✕ (`courier_adjustments`). Lo puede hacer cualquier usuario del portal, también en una semana ya marcada «Pagó»: la central decide.
+
+Código: `packages/shared/src/db/finance.ts`, el recargo en `deliverTrip` (`packages/shared/src/db/trip-lifecycle.ts`), `PATCH /api/trips/:id/charge`, `/api/settlement/config`, `/api/settlement/adjustments` y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/finance-adjustments.test.ts`.
+
 **Registro.** Todavía no se guarda quién hizo cada acción manual ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
 ## Ejemplo
