@@ -3,7 +3,7 @@ import { addDays, bogotaDate, dayStart, weekStart } from "./week";
 /**
  * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): cada moto le
  * paga a la agencia su parte de lo que generó de lunes a domingo, y tiene hasta
- * el miércoles siguiente a las 6:00 a. m. (hora de Colombia) para hacerlo. Pasado
+ * el miércoles siguiente a las 06:00 (hora de Colombia) para hacerlo. Pasado
  * ese plazo sin que la central marque «Pagó», no puede conectarse. La consulta y
  * el registro están en `db/weekly-dues.ts`.
  */
@@ -12,7 +12,7 @@ import { addDays, bogotaDate, dayStart, weekStart } from "./week";
 const DEADLINE_DAYS_AFTER_MONDAY = 9;
 const DEADLINE_HOUR = 6;
 
-/** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 6:00 a. m. de Colombia. */
+/** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 06:00 de Colombia. */
 export function duesDeadline(ymd: string): Date {
   return new Date(dayStart(addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY)).getTime() + DEADLINE_HOUR * 3600_000);
 }

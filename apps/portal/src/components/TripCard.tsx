@@ -2,7 +2,7 @@
 
 import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
-import { ArrowRightLeft, Bike, Check, CheckCircle2, ChefHat, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
+import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -45,7 +45,7 @@ function Timer({ trip }: { trip: Trip }) {
     return (
       <span className={`${pill} bg-clapi-soft text-clapi-ink`}>
         <CheckCircle2 size={13} className="text-ok" />
-        {at ? at.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }) : "Finalizado"}
+        {at ? at.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" }) : "Finalizado"}
       </span>
     );
   }
@@ -427,8 +427,8 @@ export const TripCard = memo(function TripCard({
           {tag && <span className="rounded-full bg-gold px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-deep">{tag}</span>}
           {/* La hora en que el restaurante dijo que estaría listo: así se ve sin abrir la tarjeta. */}
           {!errand && trip.readyAt && (
-            <span title="Cuándo dijo el restaurante que estaría listo" className="flex items-center gap-1 rounded-full bg-clapi-soft px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-ink">
-              <ChefHat size={12} /> Listo {timeOfDay(trip.readyAt)}
+            <span title="Cuándo dijo el restaurante que estaría listo" className="rounded-full bg-clapi-soft px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-ink">
+              Listo {timeOfDay(trip.readyAt)}
             </span>
           )}
           {errand ? <ErrandBadge trip={trip} /> : <PhaseBadge trip={trip} alert={phaseAlert} />}

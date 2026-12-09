@@ -42,13 +42,13 @@ function timeLabel(iso: string) {
   const d = new Date(iso);
   const sameDay = d.toDateString() === new Date().toDateString();
   return sameDay
-    ? d.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })
+    ? d.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" })
     : d.toLocaleDateString("es-CO", { day: "numeric", month: "short" });
 }
 
 /** En cada mensaje va solo la hora, como en WhatsApp. El día lo dice el separador de arriba. */
 function messageTime(iso: string) {
-  return new Date(iso).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" });
+  return new Date(iso).toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" });
 }
 
 /** El separador entre días del hilo: "Hoy", "Ayer" o la fecha. */

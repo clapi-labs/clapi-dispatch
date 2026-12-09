@@ -102,7 +102,7 @@ function cop(n: number) {
 }
 
 function hour(date: Date) {
-  return date.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota" });
+  return date.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 }
 
 async function loadTrip(tripId: number) {

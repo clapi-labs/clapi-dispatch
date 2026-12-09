@@ -69,7 +69,7 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceHours; onSa
       </div>
       <p className="text-xs text-ink-3">
         Se reciben servicios desde las {formatClock(hours.opensAt)} hasta la hora límite de cada restaurante; si no tiene una
-        propia, hasta las {formatClock(hours.defaultDeadline)}. La hora límite puede pasar la medianoche (1:30 a. m. es esa
+        propia, hasta las {formatClock(hours.defaultDeadline)}. La hora límite puede pasar la medianoche (01:30 es esa
         misma noche). Fuera de horario el bot no recibe pedidos nuevos.
       </p>
       {error && <p className="text-sm text-danger">{error}</p>}

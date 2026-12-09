@@ -153,7 +153,7 @@ Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un pus
 **Primer despliegue de producción (21 de noviembre de 2026, commit `a86cda08`):**
 - Primer despliegue vía `deploy-prod.yml` (1m27s): los 7 contenedores (`caddy`, `portal`, `bot`, `worker`, `engine`, `osrm`, `postgres`) sanos, consumiendo ~274 MiB en total del CX23 (4 GB).
 - Base limpia con las **77 zonas de servicio** (`service_zones`) importadas desde staging (0 viajes, 0 chats, 0 datos de prueba).
-- **Respaldo nocturno activo:** `/etc/cron.d/dispatch-backup` corre `30 8 * * *` UTC (3:30 a. m. Colombia) + backups de Hetzner (`backups = true`).
+- **Respaldo nocturno activo:** `/etc/cron.d/dispatch-backup` corre `30 8 * * *` UTC (03:30 Colombia) + backups de Hetzner (`backups = true`).
 - **Simulacro real de restauración verificado:** `dispatch-20261121-184602.dump` (`97K`) restaurado en una base temporal en **780 ms** con las 77 zonas íntegras:
   ```bash
   docker exec dispatch-postgres-1 psql -U dispatch -d postgres -c "CREATE DATABASE dispatch_restore_test;"

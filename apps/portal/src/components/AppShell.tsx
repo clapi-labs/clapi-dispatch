@@ -257,7 +257,7 @@ function PauseButton({ compact }: { compact?: boolean }) {
 function PausedBanner() {
   const { paused, pausedAt } = useBusiness();
   if (!paused) return null;
-  const since = pausedAt ? new Date(pausedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" }) : null;
+  const since = pausedAt ? new Date(pausedAt).toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" }) : null;
   return (
     <div role="status" className="flex items-center gap-2 bg-danger px-4 py-2 text-xs font-semibold text-white">
       <CirclePause size={15} className="shrink-0" />

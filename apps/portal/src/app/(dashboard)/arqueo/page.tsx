@@ -405,7 +405,7 @@ function AdjustmentDialog({ row, week, onClose, onSaved }: { row: SettlementRow;
   );
 }
 
-/** «mar 9:40 a. m.»: cuándo se marcó «Pagó». */
+/** «mar 09:40»: cuándo se marcó «Pagó». */
 function paidLabel(iso: string) {
   return `${DAY_NAMES[weekdayIndex(bogotaDate(new Date(iso)))].toLowerCase()} ${timeOfDay(iso)}`;
 }
@@ -432,7 +432,7 @@ function DuesButton({ row, onPaid, onUndo }: { row: SettlementRow; onPaid: () =>
       <button
         type="button"
         onClick={onPaid}
-        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 6:00 a. m."}
+        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 06:00"}
         className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${overdue ? "border-danger bg-danger-soft text-danger can-hover:hover:brightness-95" : "border-line bg-white text-ink-2 can-hover:hover:bg-sunken"}`}
       >
         Pagó

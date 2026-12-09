@@ -610,9 +610,9 @@ export function SimulatorMap() {
   );
 }
 
-/** «3:42 p. m.»: la hora de la última ubicación. */
+/** «15:42»: la hora de la última ubicación. */
 function timeOfDay(iso: string) {
-  return new Date(iso).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" });
+  return new Date(iso).toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

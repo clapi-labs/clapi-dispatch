@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     console.error("[tick] no se pudo medir la demanda:", error);
   }
 
-  // Cuadre semanal vencido (miércoles 6:00 a. m.): la moto que debe y no lleva
+  // Cuadre semanal vencido (miércoles 06:00): la moto que debe y no lleva
   // nada queda desconectada; la que lleva pedidos, al entregar el último.
   // Antes del engine: así no alcanza a recibir uno nuevo en este tick.
   if (Date.now() - lastDuesSweep >= DUES_SWEEP_EVERY_MS) {

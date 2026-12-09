@@ -184,7 +184,7 @@ const threads = new Map<number, ChatMessage[]>([
     6,
     [
       msg("restaurant", "¿A qué hora cierran hoy?", 60 * 27),
-      msg("bot", "Atendemos hasta las 11 p. m. todos los días.", 60 * 26),
+      msg("bot", "Atendemos hasta las 23:00 todos los días.", 60 * 26),
     ],
   ],
 ]);
