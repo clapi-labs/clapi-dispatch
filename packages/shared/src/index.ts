@@ -21,3 +21,4 @@ export * from "./domain/alerts";
 export * from "./domain/demand";
 export * from "./domain/retention";
 export * from "./domain/system-health";
+export * from "./domain/weekly-dues";

@@ -3,11 +3,14 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { cancelTrip, db, declareReturnDebt, deliverTrip, getReturnDebt, openDebtClaims, openReturnDebts, recordDebtClaim, saveCourierRoute, schema } from "@dispatch/shared/db";
+import { cancelTrip, db, declareReturnDebt, deliverTrip, getReturnDebt, openDebtClaims, openReturnDebts, recordDebtClaim, saveCourierRoute, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
+import { DUES_CLEARED_TEXT, DUES_DISCONNECTED_TEXT } from "@dispatch/shared";
+import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
   assignedTrip,
+  getCourier,
   getAssignment,
   installMocks,
   minutesAgo,
@@ -1304,6 +1307,41 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const simulated = await createCourier({ name: "Simulada", active: false, simulated: true });
       for (const id of [active.id, simulated.id, 99_999]) await notify.notifyCourierRemoved(id);
       assert.equal(outbox.length, 0);
+    });
+  });
+
+  describe("cuadre semanal", () => {
+    /** Una entrega de hace tres semanas, con el cuadre contando desde mucho antes: ese plazo ya venció. */
+    async function owesOldWeek(w: World) {
+      await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
+      const { trip } = await assignedTrip(w);
+      const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+      await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
+      await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+      await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, w.courier.id));
+      return weekStart(bogotaDate(at));
+    }
+
+    it("la moto conectada y libre que debe queda desconectada con el aviso", async () => {
+      const w = await world();
+      await owesOldWeek(w);
+      assert.deepEqual(await notify.disconnectOwingCouriers(), [w.courier.id]);
+      assert.equal((await getCourier(w.courier.id)).status, "offline");
+      assert.deepEqual(sentTo(w.courier.phone).map((m) => plain(m.text)), [plain(DUES_DISCONNECTED_TEXT)]);
+      // Ya desconectada, no se le repite.
+      assert.deepEqual(await notify.disconnectOwingCouriers(), []);
+      assert.equal(sentTo(w.courier.phone).length, 1);
+    });
+
+    it("al marcar «Pagó», la moto desconectada que quedó al día recibe que ya puede escribir hola", async () => {
+      const w = await world();
+      const week = await owesOldWeek(w);
+      await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
+      await notify.notifyDuesCleared(w.courier.id);
+      assert.equal(outbox.length, 0, "todavía debe: no se le dice nada");
+      await setWeekPaid(w.courier.id, week, true);
+      await notify.notifyDuesCleared(w.courier.id);
+      assert.deepEqual(sentTo(w.courier.phone).map((m) => plain(m.text)), [plain(DUES_CLEARED_TEXT)]);
     });
   });
 });

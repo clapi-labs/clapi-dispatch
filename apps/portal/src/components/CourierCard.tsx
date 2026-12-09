@@ -37,7 +37,8 @@ export function CourierCard({
   courier: Courier;
   /** La hora con la que se calcula si la moto sigue «en vivo» (la página la avanza sola). */
   now: number;
-  onChange: (next: Courier["status"]) => void;
+  /** `waiveDues`: la central confirmó conectarla aunque debe el cuadre semanal. */
+  onChange: (next: Courier["status"], opts?: { waiveDues?: boolean }) => void;
   onEmergency: (on: boolean) => void;
   onRemove: () => void;
   onPhoto: (photo: string | null) => Promise<void>;
@@ -58,6 +59,7 @@ export function CourierCard({
   const emergency = courier.status === "paused";
   const [confirmingEmergency, setConfirmingEmergency] = useState(false);
   const [confirmingOff, setConfirmingOff] = useState(false);
+  const [confirmingDues, setConfirmingDues] = useState(false);
   // Con muchos motorizados la tarjeta se queda en el resumen; el resto se abre a pedido.
   const [expanded, setExpanded] = useState(false);
 
@@ -96,6 +98,16 @@ export function CourierCard({
               ]
                 .filter(Boolean)
                 .join(" · ")}
+            </Link>
+          )}
+          {/* Cuadre semanal vencido: no se conecta escribiendo hola hasta que la central marque «Pagó» en Finanzas. */}
+          {courier.owesDues && (
+            <Link
+              href="/arqueo"
+              title="Cuadre semanal pendiente"
+              className="ml-1.5 mt-0.5 inline-block rounded-md bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger can-hover:hover:brightness-95"
+            >
+              Debe cuadre
             </Link>
           )}
           {courier.simulator && (
@@ -234,7 +246,7 @@ export function CourierCard({
         <button
           type="button"
           disabled={emergency}
-          onClick={() => (off ? onChange("available") : setConfirmingOff(true))}
+          onClick={() => (off ? (courier.owesDues ? setConfirmingDues(true) : onChange("available")) : setConfirmingOff(true))}
           aria-label={off ? "Conectar" : "Desconectar"}
           title={off ? "Conectar" : "Desconectar"}
           className={`ease-ui flex h-10 w-10 items-center justify-center rounded-xl disabled:opacity-40 ${
@@ -287,6 +299,20 @@ export function CourierCard({
           confirmLabel="Sí, desconectar"
           onConfirm={() => onChange("offline")}
           onClose={() => setConfirmingOff(false)}
+        />
+      )}
+
+      {confirmingDues && (
+        <ConfirmDialog
+          title={`${courier.name} tiene pendiente el cuadre de la semana pasada. ¿Conectar igual?`}
+          points={[
+            "Recibe pedidos normalmente mientras siga en turno.",
+            "Si se desconecta y vuelve a escribir hola, el bot le pide otra vez que cuadre.",
+            "Al cuadrar, márcalo con «Pagó» en Finanzas.",
+          ]}
+          confirmLabel="Conectar igual"
+          onConfirm={() => onChange("available", { waiveDues: true })}
+          onClose={() => setConfirmingDues(false)}
         />
       )}
 

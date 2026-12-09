@@ -11,6 +11,7 @@ import {
   getRoutingConfig,
   openReturnStops,
   openTripCondition,
+  owedWeeks,
   returnGroupDebtIds,
   routeReturnDebts,
   saveCourierRoute,
@@ -111,7 +112,10 @@ async function save(tripId: number, values: Partial<typeof schema.engineEvaluati
 }
 
 /** Las motos conectadas con lo que llevan encima. La que tiene un encargo
- *  abierto no entra: no se le asigna nada hasta que lo entregue. */
+ *  abierto no entra: no se le asigna nada hasta que lo entregue. La que debe
+ *  el cuadre semanal tampoco (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»):
+ *  termina lo que lleva y no recibe más, salvo que la central la haya
+ *  conectado igual. */
 async function loadCouriers(): Promise<SnapshotCourier[]> {
   const [connected, onErrand] = await Promise.all([
     db
@@ -125,7 +129,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
       .where(and(openTripCondition(), eq(schema.trips.kind, "errand"))),
   ]);
   const busyWithErrand = new Set(onErrand.map((r) => r.courierId));
-  const couriers = connected.filter((c) => !busyWithErrand.has(c.id));
+  const owing = await owedWeeks({ ids: connected.map((c) => c.id), honorWaiver: true });
+  const couriers = connected.filter((c) => !busyWithErrand.has(c.id) && !owing.has(c.id));
   if (!couriers.length) return [];
   const ids = couriers.map((c) => c.id);
 

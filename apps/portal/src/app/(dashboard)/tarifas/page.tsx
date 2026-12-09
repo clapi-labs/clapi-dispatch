@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { formatCOP } from "@/lib/format";
 import type { FareRange } from "@/lib/types";
 
+import { DatafonoSurchargeCard } from "./DatafonoSurchargeCard";
 import { FareRulesCard, type FareRuleItem } from "./FareRulesCard";
 
 /** Una fila del formulario de rangos, como texto mientras se escribe. En la
@@ -386,6 +387,8 @@ export default function TarifasPage() {
 
       {/* Excepciones: restaurantes → zonas con precio fijo. */}
       <FareRulesCard zones={examples?.zones ?? []} onRules={setRules} />
+
+      <DatafonoSurchargeCard />
 
       {/* Ejemplos: lo que cobraría el bot, zona por zona, con lo que se está escribiendo. */}
       <section className="card overflow-hidden">

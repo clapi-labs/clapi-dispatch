@@ -38,12 +38,12 @@ export default function FlotaPage() {
   // Estado, turno y última asignación cambian con la moto o con sus viajes.
   useLive(refresh, ["couriers", "assignments", "trips", "return_debts"]);
 
-  async function setStatus(id: number, status: Courier["status"]) {
+  async function setStatus(id: number, status: Courier["status"], opts: { waiveDues?: boolean } = {}) {
     setCouriers((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
     await fetch(`/api/couriers/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ status, ...opts }),
     });
     refresh();
   }
@@ -198,7 +198,7 @@ export default function FlotaPage() {
             key={courier.id}
             courier={courier}
             now={now}
-            onChange={(status) => setStatus(courier.id, status)}
+            onChange={(status, opts) => setStatus(courier.id, status, opts)}
             onEmergency={(on) => setEmergency(courier.id, on)}
             onRemove={() => remove(courier.id)}
             onPhoto={(photo) => setPhoto(courier.id, photo)}

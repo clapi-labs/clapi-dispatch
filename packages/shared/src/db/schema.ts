@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
   pgSequence,
   pgTable,
+  primaryKey,
   real,
   serial,
   text,
@@ -243,6 +245,12 @@ export const trips = pgTable(
      *  tabla por km más el ajuste de la zona de la entrega, y se congela al
      *  crear el viaje — cambiar la tarifa mañana no reescribe el arqueo de hoy. */
     deliveryFee: integer("delivery_fee").notNull().default(0),
+    /** Recargo por datáfono (docs/INTERVENCION-MANUAL.md, «Ajustes en las
+     *  cuentas»): el restaurante se lo paga a la moto cuando el cliente paga con
+     *  tarjeta. Se fija al entregar, con el valor de ese momento
+     *  (`settings.finance_config`), y suma a lo generado en Finanzas. No se le
+     *  dice al restaurante. */
+    datafonoSurcharge: integer("datafono_surcharge").notNull().default(0),
     /** Los km con que se cotizó, congelados como el precio: el portal muestra
      *  estos. Nulos si el precio lo puso la central sin distancia, o en los
      *  viajes de antes de este dato (ahí se calculan en línea recta × 1,3). */
@@ -343,8 +351,76 @@ export const couriers = pgTable("couriers", {
    *  algoritmo y el portal, con un número que no existe. Solo se usa con
    *  `SIMULATOR_ENABLED`. */
   simulated: boolean("simulated").notNull().default(false),
+  /** Cuándo la central lo conectó desde Flota aunque debía el cuadre semanal
+   *  (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): las semanas vencidas hasta
+   *  ese momento no lo desconectan ni lo sacan del algoritmo mientras siga
+   *  conectado. Al escribir «hola» de nuevo sí lo frenan. */
+  duesWaivedAt: timestamp("dues_waived_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Lo que la central corrigió a mano en lo cobrado de un viaje (Viajes,
+ * «Ajustar valor»): una fila por valor cambiado, con el de antes, el nuevo y
+ * el motivo. Finanzas usa siempre el valor del viaje; esto es el rastro.
+ */
+export type TripChargeField = "domicilio" | "recargo" | "cobro_cancelacion";
+
+export const tripChargeAdjustments = pgTable(
+  "trip_charge_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    field: text("field").$type<TripChargeField>().notNull(),
+    before: integer("before").notNull(),
+    after: integer("after").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("trip_charge_adjustments_trip_idx").on(t.tripId)],
+);
+
+/**
+ * Ajuste libre de la central sobre lo que una moto le debe a la agencia en una
+ * semana (Finanzas, «+ Ajuste»): positivo suma a lo que debe, negativo resta
+ * (un descuento, un bono, una corrección). Va aparte de los viajes.
+ */
+export const courierAdjustments = pgTable(
+  "courier_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    amount: integer("amount").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("courier_adjustments_week_idx").on(t.weekStart)],
+);
+
+/**
+ * Cuadre semanal: la central marcó «Pagó» para esa moto en esa semana (lunes,
+ * `YYYY-MM-DD`). Solo si pagó o no: los montos salen de Finanzas. Ver
+ * `db/weekly-dues.ts`.
+ */
+export const courierWeekPayments = pgTable(
+  "courier_week_payments",
+  {
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+    paidByUserId: integer("paid_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.courierId, t.weekStart] })],
+);
 
 /**
  * Simulador de staging: qué moto simulada controla cada número de prueba (una

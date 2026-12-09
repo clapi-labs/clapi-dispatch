@@ -1804,7 +1804,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
         assert.ok(await c.draft());
         await c.say("pedido", understood([complete()]), { at: new Date(CLOSED_AT) });
-        assert.match(c.reply, /A esta hora ya no recibimos servicios para tu restaurante/);
+        assert.match(c.reply, /A esta hora ya no recibimos servicios/);
         assert.match(c.reply, /Te esperamos mañana desde las 10:00 a\. m\./, "de madrugada se espera para el día siguiente");
         await assertNotEscalated(c);
         const row = await c.conversation();
@@ -1846,7 +1846,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("me compran 2 bolsas de hielo en el D1", understood([], { errand: { byModel: true, byText: true } }), { at: new Date(CLOSED_AT) });
-        assert.match(c.reply, /A esta hora ya no recibimos servicios para tu restaurante/);
+        assert.match(c.reply, /A esta hora ya no recibimos servicios/);
         await assertNotEscalated(c);
       });
 

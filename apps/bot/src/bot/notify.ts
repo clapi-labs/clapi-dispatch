@@ -5,6 +5,7 @@ import {
   courierRoute,
   courierRouteText,
   db,
+  disconnectOwing,
   getBotConfig,
   getDemandLevel,
   getReturnDebt,
@@ -19,6 +20,7 @@ import {
   openReturnDebtsOfTrip,
   openReturnStops,
   openTripCondition,
+  owesDues,
   recordDebtClaim,
   resolveDebtClaimsOfRestaurant,
   returnGroupDebtIds,
@@ -37,6 +39,8 @@ import {
   debtCloseText,
   debtClosingSoonText,
   decideDebtClaim,
+  DUES_CLEARED_TEXT,
+  DUES_DISCONNECTED_TEXT,
   errandAssignedText,
   errandCreatedText,
   errandDeliveredText,
@@ -944,6 +948,29 @@ export async function notifyCourierRemoved(courierId: number) {
   if (!courier || courier.active || courier.simulated) return;
   const conversation = await conversationOf(courier.phone);
   await say(conversation.id, courier.phone, courierRemovedText(courier.name));
+}
+
+/**
+ * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): al vencer el
+ * plazo, las motos conectadas que deben y no llevan nada quedan desconectadas
+ * con el aviso. Lo corre el tick; devuelve las que se desconectaron.
+ */
+export async function disconnectOwingCouriers(now = new Date()): Promise<number[]> {
+  const disconnected = await disconnectOwing(now);
+  for (const c of disconnected) {
+    const conversation = await conversationOf(c.phone);
+    await say(conversation.id, c.phone, DUES_DISCONNECTED_TEXT);
+  }
+  return disconnected.map((c) => c.id);
+}
+
+/** La central marcó «Pagó» y ya no debe nada: si sigue desconectada, se le dice que puede volver. */
+export async function notifyDuesCleared(courierId: number) {
+  const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
+  if (!courier || !courier.active || courier.simulated || courier.status !== "offline") return;
+  if (await owesDues(courierId)) return;
+  const conversation = await conversationOf(courier.phone);
+  await say(conversation.id, courier.phone, DUES_CLEARED_TEXT);
 }
 
 const WA_WINDOW_MS = 24 * 60 * 60_000;
