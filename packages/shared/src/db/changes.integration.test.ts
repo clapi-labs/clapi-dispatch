@@ -11,7 +11,7 @@ import { messages } from "./schema";
 
 /**
  * Los avisos en vivo de `messages` dicen de qué chats son (migración 0026,
- * H2 en docs/CAPACIDAD-CONVERSACIONES.md): así el portal no vuelve a pedir el
+ * H2 en docs/CAPACIDAD.md): así el portal no vuelve a pedir el
  * hilo abierto por un mensaje de otro chat.
  */
 describe("avisos de messages con el chat (Postgres)", { skip: integrationSkip }, () => {

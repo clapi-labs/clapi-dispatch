@@ -1,6 +1,6 @@
 # Intervención manual
 
-Estado: **en parte construido.** Ya existen la novedad del motorizado (lo pausa y pasa su chat a la central, ver [BOT.md](BOT.md), «Motorizados»), tomar o soltar un chat desde el portal, marcar la entrega, asignar o pasar un pedido sin recoger a otra moto, y los encargos (ver «Encargos»).
+Qué hace la central (el despachador) cuando algo sale del flujo normal: novedades de los motorizados, acciones sobre motos y pedidos, cancelaciones, encargos y las alertas al celular.
 
 ## La idea
 
@@ -11,7 +11,7 @@ Mientras él atiende una novedad, **todo lo demás sigue solo**: los otros motor
 ## Cómo arranca una novedad
 
 1. **El motorizado la reporta escribiendo** («me accidenté», «el cliente no baja», «no puedo ir»). No hay botón de problema en la ficha: sería un mensaje más por servicio, y las novedades son la excepción.
-2. Queda **en pausa**: no se le asigna nada más, pero no se desconecta; sus pedidos siguen siendo suyos hasta que William decida.
+2. Queda **en emergencia** (rojo en Flota): no se le asigna nada más, pero no se desconecta; sus pedidos siguen siendo suyos hasta que William decida.
 3. **Su chat pasa a la central** (el bot deja de responderle) con el motivo: «Novedad de Camilo (D-TY3PF): Se accidentó».
 4. **A William le suena el celular** con una notificación del portal (ver «Alertas al celular»).
 5. William también puede abrir una novedad él mismo, si se entera por una llamada.
@@ -24,8 +24,10 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 
 | Acción | Qué hace |
 |---|---|
-| Pausar | No recibe pedidos nuevos; conserva los que lleva |
-| Reactivar | Vuelve a la cola |
+| Emergencia | No recibe pedidos nuevos y su bot se pausa; conserva los que lleva |
+| Quitar la emergencia | Vuelve a estar libre, o en viaje si todavía lleva algo |
+| Desconectar | Deja de recibir pedidos; lo que no ha recogido se asigna de nuevo |
+| Quitar de la flota | Ya no recibe servicios; si escribe, su chat pasa a la central ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Conectar y terminar el turno») |
 | Tomar el chat / devolverlo al bot | William le escribe directamente |
 | Llamar | Abre la llamada desde el celular (`tel:`) |
 
@@ -33,12 +35,13 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 
 | Acción | Qué hace |
 |---|---|
-| Reasignar | Elige otro motorizado (ver abajo) y se le manda la ficha; al anterior se le avisa que ya no lo lleva |
-| Devolver a la cola | Lo toma el siguiente libre, automático |
+| Asignar o reasignar | Elige el motorizado (ver abajo) y se le manda el mensaje; al anterior se le avisa que ya no lo lleva |
+| Devolver a despacho | Se lo quita a la moto antes de recoger y lo vuelve a asignar el algoritmo |
 | Marcar entrega | Si el motorizado no pudo marcarla: dónde quedó. El servicio termina ahí |
-| Editar datos | Dirección, teléfono, notas; si hay moto, se le avisa citando su ficha |
 | Cancelar | Pide el motivo y qué se cobra (ver abajo) |
 | Tomar el chat del restaurante | Le escribe directamente |
+
+**Pausa general:** Botón «Pausar operación» del portal (`settings.business`), por ejemplo por lluvia. El bot no le responde a nadie y no entran pedidos nuevos; lo que está en curso sigue (el despacho asigna los pendientes, salen los avisos y los botones del motorizado funcionan). En Conversaciones todos los chats se escriben directo, sin intervenir, y al reanudar vuelven al bot
 
 **Pendientes de regreso** (menú «Pendientes»): lo que un motorizado le debe a un restaurante, el datáfono o la plata de la comida. Normalmente lo declara él al recoger; la central puede registrar uno a mano cuando el restaurante reclama, tocar «Mandar ya» para que le llegue «Pasa por… a devolver el datáfono / a pagar», o marcarlo resuelto. Si un datáfono lleva más de 30 minutos afuera desde la entrega (se cambia ahí mismo), suena una alerta al celular. Detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Pendientes de regreso».
 
@@ -53,17 +56,17 @@ Lo cobrado cuenta en Finanzas como un viaje más de esa moto, el día en que se 
 
 Código: `cancelTrip` en `packages/shared/src/db/trip-lifecycle.ts`, la regla y los textos en `packages/shared/src/domain/trip-cancel.ts`, `POST /api/trips/:id/cancel`, el aviso en `notifyCancelled` (`apps/bot/src/bot/notify.ts`) y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/trips/cancel.test.ts`.
 
-**Registro.** Cada acción manual guarda quién, cuándo y por qué (una tabla `trip_events` o similar), para revisar reclamos después.
+**Registro.** Todavía no se guarda quién hizo cada acción manual ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
 ## Ejemplo
 
 Camilo se accidenta llevando un pedido que ya recogió y tiene otro asignado.
 
-1. Escribe «me accidenté». Queda en pausa y a William le suena el celular.
+1. Escribe «me accidenté». Queda en emergencia y a William le suena el celular.
 2. William lo llama.
 3. Reasigna el pedido que Camilo no había recogido.
 4. Cancela el dañado sin cobro y le escribe al restaurante desde el portal.
-5. Cuando Camilo esté bien, lo reactiva.
+5. Cuando Camilo esté bien, le quita la emergencia.
 
 Ningún paso lo impone el sistema.
 
@@ -141,15 +144,6 @@ Si se pierde un celular, entra al portal desde otro equipo › insignia › **Al
 - Si mañana se agrega una alerta al portal, para que llegue al celular basta con agregar su fuente a `ALERT_SOURCES` en ese archivo, con su texto en `packages/shared/src/domain/alerts.ts`.
 - Sesiones: tabla `portal_sessions`; la cookie firmada lleva su id, y cerrarla es borrar la fila. Suscripciones de cada celular: `push_subscriptions`, que cuelgan de la sesión. Las llaves con que el servidor firma los avisos (VAPID) se crean solas en `settings` (`web_push_vapid`). Si se borran, cada celular vuelve a registrarse al abrir el portal.
 
-### Probado y pendiente
+### Probado
 
-Probado en local de punta a punta: los avisos salen cifrados del bot, se abren en el chat o en el pedido, se dejan de enviar al cerrar la sesión, y la activación funciona en Chromium con un servicio de notificaciones real. Falta probar en staging con un Android y un iPhone reales: celular bloqueado, portal cerrado y sonido.
-
-## Fases
-
-1. ~~Novedad del motorizado: pausa y chat a la central.~~ Hecho.
-2. ~~Alertas en el portal: notificación push (PWA) y sonido con el portal abierto~~ Hecho; falta probarlo en staging con celulares reales ([PLAN](PLAN.md) C-1).
-3. Acciones del portal: ~~asignar a mano con la lista sugerida, pasar un pedido sin recoger a otra moto, emergencia y reactivar~~ (hecho); ~~cancelar con cobro~~ (hecho); falta el registro de acciones ([PLAN](PLAN.md) C-2).
-4. ~~Liquidación: que cuente los cancelados con cobro.~~ Hecho.
-
-La 3 y la 4 tocan el portal y la liquidación: coordinar con quien lleve el algoritmo (la reasignación debe pasar por el mismo despacho, ver [CONTRATO-BOT-DESPACHO.md](CONTRATO-BOT-DESPACHO.md)).
+Probado de punta a punta en local: los avisos salen cifrados del bot, abren el chat o el pedido, y dejan de enviarse al cerrar la sesión. Probarlo en staging con un Android y un iPhone reales (celular bloqueado, portal cerrado, sonido) está en [PLAN](PLAN.md).

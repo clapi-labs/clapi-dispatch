@@ -2,7 +2,7 @@ import type { ChatMessage } from "./types";
 
 /**
  * El hilo que tiene la pantalla, armado por páginas (H2 en
- * docs/CAPACIDAD-CONVERSACIONES.md): se abre con los últimos mensajes, se
+ * docs/CAPACIDAD.md): se abre con los últimos mensajes, se
  * agregan los anteriores con «Cargar anteriores» y se pone al día pidiendo solo
  * desde el final.
  */

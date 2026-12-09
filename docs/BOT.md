@@ -1,6 +1,6 @@
 # Bot
 
-Cómo funciona la conversación del bot por WhatsApp y hacia dónde va. La relación con el despacho (quién asigna la moto) está en [`CONTRATO-BOT-DESPACHO.md`](CONTRATO-BOT-DESPACHO.md).
+Cómo funciona la conversación del bot por WhatsApp con los restaurantes. Lo del domiciliario está en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md); quién asigna la moto, en [ALGORITMO.md](ALGORITMO.md), «El bot y el engine».
 
 ## Principio: núcleo común, configuración por agencia
 
@@ -16,7 +16,7 @@ El sistema sirve a cualquier agencia de domicilios, no solo al primer cliente. L
 
 Regla para construir: si algo solo aplica a un cliente, va a la configuración, no al código del flujo.
 
-## Flujo básico (lo primero que se construye)
+## El flujo
 
 El restaurante ya está registrado: por su número se conoce su nombre, su dirección y sus coordenadas de recogida.
 
@@ -113,7 +113,7 @@ La regla está en `packages/shared/src/domain/service-hours.ts`, con sus pruebas
 
 ## Mensajes por servicio
 
-Cada mensaje que el bot envía cuesta (mensajes de servicio en Colombia: unos US$0,0008 cada uno pasados los 1.000 gratis al mes por número). La meta es el mínimo posible sin dejar de cumplir. Lo de base, en el mejor caso:
+Cada mensaje que el bot envía cuesta (Meta cobra solo lo que enviamos; lo que escribe o toca el usuario no se cobra. Qué categoría cobra cada mensaje se verifica en WhatsApp Manager, [PLAN](PLAN.md)). La meta es el mínimo posible sin dejar de cumplir. Lo de base, en el mejor caso:
 
 | A quién | Mensaje | Se puede apagar |
 |---|---|---|
@@ -129,29 +129,13 @@ Cada mensaje que el bot envía cuesta (mensajes de servicio en Colombia: unos US
 
 **Son seis mensajes por servicio** en el caso normal (cinco si con la entrega ya le llega otro pedido), con la configuración por defecto; cada recordatorio, pendiente de regreso o dato que falte suma uno. Lo que no se manda nunca: aceptar o rechazar el servicio, recordatorios de efectivo, reenviar la ficha cada vez que el motorizado escribe. El «leído» y el «escribiendo…» no se cobran.
 
+Un encargo gasta menos: al restaurante, «Le paso tu encargo…», la confirmación, quién va y el entregado; al domiciliario, un solo mensaje y el «terminado». Más lo que la central escriba en los dos chats.
+
 Medirlo: `npm run bot:mensajes` (últimos 30 días) o `npm run bot:mensajes -- 2026-10-01`. Cuenta los del bot y los de la central. Da los mensajes a restaurantes y a motorizados, el promedio por servicio y el costo mensual estimado.
 
 ## Motorizados
 
-Lo normal es que no escriban. Cuando escriben, el bot clasifica el mensaje (`apps/bot/src/services/openai/courier.ts`):
-
-| Mensaje | Qué pasa |
-|---|---|
-| «Ok», «voy», «ya lo vi», «listo», 👍 con un pedido sin confirmar | Cuenta como «Voy en camino» (el más viejo sin confirmar) |
-| «Ya recogí», «entregado», «lo dejé en portería» | Lo mismo que el botón, si solo hay un pedido al que le aplique. Lo demás sigue a la clasificación |
-| «Recogí, llevo datáfono», «quedé debiendo en Donde Lucho», «ya devolví el datáfono», «ya le pagué a Donde Lucho» | Declara o cierra un pendiente de regreso, en cualquier momento, también después de entregar. Si no se sabe de qué restaurante, se le pregunta. «No llevo datáfono» o un mensaje largo no cuentan y siguen a la clasificación |
-| «Ok», «voy», «ya recogí», «listo» sin nada por confirmar | Nada: no se responde |
-| «Mándame la dirección», «la ficha» | Se le reenvía la ficha |
-| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido 🙏 La central ya te contacta». Ante la duda, se trata como novedad |
-| Estados en Flota | **Gris** (desconectado): recién agregado o desconectado; se conecta escribiéndole al bot. **Verde**: libre. **Amarillo**: en un viaje. **Rojo** (emergencia): la marca la central desde Flota o la pone una novedad; no recibe pedidos, su bot queda pausado y su chat fijado arriba en Conversaciones. Al quitarla vuelve el bot y queda libre, o en viaje si todavía lleva algo |
-| Pausa general | Botón «Pausar operación» del portal (`settings.business`), por ejemplo por lluvia. El bot no le responde a nadie y no entran pedidos nuevos; lo que está en curso sigue (el despacho asigna los pendientes, salen los avisos y los botones del motorizado funcionan). En Conversaciones todos los chats se escriben directo, sin intervenir, y al reanudar vuelven al bot |
-| Escribe estando desconectado y sin viajes | Queda conectado |
-
-**Pendientes de regreso:** si se lleva el datáfono del restaurante o le queda debiendo la comida, lo declara él al recoger (o por texto). El servicio termina igual al entregar, el restaurante recibe la hora real y él sigue recibiendo pedidos; el pendiente queda aparte hasta que lo cierre él o la central. La agencia no lleva bases ni montos. Detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Pendientes de regreso».
-
-**Paga con tarjeta:** «datáfono», «lleve datáfono», «paga con tarjeta» o «tarjeta» sin decir que ya está pagado se leen como pago con datáfono (`metodoPago: "datafono"`, corregido en código con `fixPaymentMethod` aunque el modelo lo lea como transferencia), y el mensaje 1 le dice al motorizado «Pide el datáfono en el restaurante». Al restaurante no se le pregunta el método de pago.
-
-Qué hace la central con una novedad: [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md).
+Todo lo del domiciliario (turno, mensajes, botones, lo que escribe, pendientes de regreso, encargos y GPS) está en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md). Qué hace la central con una novedad: [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md).
 
 ## Decisiones del flujo
 
@@ -195,12 +179,3 @@ Qué hace la central con una novedad: [INTERVENCION-MANUAL.md](INTERVENCION-MANU
 | Desistir de lo que se armaba | «ya no gracias», «olvídalo», «mejor no», «cancélalo» después de una cotización o con un pedido a medio armar (todavía sin viaje): se borra y se le confirma «Listo, no pido nada 👍 Cuando necesites un domi, aquí estoy.», sin pasar por el modelo. Solo en un mensaje corto y sin números, así que «ya no es para la 10, es para la 12» sigue siendo una corrección, y «cancela en efectivo» es pagar (`looksLikeDropDraft`, `packages/shared/src/domain/cancel-request.ts`). Si cita un pedido ya creado, es cancelar ese (fila siguiente). Antes un «ya no gracias» tras un precio se tomaba como un «gracias» y el bot no contestaba |
 | Cancelar un pedido ya creado | «me lo cancelas?», «cancélame el A-57», «el cliente canceló». Lo detectan el campo `cancelar` del extractor y una red en código (`looksLikeCancelRequest`, `packages/shared/src/domain/cancel-request.ts`), que no confunde «cancela en efectivo» (pagar). **Si la moto todavía no lo recogió**, el bot lo cancela (`cancelTrip` con `onlyBeforePickup`, sin cobro y con el motivo «Lo pidió el restaurante»), le dice a la moto que no vaya y al restaurante «❌ Tu pedido A-57 quedó cancelado.». Un encargo, solo si nadie salió a hacerlo. **Si ya lo recogió** (o no dice cuál y tiene varios abiertos), pausa el chat con el motivo «Pidió cancelar el pedido A-57.» y responde «El domiciliario ya recogió el A-57: le paso a la central para coordinar la devolución»; la central lo cancela desde Viajes, decide si se cobra, a la moto le llega «Devuélvele el pedido al restaurante y cóbrale el domicilio: $X» (o «Este domicilio no se cobra») y el chat vuelve al bot ([INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md), «Cancelar y la contaduría»). Si el pedido ya se entregó o se canceló, se lo dice; sin pedidos abiertos, «No tienes pedidos en curso para cancelar». Con un pedido a medio armar y sin nombrar uno creado, es quitar una entrega y sigue normal |
 | Espera antes de responder | 6 s desde el último mensaje (`REPLY_DELAY_MS` en `apps/bot/src/bot/intake.ts`). Leído al 25 % y «escribiendo…» al 50 % del tiempo, para que se sienta natural. Cada mensaje nuevo reinicia la espera, y todo lo que llegó seguido (textos, fotos, pines y botones) es un solo turno con **una sola respuesta** (`bot/turns.ts`): un pin + «me das un domi para esta dirección» se cotiza una vez. Un pin que llega en medio del texto queda marcado donde llegó, para que se sepa de qué entrega habla. La única excepción es el botón para elegir de qué pedido habla, que responde a otra pregunta. Lo que llega mientras la central tiene el chat (o con la agencia en pausa) queda atendido aunque el bot no responda, y un turno nunca junta mensajes de más de 15 minutos antes del último (`MAX_TURN_SPAN_MS`): un «gracias» de ayer no se pega al pedido de hoy ni le pone su hora |
-
-## Para después
-
-Capas que se agregan una vez el flujo básico funcione. Lo que ya es tarea, con su criterio de éxito, está en [PLAN.md](PLAN.md), objetivo **B** (cancelar o vencer un pedido a medio armar, quitar un pedido creado, recogida de restaurantes nuevos, zonas sin cobertura, torre y apartamento).
-
-- **Sin confirmación para restaurantes que ya saben cómo es.** Reconocer a los que siempre envían el pedido completo, o que conocen los precios y no quieren confirmar, y crear el viaje directo. Habría que definir cómo se gana ese trato (por historial o marcado a mano) y cómo se quita.
-- **Saber mejor cuándo pedir torre y apartamento.** Hecho en parte: además de lo que diga el mensaje, se piden por el punto (ver «Torre y apartamento por el punto» en [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md)). Falta medir cuántas veces la moto llega a la portería sin saber a quién buscar. Google ayuda poco: si su respuesta nombra un conjunto o marca una unidad, se pide, pero casi siempre no distingue un conjunto de una casa (probado el 28/11); Places quizá, con costo por consulta.
-- **Registro de restaurantes nuevos.** Un número desconocido entra a un flujo de registro con botones (nombre, dirección de recogida), con opción de pasar a un asesor.
-- **Escalar a un asesor con botones**, en vez de solo por intentos fallidos.

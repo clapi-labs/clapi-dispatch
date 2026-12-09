@@ -121,7 +121,7 @@ const DOOR_NUMBER = /^\s*\d{3,4}\s*$/;
 const MAPS_LINK_ADDRESS = "Ubicación de Google Maps";
 
 /**
- * La conversación con el restaurante (docs/BOT.md, «Flujo básico»):
+ * La conversación con el restaurante (docs/BOT.md, «El flujo»):
  *
  *   dirección(es) → cotización con botón → confirmación (botón o escrita)
  *                 → se piden los datos que falten → un viaje por entrega → despacho
