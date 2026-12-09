@@ -1,6 +1,8 @@
-import { haversineKm, splitDoor } from "@dispatch/shared";
+import { haversineKm, looksLikeMultiUnit, splitDoor } from "@dispatch/shared";
+import { recordGeocodeUsage } from "@dispatch/shared/db";
 
 import { env } from "../../env";
+import { mapsLinkIn, resolveMapsLink } from "./maps-link";
 
 export type LatLng = { lat: number; lng: number };
 
@@ -12,8 +14,24 @@ export type LatLng = { lat: number; lng: number };
  * - `disabled`: no hay `GOOGLE_MAPS_API_KEY` configurada.
  */
 export type GeocodeOutcome =
-  /** `neighborhood`: el barrio según Google, para nombrar la entrega. */
-  | { kind: "found"; location: LatLng; neighborhood?: string | null }
+  /** `neighborhood`: el barrio según Google, para nombrar la entrega.
+   *  `unit`: Google dice que ahí hay unidades (nombra un conjunto o edificio, o
+   *  el punto es una unidad dentro de un predio): se piden torre y apto. */
+  | {
+      kind: "found";
+      location: LatLng;
+      neighborhood?: string | null;
+      unit?: boolean;
+      /** Se ubicó por un nombre (un conjunto, una clínica), sin vía ni placa:
+       *  si cae fuera de zona no se rechaza, lo revisa la central. */
+      byName?: boolean;
+      /** El lugar que se eligió, como lo nombra Google («Conjunto Residencial
+       *  Santa Clara, Cra 9 #8-76»): se le muestra al restaurante. */
+      place?: string | null;
+      /** Había varios lugares con ese nombre y se tomó el más cercano al
+       *  restaurante: el restaurante lo confirma (❓). */
+      guessed?: boolean;
+    }
   | { kind: "not_found" }
   | { kind: "failed" }
   | { kind: "disabled" };
@@ -30,7 +48,15 @@ const AREA = { south: 3.2, west: -76.65, north: 3.6, east: -76.4 };
  *  cruce de dos calles («Calle 42 con Carrera 85C»): Google lo da como
  *  GEOMETRIC_CENTER, pero es la esquina, un punto exacto. */
 const PRECISE = new Set(["ROOFTOP", "RANGE_INTERPOLATED"]);
-const precise = (r: GoogleGeocodeResult) => PRECISE.has(r.geometry.location_type) || !!r.types?.includes("intersection");
+/** Un predio con la vía y la placa escritas («Carrera 96 # 47-31») a veces sale
+ *  como GEOMETRIC_CENTER: es el centro del predio, no de una calle ni de un
+ *  barrio, y sirve igual (pruebas del 2/12: Iguaque y Cali Alto pasaban a la
+ *  central por esto). Solo si el resultado trae los mismos números escritos. */
+const BUILDING_TYPES = ["premise", "subpremise", "street_address"];
+const precise = (r: GoogleGeocodeResult, address = "") =>
+  PRECISE.has(r.geometry.location_type) ||
+  !!r.types?.includes("intersection") ||
+  (r.geometry.location_type === "GEOMETRIC_CENTER" && !!r.types?.some((t) => BUILDING_TYPES.includes(t)) && writesResultNumbers(r, address));
 
 /** Un resultado que es una dirección, un edificio, un lugar o un cruce; no una calle ni un barrio. */
 const PLACE_TYPES = ["street_address", "premise", "subpremise", "establishment", "point_of_interest", "intersection"];
@@ -147,6 +173,8 @@ const ROAD_PREFIX_RE = String.raw`(?:cal+e|cll?|car+e+r+a|cra?|kra?|kr|diagonal|
  */
 function normalizeRoadsForGoogle(address: string): string {
   return address
+    // «Cl.» escrito a mano se lee «C1» (un uno por la ele): «C1 15 # 20-30» es la Calle 15.
+    .replace(/^C1(?=\s+\d)/iu, "Calle")
     .replace(new RegExp(String.raw`${B}(?:kra|kr|car+e+r+a)\.?(\s*\d)`, "giu"), (m, rest: string) =>
       /^carrera$/iu.test(m.slice(0, m.length - rest.length).replace(/\.$/, "")) ? m : `Carrera${rest}`,
     )
@@ -185,6 +213,8 @@ export function buildGeocodeQuery(address: string): string {
     }
     return /valle\s+del\s+cauca/iu.test(clean) ? clean : `${clean}, Valle del Cauca`;
   }
+  // «…, Cali, Valle» ya dice la ciudad: no se le pega otra vez.
+  clean = clean.replace(/(,\s*|\s+)cali\s*,\s*valle$/iu, "$1Cali");
   const endsWithCali = /(?:,\s*|\s+)cali(?:\s*,\s*valle\s+del\s+cauca)?$/iu.test(clean);
   return endsWithCali ? (/valle\s+del\s+cauca/iu.test(clean) ? clean : `${clean}, Valle del Cauca`) : `${clean}, Cali, Valle del Cauca`;
 }
@@ -284,6 +314,18 @@ function writesResultNumbers(r: GoogleGeocodeResult, address: string): boolean {
   return i === wanted.length;
 }
 
+/** ¿El resultado tiene la vía y la placa escritas? Por sus componentes o, si
+ *  no los trae, por el comienzo de su dirección («Cl. 52 #3-29, Comuna 5»). */
+function sharesWrittenPlate(r: GoogleGeocodeResult, address: string): boolean {
+  if (writesResultNumbers(r, address)) return true;
+  const head = plain(r.formatted_address?.split(",")[0] ?? "").match(/\d+/gu) ?? [];
+  if (head.length < 3) return false;
+  const written = plain(address).match(/\d+/gu) ?? [];
+  let i = 0;
+  for (const n of written) if (n === head[i]) i++;
+  return i === head.length;
+}
+
 /** Sin vía y placa escritas («Unicentro», «Valle del Lili»), un resultado
  *  parcial es Google adivinando: «Valle del Lili» daba la clínica, «Bochalema»
  *  un local del barrio y «Univalle sede Meléndez» la sede de San Fernando.
@@ -312,15 +354,33 @@ export function interpretGeocode(data: GoogleGeocodeResponse, address = ""): Geo
   const plausible = (data.results ?? []).filter(
     (r) => insideArea(r.geometry.location) && matchesMunicipality(r, expected) && matchesWrittenStreet(r, address),
   );
-  const best = plausible.find((r) => precise(r) && trustsPlace(r, address));
+  const best = plausible.find((r) => precise(r, address) && trustsPlace(r, address));
   if (!best) return { kind: "not_found" };
   // Otra dirección o lugar que también sirve, lejos de este: no se sabe cuál es.
-  // El centro de una calle o de un barrio no cuenta como otro lugar.
-  const otherPlace = plausible.some((r) => pinpoints(r) && haversineKm(r.geometry.location, best.geometry.location) * 1000 > AMBIGUOUS_M);
+  // El centro de una calle o de un barrio no cuenta como otro lugar. Si este
+  // trae la vía y la placa escritas, solo cuenta otro con esa misma placa (dos
+  // predios con «Cl 52 # 3-29»): un conjunto de la misma carrera en otra cuadra
+  // no la vuelve dudosa («Carrera 118b # 52-101» y el «Kachipay» de la 119b # 60).
+  const exact = writesResultNumbers(best, address);
+  const otherPlace = plausible.some(
+    (r) => r !== best && pinpoints(r) && (!exact || sharesWrittenPlate(r, address)) && haversineKm(r.geometry.location, best.geometry.location) * 1000 > AMBIGUOUS_M,
+  );
   if (otherPlace) return { kind: "not_found" };
   const sub = best.address_components?.find((c) => c.types.includes("neighborhood") || c.types.includes("sublocality"))?.long_name ?? null;
   const neighborhood = expected ? (sub ? `${sub}, ${expected.label}` : expected.label) : sub;
-  return { kind: "found", location: best.geometry.location, neighborhood };
+  return { kind: "found", location: best.geometry.location, neighborhood, ...(namesAUnit(best) ? { unit: true } : {}) };
+}
+
+/**
+ * ¿La respuesta de Google dice que el punto es de unidades? Si el resultado es
+ * una unidad dentro de un predio (`subpremise`), o su dirección o el nombre del
+ * predio nombran un conjunto, unidad o edificio. `premise` solo no cuenta:
+ * Google también se lo pone a una casa.
+ */
+export function namesAUnit(r: GoogleGeocodeResult): boolean {
+  if (r.types?.includes("subpremise")) return true;
+  const names = [r.formatted_address, ...(r.address_components ?? []).filter((c) => c.types.some((t) => ["premise", "subpremise", "establishment", "point_of_interest"].includes(t))).map((c) => c.long_name)];
+  return names.some((n) => looksLikeMultiUnit(n));
 }
 
 /**
@@ -413,13 +473,24 @@ export type GeocodeResolution = {
  * si no trae la vía y la placa, así que «Valle del Lili» no se convierte en la
  * clínica. Una consulta más por cada variante, solo cuando la primera falla.
  */
-export async function resolveGeocode(address: string, request: GeocodeRequest = requestGeocode): Promise<GeocodeResolution> {
+export async function resolveGeocode(
+  address: string,
+  request: GeocodeRequest = requestGeocode,
+  { near = null, places = requestPlaces }: { near?: LatLng | null; places?: PlacesRequest } = {},
+): Promise<GeocodeResolution> {
   const clean = addressForMap(address);
   if (isGenericPlaceOnly(clean)) return { outcome: { kind: "not_found" }, attempts: [], via: null };
   const attempts: GeocodeAttempt[] = [];
   let via: string | null = null;
   let last: GeocodeOutcome = { kind: "not_found" };
   for (const [i, candidate] of [clean, ...placeNameVariants(clean)].entries()) {
+    // Lo escrito no estuvo: antes de probar otras formas del nombre (que
+    // convertían «Unidad Santa Clara» en una tienda de Colseguros), se busca
+    // como lugar en Places, cerca del restaurante.
+    if (i === 1) {
+      const found = await placesStep(clean, near, places);
+      if (found) return { outcome: found, attempts, via: clean };
+    }
     const response = await request(candidate);
     if (response.kind !== "response") {
       // Sin respuesta en la primera: no se sabe nada. En una variante, se queda lo que ya se sabía.
@@ -432,17 +503,39 @@ export async function resolveGeocode(address: string, request: GeocodeRequest = 
     if (outcome.kind === "failed") return { outcome, attempts, via };
     if (outcome.kind === "found") {
       via = i === 0 ? null : candidate;
-      return { outcome, attempts, via };
+      // Sin vía ni placa escritas, el punto sale de un nombre.
+      const byName = i > 0 || !WRITTEN_STREET_RE.test(plain(clean));
+      return { outcome: byName ? { ...outcome, byName } : outcome, attempts, via };
+    }
+    if (i === 0 && !placeNameVariants(clean).length) {
+      const found = await placesStep(clean, near, places);
+      if (found) return { outcome: found, attempts, via: clean };
     }
   }
   return { outcome: last, attempts, via };
 }
 
+async function placesStep(address: string, near: LatLng | null, places: PlacesRequest): Promise<GeocodeOutcome | null> {
+  const response = await places(address, near);
+  if (response.kind !== "response") return null;
+  const outcome = interpretPlaces(response.data, address, near);
+  return outcome.kind === "found" ? outcome : null;
+}
+
 /** Un solo intento: si Google no responde, quien llama decide (hoy: pasa el
  *  pedido a la central, no se cobra sin ubicación). */
-export async function geocodeAddress(address: string): Promise<GeocodeOutcome> {
+export async function geocodeAddress(address: string, { near = null }: { near?: LatLng | null } = {}): Promise<GeocodeOutcome> {
   if (env.geocodeSimulated) return { kind: "found", location: simulatedLocation(addressForMap(address)) };
-  const { outcome, attempts } = await resolveGeocode(address);
+  // Un enlace de Google Maps: su punto, o el nombre del lugar que nombra.
+  const link = mapsLinkIn(address);
+  if (link) {
+    const target = await resolveMapsLink(link);
+    if (target.kind === "point") return { kind: "found", location: target.location, place: target.name };
+    if (target.kind === "unknown") return { kind: "not_found" };
+    const { outcome } = await resolveGeocode(target.name, requestGeocode, { near });
+    return outcome.kind === "found" ? { ...outcome, byName: true, place: outcome.place ?? target.name } : outcome;
+  }
+  const { outcome, attempts } = await resolveGeocode(address, requestGeocode, { near });
   const failed = attempts.find((a) => a.outcome.kind === "failed");
   if (failed) console.error(`[geocode] ${failed.data.status}: ${failed.data.error_message ?? ""}`);
   return outcome;
@@ -473,11 +566,146 @@ export async function requestGeocode(
     });
     if (!response.ok) {
       console.error(`[geocode] error HTTP ${response.status}`);
+      await recordGeocodeUsage({ ok: false, billable: false });
       return { kind: "failed" };
     }
-    return { kind: "response", data: (await response.json()) as GoogleGeocodeResponse };
+    const data = (await response.json()) as GoogleGeocodeResponse;
+    // Google cobra lo que responde, también si no encontró la dirección.
+    const answered = data.status === "OK" || data.status === "ZERO_RESULTS";
+    await recordGeocodeUsage({ ok: answered, billable: answered });
+    return { kind: "response", data };
   } catch (error) {
+    await recordGeocodeUsage({ ok: false, billable: false });
     console.error("[geocode] no se pudo consultar:", error instanceof Error ? error.message : error);
+    return { kind: "failed" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Places: los lugares con nombre que Geocoding no ubica
+// ---------------------------------------------------------------------------
+
+/** Lo que devuelve Places (Text Search, campos pedidos en `requestPlaces`). */
+export type GooglePlacesResponse = {
+  places?: { displayName?: { text: string }; formattedAddress?: string; location?: { latitude: number; longitude: number }; types?: string[] }[];
+  error?: { message?: string; status?: string };
+};
+
+type PlacesRequest = (address: string, near: LatLng | null) => Promise<{ kind: "response"; data: GooglePlacesResponse } | { kind: "failed" } | { kind: "disabled" }>;
+
+/** Centro de Cali: hacia dónde se sesga la búsqueda si no se sabe del restaurante. */
+const CALI_CENTER: LatLng = { lat: 3.4372, lng: -76.5225 };
+/** Hasta dónde se busca primero alrededor del restaurante (es un sesgo, no un límite). */
+const PLACES_BIAS_M = 6_000;
+/** Con varios lugares del mismo nombre, el más cercano al restaurante vale si
+ *  está a menos de esto; si no, decide la central. */
+const SAME_NAME_NEAR_KM = 5;
+
+/** Palabras que no distinguen un lugar de otro: el tipo de lugar, la puerta, la vía, la ciudad. */
+const PLACE_STOPWORDS = new Set(
+  (
+    "unidad conjunto conj residencial residencias urbanizacion urb condominio agrupacion ciudadela edificio edif torre torres apto apartamento casa bloque piso local " +
+    "porteria entrada principal sede clinica hospital fundacion universidad colegio parcelacion centro comercial cc " +
+    "la el los las de del y en a al por para con cali colombia jamundi yumbo km av avenida calle carrera cra cr cl cll kr via autopista barrio comuna urgencias " +
+    "no numero"
+  ).split(" "),
+);
+
+function nameTokens(text: string): Set<string> {
+  const words = plain(text)
+    .replace(/valle\s+del\s+cauca/gu, " ")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 2 && !/\d/.test(w) && !PLACE_STOPWORDS.has(w));
+  return new Set(words);
+}
+
+/** Cuántas palabras del nombre del lugar están en lo escrito, y qué parte de
+ *  su nombre son: «Conjunto Residencial Santa Clara» para «Unidad Santa Clara»
+ *  son 2 y 1; «Universidad Autónoma de Occidente» para «Universidad Autónoma», 1 y 0,5. */
+function nameScore(display: string, written: Set<string>): { shared: number; ratio: number } {
+  const own = nameTokens(display);
+  let shared = 0;
+  for (const t of own) if (written.has(t)) shared++;
+  return { shared, ratio: own.size ? shared / own.size : 0 };
+}
+
+/**
+ * Pura: decide con la respuesta de Places. Vale un lugar cuyo nombre esté en
+ * lo escrito (al menos la mitad de sus palabras), dentro del área; gana el que
+ * más palabras comparte. Si los
+ * mejores son el mismo lugar (a menos de 500 m entre sí), ese. Si son lugares
+ * distintos con el mismo nombre («Santa Clara» hay en Colseguros, en el norte
+ * y en Valle del Lili), el más cercano al restaurante si está a menos de 5 km,
+ * marcado para que el restaurante lo confirme; si no, nada (la central).
+ */
+export function interpretPlaces(data: GooglePlacesResponse, address: string, near: LatLng | null): GeocodeOutcome {
+  const written = nameTokens(address);
+  if (!written.size) return { kind: "not_found" };
+  const expected = requestedMunicipality(address);
+  const candidates = (data.places ?? [])
+    .filter((p) => p.location && p.displayName?.text)
+    .map((p, rank) => ({
+      rank,
+      name: p.displayName!.text,
+      address: p.formattedAddress ?? "",
+      location: { lat: p.location!.latitude, lng: p.location!.longitude },
+      score: nameScore(p.displayName!.text, written),
+    }))
+    .filter((c) => c.score.shared > 0 && c.score.ratio >= 0.5 && insideArea(c.location) && (!expected || plain(c.address).includes(expected.key)));
+  if (!candidates.length) return { kind: "not_found" };
+  // Gana el que más palabras comparte («Océano Verde» sobre «Centro Comercial
+  // Alfaguara» para «Parcelación Océano Verde, Alfaguara»), y entre esos el más completo.
+  const most = Math.max(...candidates.map((c) => c.score.shared));
+  const top = Math.max(...candidates.filter((c) => c.score.shared === most).map((c) => c.score.ratio));
+  const best = candidates.filter((c) => c.score.shared === most && c.score.ratio === top);
+  const first = best[0];
+  const samePlace = best.every((c) => haversineKm(c.location, first.location) * 1000 <= AMBIGUOUS_M);
+  let chosen = first;
+  let guessed = false;
+  if (!samePlace) {
+    if (!near) return { kind: "not_found" };
+    const byDistance = [...best].sort((a, b) => haversineKm(a.location, near) - haversineKm(b.location, near));
+    if (haversineKm(byDistance[0].location, near) > SAME_NAME_NEAR_KM) return { kind: "not_found" };
+    chosen = byDistance[0];
+    guessed = true;
+  }
+  const street = chosen.address.split(",")[0]?.trim();
+  const place = street && !plain(chosen.name).includes(plain(street)) ? `${chosen.name}, ${street}` : chosen.name;
+  return { kind: "found", location: chosen.location, byName: true, place, ...(guessed ? { guessed } : {}), ...(looksLikeMultiUnit(chosen.name) ? { unit: true } : {}) };
+}
+
+/** La búsqueda en Places (Text Search), sesgada hacia el restaurante. */
+export async function requestPlaces(
+  address: string,
+  near: LatLng | null,
+): Promise<{ kind: "response"; data: GooglePlacesResponse } | { kind: "failed" } | { kind: "disabled" }> {
+  const key = env.google.mapsApiKey;
+  if (!key) return { kind: "disabled" };
+  const center = near ?? CALI_CENTER;
+  try {
+    const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": key,
+        "X-Goog-FieldMask": "places.displayName,places.formattedAddress,places.location,places.types",
+      },
+      body: JSON.stringify({
+        textQuery: buildGeocodeQuery(address),
+        languageCode: "es",
+        regionCode: "CO",
+        pageSize: 5,
+        locationBias: { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: PLACES_BIAS_M } },
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      console.error(`[places] error HTTP ${response.status}`);
+      return { kind: "failed" };
+    }
+    return { kind: "response", data: (await response.json()) as GooglePlacesResponse };
+  } catch (error) {
+    console.error("[places] no se pudo consultar:", error instanceof Error ? error.message : error);
     return { kind: "failed" };
   }
 }

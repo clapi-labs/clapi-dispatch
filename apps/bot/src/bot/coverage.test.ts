@@ -18,7 +18,7 @@ const CIUDAD_JARDIN = {
 const metersLat = (m: number) => m / 111_195;
 
 const ADENTRO = { lat: 3.37, lng: -76.53 };
-const CERCA = { lat: 3.36 - metersLat(150), lng: -76.53 };
+const CERCA = { lat: 3.36 - metersLat(60), lng: -76.53 };
 const LEJOS = { lat: 3.45, lng: -76.53 };
 
 describe("coverageAt: dónde cae la entrega", () => {
@@ -29,7 +29,7 @@ describe("coverageAt: dónde cae la entrega", () => {
   it("cerca del borde: va a la central, con la zona y los metros", () => {
     const c = coverageAt(CERCA, [CIUDAD_JARDIN]);
     assert.equal(c.kind, "cerca");
-    assert.ok(c.kind === "cerca" && c.zone === "Ciudad Jardín" && Math.abs(c.meters - 150) <= 2, JSON.stringify(c));
+    assert.ok(c.kind === "cerca" && c.zone === "Ciudad Jardín" && Math.abs(c.meters - 60) <= 2, JSON.stringify(c));
   });
 
   it("lejos de toda zona: no hay servicio", () => {

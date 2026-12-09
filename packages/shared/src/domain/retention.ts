@@ -9,6 +9,9 @@
  * - `messages`: los chats. No hay coexistencia con WhatsApp Business, así que
  *   esta tabla es el único historial: por defecto se guarda un año.
  *
+ * - `usage_events`: el detalle de las métricas y costos. Se borra por meses
+ *   completos; los totales por día (`usage_daily`) se guardan siempre.
+ *
  * `trips` y `assignments` no se borran nunca: son el historial operativo y lo
  * que usa Finanzas.
  *
@@ -19,12 +22,14 @@ export type RetentionConfig = {
   processedMessagesDays: number | null;
   engineEvaluationsDays: number | null;
   messagesDays: number | null;
+  usageEventsDays: number | null;
 };
 
 export const RETENTION_DEFAULTS = {
   processedMessagesDays: 14,
   engineEvaluationsDays: 30,
   messagesDays: 365,
+  usageEventsDays: 400,
 } as const satisfies Record<keyof RetentionConfig, number>;
 
 /** Lo mínimo que se acepta: un valor menor se sube a este. Un error al
@@ -34,12 +39,14 @@ export const RETENTION_MINIMUMS = {
   processedMessagesDays: 2,
   engineEvaluationsDays: 2,
   messagesDays: 30,
+  usageEventsDays: 90,
 } as const satisfies Record<keyof RetentionConfig, number>;
 
 const ENV_NAMES = {
   processedMessagesDays: "RETENTION_PROCESSED_MESSAGES_DAYS",
   engineEvaluationsDays: "RETENTION_ENGINE_EVALUATIONS_DAYS",
   messagesDays: "RETENTION_MESSAGES_DAYS",
+  usageEventsDays: "RETENTION_USAGE_EVENTS_DAYS",
 } as const satisfies Record<keyof RetentionConfig, string>;
 
 /** Vacía o inválida: el valor por defecto. `0`/`off`: sin borrar. */

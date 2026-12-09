@@ -204,6 +204,83 @@
       "when": 1795158182320,
       "tag": "0028_admin_prioridad",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795460612932,
+      "tag": "0029_omniscient_morlun",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795548510602,
+      "tag": "0030_encargos",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795745219808,
+      "tag": "0031_cancelar_viaje",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795888757981,
+      "tag": "0032_horario_por_zona",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795890438426,
+      "tag": "0033_unidades_por_zona",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1795958768715,
+      "tag": "0034_reglas_de_precio",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1796676582193,
+      "tag": "0035_pedidos_no_recibidos_por_demanda",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796677913990,
+      "tag": "0036_hora_prometida",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796678552544,
+      "tag": "0037_tiempo_calculado",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796794389744,
+      "tag": "0038_cuadre_y_ajustes",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796795870619,
+      "tag": "0039_metricas_y_costos",
+      "breakpoints": true
     }
   ]
 }

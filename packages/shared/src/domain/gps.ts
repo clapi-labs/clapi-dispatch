@@ -1,5 +1,5 @@
 /**
- * La señal de GPS de una moto (docs/FLUJO-DOMICILIARIO.md, «Fase 5»). En
+ * La señal de GPS de una moto (docs/FLUJO-DOMICILIARIO.md, «GPS con Traccar»). En
  * movimiento, el celular reporta más o menos cada 10 segundos; si pasan
  * `NO_SIGNAL_MS` sin reporte queda «sin señal». Quieto, Traccar Client manda
  * un heartbeat cada ~60–105 s (ahorro de batería en Android): por eso una

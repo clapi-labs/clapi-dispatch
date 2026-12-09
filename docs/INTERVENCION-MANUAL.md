@@ -1,6 +1,6 @@
 # Intervención manual
 
-Estado: **en parte construido.** Ya existen la novedad del motorizado (lo pausa y pasa su chat a la central, ver [BOT.md](BOT.md), «Motorizados»), tomar o soltar un chat desde el portal, marcar la entrega y asignar o pasar un pedido sin recoger a otra moto.
+Qué hace la central (el despachador) cuando algo sale del flujo normal: novedades de los motorizados, acciones sobre motos y pedidos, cancelaciones, encargos y las alertas al celular.
 
 ## La idea
 
@@ -11,7 +11,7 @@ Mientras él atiende una novedad, **todo lo demás sigue solo**: los otros motor
 ## Cómo arranca una novedad
 
 1. **El motorizado la reporta escribiendo** («me accidenté», «el cliente no baja», «no puedo ir»). No hay botón de problema en la ficha: sería un mensaje más por servicio, y las novedades son la excepción.
-2. Queda **en pausa**: no se le asigna nada más, pero no se desconecta; sus pedidos siguen siendo suyos hasta que William decida.
+2. Queda **en emergencia** (rojo en Flota): no se le asigna nada más, pero no se desconecta; sus pedidos siguen siendo suyos hasta que William decida.
 3. **Su chat pasa a la central** (el bot deja de responderle) con el motivo: «Novedad de Camilo (D-TY3PF): Se accidentó».
 4. **A William le suena el celular** con una notificación del portal (ver «Alertas al celular»).
 5. William también puede abrir una novedad él mismo, si se entera por una llamada.
@@ -24,8 +24,10 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 
 | Acción | Qué hace |
 |---|---|
-| Pausar | No recibe pedidos nuevos; conserva los que lleva |
-| Reactivar | Vuelve a la cola |
+| Emergencia | No recibe pedidos nuevos y su bot se pausa; conserva los que lleva |
+| Quitar la emergencia | Vuelve a estar libre, o en viaje si todavía lleva algo |
+| Desconectar | Deja de recibir pedidos; lo que no ha recogido se asigna de nuevo |
+| Quitar de la flota | Ya no recibe servicios; si escribe, su chat pasa a la central ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Conectar y terminar el turno») |
 | Tomar el chat / devolverlo al bot | William le escribe directamente |
 | Llamar | Abre la llamada desde el celular (`tel:`) |
 
@@ -33,46 +35,80 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 
 | Acción | Qué hace |
 |---|---|
-| Reasignar | Elige otro motorizado (ver abajo) y se le manda la ficha; al anterior se le avisa que ya no lo lleva |
-| Devolver a la cola | Lo toma el siguiente libre, automático |
+| Asignar o reasignar | Elige el motorizado (ver abajo) y se le manda el mensaje; al anterior se le avisa que ya no lo lleva |
+| Devolver a despacho | Se lo quita a la moto antes de recoger y lo vuelve a asignar el algoritmo |
 | Marcar entrega | Si el motorizado no pudo marcarla: dónde quedó. El servicio termina ahí |
-| Editar datos | Dirección, teléfono, notas; si hay moto, se le avisa citando su ficha |
 | Cancelar | Pide el motivo y qué se cobra (ver abajo) |
 | Tomar el chat del restaurante | Le escribe directamente |
+
+**Pausa general:** Botón «Pausar operación» del portal (`settings.business`), por ejemplo por lluvia. El bot no le responde a nadie y no entran pedidos nuevos; lo que está en curso sigue (el despacho asigna los pendientes, salen los avisos y los botones del motorizado funcionan). En Conversaciones todos los chats se escriben directo, sin intervenir, y al reanudar vuelven al bot
 
 **Pendientes de regreso** (menú «Pendientes»): lo que un motorizado le debe a un restaurante, el datáfono o la plata de la comida. Normalmente lo declara él al recoger; la central puede registrar uno a mano cuando el restaurante reclama, tocar «Mandar ya» para que le llegue «Pasa por… a devolver el datáfono / a pagar», o marcarlo resuelto. Si un datáfono lleva más de 30 minutos afuera desde la entrega (se cambia ahí mismo), suena una alerta al celular. Detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Pendientes de regreso».
 
 **¿A quién reasignar?** Al tocar «Reasignar» sale la lista de motorizados ordenada: primero los libres con la distancia al punto de recogida, después los que van en ruta con cuántos pedidos llevan. Él escoge.
 
-**Cancelar y la contaduría.** Al cancelar se responden dos preguntas:
+**Cancelar y la contaduría.** En Viajes, cualquier pedido o encargo abierto (sin moto, asignado o en la calle) tiene **«Cancelar»** en su detalle. Se elige el motivo y se responden dos cosas:
 
-- ¿Se le cobra el domicilio al restaurante? Sí / No / Otro valor
-- ¿Se le paga al motorizado? Sí / No / Otro valor
+- **¿Se cobra el domicilio?** Viene marcado por la regla de la agencia: si la moto ya salió del restaurante con el pedido (tocó «Recogí» o el GPS la vio salir), el restaurante paga el domicilio; si lo cancelan antes, no. La central lo cambia en un caso especial, como un accidente. Sin moto no hay nada que cobrar. Un encargo no marca recogida: lo decide la central.
+- **¿Se le avisa al restaurante?** Marcado por defecto: «❌ Tu pedido A-57 quedó cancelado.», y si se cobra, cuánto y por qué. A la moto que lo llevaba se le avisa siempre, citando su ficha: que no vaya a recogerlo o, si ya lo tiene, que se lo devuelva al restaurante y le cobre el domicilio («cóbrale el domicilio: $6.000»), o que ese domicilio no se cobra si la central desmarcó el cobro.
 
-Así un pedido dañado en un accidente queda en cero (o en lo que se acuerde por fuera) y la liquidación sale bien sola. Hoy la liquidación cuenta los viajes `delivered`; un cancelado con cobro tendría que sumar con el valor elegido.
+Lo cobrado cuenta en Finanzas como un viaje más de esa moto, el día en que se canceló, y la agencia saca su parte igual que de una entrega. Lo mismo un pedido devuelto porque el cliente no contestó: la moto ya había salido, así que se cobra el domicilio. La moto queda libre (si no lleva otro) y, si no lo había recogido, ese viaje no le cuenta en el turno. Cuando el restaurante pide cancelar por el chat y la moto todavía no lo recogió, el bot lo cancela solo, sin cobro, y la central no interviene. Solo llega a la central («Pidió cancelar el pedido A-57») si la moto ya lo recogió, para coordinar la devolución y el cobro; al cancelarlo, el chat vuelve al bot. El cancelado queda en «Finalizado» con su motivo y lo cobrado.
 
-**Registro.** Cada acción manual guarda quién, cuándo y por qué (una tabla `trip_events` o similar), para revisar reclamos después.
+Código: `cancelTrip` en `packages/shared/src/db/trip-lifecycle.ts`, la regla y los textos en `packages/shared/src/domain/trip-cancel.ts`, `POST /api/trips/:id/cancel`, el aviso en `notifyCancelled` (`apps/bot/src/bot/notify.ts`) y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/trips/cancel.test.ts`.
+
+### Ajustes en las cuentas
+
+Finanzas suma lo generado por cada moto y saca el 10 % de la agencia. La central tiene tres formas de ajustarlo; todas quedan con el motivo y con quién lo hizo.
+
+- **Recargo por datáfono.** Cuando el cliente paga con datáfono, el restaurante le paga a la moto un valor de más (por defecto $1.000). Se configura en Tarifas, «Recargo por datáfono» (`settings.finance_config`; 0 lo apaga), aparte de la tabla por km. Se fija en el viaje al entregarlo, con el valor de ese momento (`trips.datafono_surcharge`), y suma a lo generado de la moto, así que la agencia saca su 10 % también de ahí. No se le dice al restaurante en el chat: se maneja por dentro. Finanzas muestra cuánto del total es recargo, y el detalle del viaje lo muestra aparte del domicilio.
+- **Ajustar valor de un viaje.** En Viajes, un pedido entregado o cancelado tiene **«Ajustar valor»** en su detalle: el domicilio y el recargo de uno entregado, o lo cobrado al cancelar, con un motivo obligatorio. Finanzas toma el valor nuevo y el detalle del viaje muestra el rastro («Domicilio: $6.000 → $8.000 · el cliente pagó 8.000 (Laura)», en `trip_charge_adjustments`). Viajes solo muestra los de hoy: para corregir algo de otro día, un ajuste en Finanzas.
+- **Ajustes por moto y semana.** En Finanzas, vista de la semana, cada moto tiene **«+ Ajuste»**: «Debe menos» o «Debe más», el valor y el motivo (un descuento, un bono, algo que quedó debiendo). Suma o resta directo a lo que le debe a la agencia esa semana, que es lo que se cuadra el martes; se ve junto a la moto, cambia «Para la agencia» y sale en el PDF. Una moto con un ajuste y sin viajes esa semana aparece igual. Se quita con la ✕ (`courier_adjustments`). Lo puede hacer cualquier usuario del portal, también en una semana ya marcada «Pagó»: la central decide.
+
+Código: `packages/shared/src/db/finance.ts`, el recargo en `deliverTrip` (`packages/shared/src/db/trip-lifecycle.ts`), `PATCH /api/trips/:id/charge`, `/api/settlement/config`, `/api/settlement/adjustments` y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/finance-adjustments.test.ts`.
+
+**Registro.** Todavía no se guarda quién hizo cada acción manual ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
 ## Ejemplo
 
 Camilo se accidenta llevando un pedido que ya recogió y tiene otro asignado.
 
-1. Escribe «me accidenté». Queda en pausa y a William le suena el celular.
+1. Escribe «me accidenté». Queda en emergencia y a William le suena el celular.
 2. William lo llama.
 3. Reasigna el pedido que Camilo no había recogido.
 4. Cancela el dañado sin cobro y le escribe al restaurante desde el portal.
-5. Cuando Camilo esté bien, lo reactiva.
+5. Cuando Camilo esté bien, le quita la emergencia.
 
 Ningún paso lo impone el sistema.
+
+## Encargos
+
+A veces el restaurante no pide llevar su comida a un cliente, sino que le compren o le traigan algo: «necesito que me compren un queso tajado en la salsamentaria», «de ir al Ara a comprar 3 paquetes de tortillas», «Necesito un domi» + foto de un envase + «me traes 30». Son pocos y cada uno es distinto, así que no se automatizan: los coordina la central. El sistema no verifica nada del encargo (ni zona, ni precio, ni la tienda): solo avisa, y la central decide.
+
+1. **Llega como un chat que pide ayuda.** El bot lo reconoce ([BOT.md](BOT.md), «Encargos»), le responde al restaurante «Le paso tu encargo a la central», pausa su chat con el motivo «Encargo: «…»» y suena la alerta «🛍️ Encargo · restaurante».
+2. **La central lo acuerda en la conversación**, como cualquier chat escalado: qué hay que comprar, dónde y cuánto cuesta. Arriba del chat aparece el panel **«Encargo»**, con el campo del precio y dos botones:
+   - **«Crear encargo»**: crea el viaje con el precio acordado (no se calcula ni se valida) y devuelve el chat al bot, que le confirma al restaurante «Listo ✅ Tu encargo A-15 quedó registrado. Te aviso cuando salga el domiciliario 🛍️».
+   - **«No crear»**: no crea nada y devuelve el chat al bot, que no le escribe: la central ya le dijo lo que fuera.
+
+   Los dos devuelven el chat al bot, así que si el restaurante pide luego un domicilio normal el bot lo atiende. Si otra persona ya lo decidió, el panel desaparece sin hacer nada (no se crean dos encargos).
+3. **El encargo es un viaje** de tipo encargo (`trips.kind = errand`), con código de la misma serie que los demás. Guarda lo que pidió el restaurante tal cual (en `notes`, hasta 600 caracteres), el precio de la central (`deliveryFee`) y se entrega en el mismo restaurante (su dirección y ubicación registradas); no tiene recogida, porque la tienda la acuerda la central. Aparece en **Viajes, en Pendiente**, marcado **🛍️ Encargo** y con «Lo asignas tú».
+4. **Solo la central lo asigna**, con el «Asignar» de siempre. El algoritmo nunca asigna un encargo, no lo cuenta para medir la demanda, y no le asigna otros pedidos a la moto mientras lo tenga.
+5. **Al domiciliario le llega un solo mensaje con un solo botón, «✅ Entregado»**, y al restaurante «🛵 Va Carlos con tu encargo A-15.» (detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Encargos»). Los detalles («es en la de la 25, pide factura») y la foto que haya mandado el restaurante se los manda la central por el chat del domiciliario, y ahí revisa que todo llegó bien.
+6. **Al tocar «Entregado»** el viaje queda entregado, la moto libre, y el encargo cuenta en Finanzas con su precio, como cualquier viaje. Si el domiciliario no pudo marcarlo, la central lo marca desde la tarjeta.
+
+**Si la central decide no hacerlo**, se cancela como cualquier viaje: «Cancelar encargo» en el detalle de la tarjeta (ver «Cancelar y la contaduría»).
+
+Un encargo no tiene recordatorios, GPS, botones de datáfono o plata, ruta, ni alertas de pedido bloqueado: lo sigue la central por el chat.
+
+Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
 
 ## Alertas al celular
 
 Las alertas del portal le llegan al celular como una notificación, igual que las de WhatsApp: suenan con el celular bloqueado y el portal cerrado. Al tocarla, el portal abre ese chat o ese pedido. Solo avisan lo que necesita a la central, en dos niveles:
 
 - 🟠 **Naranja** (⚠️, ícono naranja, vibración normal): chat de un restaurante que pide ayuda, cliente que no contesta, reclamo de plata o datáfono, datáfono afuera (tarde o al cierre).
-- 🔴 **Rojo** (🚨, ícono rojo, vibración larga y no se va hasta tocarla): chat de un motorizado que pide ayuda, moto en pausa en Flota (emergencia), moto que no recoge, entrega o devolución estancada.
+- 🔴 **Rojo** (🚨, ícono rojo, vibración larga y no se va hasta tocarla): chat de un motorizado que pide ayuda, moto en pausa en Flota (emergencia), moto que no recoge, entrega o devolución estancada, **consulta del bot sin responder** (una dirección que el mapa no ubica o una entrega cerca del borde, sin respuesta de la central en 5 minutos, `advisorAlertMinutes`; no suena si la central ya escribió en el chat o intervino), y **pedido confirmado sin domiciliario** pasada su hora: 5 minutos antes de que la comida esté lista, y nunca antes de 5 minutos de creado (`unassignedAlertMinutes` en `settings.bot_config`; `unassignedAlertAt` en `packages/shared/src/domain/alerts.ts`). Suena sea cual sea la causa: sin motos libres, una entrega sin punto en el mapa que nadie libre puede tomar, el engine caído o en manual. Los encargos no, porque los asigna siempre la central.
 
-No avisan la operación normal: una moto asignada, un pedido sin moto, un «Voy en camino» sin tocar o una moto que salió de la entrega sin marcarla se ven en la tarjeta de Viajes, sin notificación. Si la central ya escribió en un chat, las respuestas de los siguientes 5 minutos («ok gracias») tampoco avisan. No pasa por WhatsApp ni por Meta: no cuesta nada por aviso.
+No avisan la operación normal: una moto asignada, un pedido sin moto que todavía está a tiempo (el engine espera a propósito a que la comida esté casi lista), un «Voy en camino» sin tocar o una moto que salió de la entrega sin marcarla se ven en la tarjeta de Viajes, sin notificación. Si la central ya escribió en un chat, las respuestas de los siguientes 5 minutos («ok gracias») tampoco avisan. No pasa por WhatsApp ni por Meta: no cuesta nada por aviso.
 
 Son las mismas alertas que suenan con el portal abierto, ni más ni menos. «Chat que pide ayuda» incluye las novedades de un motorizado y las consultas de dirección, porque el bot las pasa a la central. Con el portal abierto en el computador, todo sigue sonando como antes.
 
@@ -118,15 +154,6 @@ Si se pierde un celular, entra al portal desde otro equipo › insignia › **Al
 - Si mañana se agrega una alerta al portal, para que llegue al celular basta con agregar su fuente a `ALERT_SOURCES` en ese archivo, con su texto en `packages/shared/src/domain/alerts.ts`.
 - Sesiones: tabla `portal_sessions`; la cookie firmada lleva su id, y cerrarla es borrar la fila. Suscripciones de cada celular: `push_subscriptions`, que cuelgan de la sesión. Las llaves con que el servidor firma los avisos (VAPID) se crean solas en `settings` (`web_push_vapid`). Si se borran, cada celular vuelve a registrarse al abrir el portal.
 
-### Probado y pendiente
+### Probado
 
-Probado en local de punta a punta: los avisos salen cifrados del bot, se abren en el chat o en el pedido, se dejan de enviar al cerrar la sesión, y la activación funciona en Chromium con un servicio de notificaciones real. Falta probar en staging con un Android y un iPhone reales: celular bloqueado, portal cerrado y sonido.
-
-## Fases
-
-1. ~~Novedad del motorizado: pausa y chat a la central.~~ Hecho.
-2. ~~Alertas en el portal: notificación push (PWA) y sonido con el portal abierto~~ Hecho; falta probarlo en staging con celulares reales ([PLAN](PLAN.md) C-1).
-3. Acciones del portal: ~~asignar a mano con la lista sugerida, pasar un pedido sin recoger a otra moto, emergencia y reactivar~~ (hecho); falta cancelar con cobro y el registro de acciones ([PLAN](PLAN.md) C-2).
-4. Liquidación: que cuente los cancelados según lo elegido ([PLAN](PLAN.md) C-2).
-
-La 3 y la 4 tocan el portal y la liquidación: coordinar con quien lleve el algoritmo (la reasignación debe pasar por el mismo despacho, ver [CONTRATO-BOT-DESPACHO.md](CONTRATO-BOT-DESPACHO.md)).
+Probado de punta a punta en local: los avisos salen cifrados del bot, abren el chat o el pedido, y dejan de enviarse al cerrar la sesión. Probarlo en staging con un Android y un iPhone reales (celular bloqueado, portal cerrado, sonido) está en [PLAN](PLAN.md).

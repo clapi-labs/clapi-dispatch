@@ -1,36 +1,55 @@
 # Flujo del domiciliario y estados del servicio
 
-Plan acordado para guiar al domiciliario por WhatsApp, saber en qué va cada servicio y avisar cuando un pedido queda en portería. Estado: **fases 1 a 5 construidas y funcionando en staging con el simulador** (motos simuladas y números de prueba que reciben sus mensajes). Falta la fase 0 y probar con domiciliarios y celulares reales ([PLAN.md](PLAN.md) D-1).
+Cómo trabaja el domiciliario por WhatsApp: el turno, los mensajes y botones de cada pedido, lo que puede escribir, los pendientes de regreso, los encargos, el GPS y lo que ve la central. Cómo conectar su celular (pasos del operador): [OPERACION.md](OPERACION.md), «Conectar a un domiciliario al GPS».
 
 ## Objetivo
 
 - Que el domiciliario se organice solo desde WhatsApp, con la información justa en cada momento.
-- Que Williams vea en el portal en qué va cada servicio, sin tener que llamar.
+- Que la central vea en el portal en qué va cada servicio, sin tener que llamar.
 - Que el restaurante sepa cuándo se entregó de verdad y si quedó en portería, para avisarle a su cliente.
-- Gastar los menos mensajes posibles por servicio.
+- Gastar los menos mensajes posibles por servicio ([BOT.md](BOT.md), «Mensajes por servicio»).
 
 La agencia nunca le escribe al cliente final. Con él hablan el restaurante y, si hace falta, el domiciliario por teléfono.
 
-## Hoy y por qué se cambia
-
-El viaje está «en ruta» desde que se asigna hasta el final. Solo se guarda «Vi el pedido» y «Terminé el servicio», y este último significa a la vez «entregué» y «quedé libre». Eso causa lo siguiente:
-
-- Si toca «Terminé» al entregar y aún debe volver al restaurante, puede salirle otro pedido.
-- Si lo toca al volver, el restaurante recibe «entregado» tarde y con esa hora.
-- Williams no sabe si ya recogió, si va a entregar o si está volviendo.
-- Nadie se entera de que un pedido quedó en portería.
-- El motor cree que toda moto ocupada aún debe recoger (`apps/bot/src/dispatch/engine-request.ts`).
-
-## El flujo nuevo
+## El flujo
 
 ### Conectar y terminar el turno
 
-- **Conectarse:** al escribir «hola» (o cualquier mensaje cuando está desconectado y sin pedidos), pasa a disponible en Flota y recibe el saludo con el recordatorio «Para desconectarte escribe desactivado.».
+- **Conectarse:** al escribir «hola» (o cualquier mensaje cuando está desconectado y sin pedidos), pasa a disponible en Flota y recibe el saludo con el recordatorio «Para desconectarte escribe desactivado.» Si debe el cuadre semanal vencido, no se conecta (abajo, «Cuadre semanal»).
 - **Terminar el turno:** al escribir «desactivado» (sin importar mayúsculas, tildes ni signos, o variantes directas como «desactivar» o «me desactivo»):
   - Si no tiene pedidos abiertos, pasa a desconectado en Flota al instante, deja de recibir pedidos y recibe «Quedaste desconectado. Para volver escribe hola.». El GPS no se apaga ni cambia.
   - Si todavía tiene pedidos abiertos (asignados, en camino o encima), sigue conectado y recibe «Termina primero lo que llevas y vuelve a escribir desactivado.». Si tiene una urgencia, escribe la novedad como siempre y la central resuelve.
   - Si ya estaba desconectado, sigue desconectado y recibe «Ya estabas desconectado. Para volver escribe hola.».
   - La central conserva la opción de desconectar una moto desde Flota en cualquier momento.
+- **Quitado de la flota:** desconectar no es quitar. Si la central lo quita (Flota, «Quitar de la flota»), le llega «…la central te quitó de la flota: desde ya no te llegan servicios. Si quieres volver, escríbeme Hola y le aviso a la central». Si después escribe, el bot no lo toma por un restaurante nuevo: le responde que ya no está en la flota y su chat pasa a la central con el motivo «Quitado de la flota: … pide volver» y la alerta «🛵 Quiere volver a la flota». Volver no es automático: la central decide. Si lo agrega de nuevo en Flota con el mismo número, se reactiva su misma ficha (historial, vehículo, consentimiento y GPS) y su chat vuelve al bot; queda desconectado hasta que escriba «hola». Si ese número ahora es de un restaurante registrado, se atiende como restaurante.
+
+### Cuadre semanal
+
+Cada moto le paga a la agencia su parte (10 %) de lo que generó de lunes a domingo; la central cuadra con ellos los martes. La regla:
+
+- **Plazo:** la semana de lunes a domingo se cuadra hasta el **miércoles siguiente a las 6:00 a. m.** (hora de Colombia). Por ejemplo, la del 7 al 13 de diciembre vence el miércoles 16 a las 6:00 a. m. Cuenta lo mismo que Finanzas: entregados y cancelados con cobro. Una semana sin nada generado no se debe.
+- **Quién:** todas las motos menos los administradores que también salen (`couriers.is_admin`) y las motos del simulador.
+- **Desde cuándo:** desde la semana siguiente a la primera vez que corre (`settings.weekly_dues.desde`), para que nadie quede bloqueado por semanas que ya pagó antes de que existiera.
+- **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** (en rojo con «Debe» si ya venció). Marcado, se ve «✓ Pagó · mar 9:40 a. m.» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
+- **Al vencer el plazo** (el tick lo revisa cada minuto):
+  - La moto conectada y libre que debe queda desconectada y recibe «⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.». Si la ventana de 24 horas de WhatsApp ya se cerró, el mensaje no llega y lo ve al escribir.
+  - La que lleva pedidos los termina: el algoritmo ya no le da más y queda desconectada con el mismo mensaje al entregar el último.
+  - La que está en emergencia la maneja la central.
+- **Escribir «hola» debiendo:** no se conecta y recibe «⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.». El mensaje es general a propósito: el detalle lo da la central.
+- **Al marcar «Pagó»:** si ya no debe nada y está desconectada, recibe «✅ Quedaste al día con el cuadre. Escribe *hola* para conectarte.».
+- **Excepción de la central:** en Flota la tarjeta muestra «Debe cuadre», y conectarla con el botón de encendido pide confirmar («… tiene pendiente el cuadre de la semana pasada. ¿Conectar igual?»). Con la confirmación queda conectada y recibe pedidos mientras siga en turno (`couriers.dues_waived_at`); si se desconecta y vuelve a escribir «hola», el bot le pide otra vez que cuadre. La excepción no cubre las semanas que venzan después.
+
+Código: `packages/shared/src/domain/weekly-dues.ts` (el plazo y los textos), `packages/shared/src/db/weekly-dues.ts` (quién debe, «Pagó» y la desconexión), `disconnectOwingCouriers` y `notifyDuesCleared` en `apps/bot/src/bot/notify.ts`, el algoritmo en `loadCouriers` (`apps/bot/src/dispatch/engine.ts`), `POST /api/settlement/paid` y Finanzas en el portal.
+
+### Activación (la primera vez)
+
+Cuando un domiciliario real nuevo escribe su primer «hola», antes de conectarlo el bot:
+
+1. Le pide la **autorización de datos y GPS** (Ley 1581 de 2012), con botones y el enlace a la política de tratamiento de datos del portal (`/tratamiento-de-datos`). Queda guardada en `courier_profiles` (`gps_consent_at`).
+2. Le manda el **video guía**, si está cargado, y sus datos de Traccar Client: su identificador y la URL del servidor, cada uno en su línea para copiarlo. El identificador se genera ahí si la central no lo había generado en Flota.
+3. Le pide tocar **«✅ Listo, verificar»**: comprueba en vivo que ya llega su señal GPS y, si llega, lo deja activo (`onboarding_completed_at`). Si no, le dice qué revisar y puede volver a intentarlo.
+
+La activación corre solo para quien no la ha completado y **no tiene una ubicación reciente**: a un domiciliario que ya reporta GPS sin haber dado la autorización no se le pide. Por eso, si se le configura Traccar antes de la salida, la app se apaga y se espera a que el sistema borre su ubicación (24 horas sin reportar). En staging el consentimiento trae además **«Solo pruebas»**, para quien solo va a controlar motos simuladas. Código: `apps/bot/src/bot/courier-onboarding.ts`.
 
 ### Mensaje 1: al asignar
 
@@ -59,7 +78,7 @@ Lleva lo necesario para entregar:
 - Dirección, torre y apartamento.
 - Cliente y teléfono.
 - Indicaciones.
-- Waze hacia la entrega.
+- Waze hacia la entrega. Si la dirección no tiene punto en el mapa (la aprobó la central), no hay enlace: va una línea que lo dice y que pregunte a la central si tiene dudas. La misma línea va en el mensaje 1. Sin punto, el GPS no marca la llegada a la entrega: valen los botones.
 
 Si la recogida la marcó el GPS, no alcanzó a tocar los botones del datáfono o la plata: el mensaje 2 le pregunta «¿Te llevaste el datáfono o quedaste debiendo la comida? Escríbeme «llevo datáfono» o «quedé debiendo».».
 
@@ -73,7 +92,7 @@ Tres botones (WhatsApp permite máximo 3, con títulos de 20 caracteres):
 
 El servicio **termina al marcar la entrega**: ya no se decide aquí si vuelve y no existe el estado «Volviendo». Si tiene que volver al restaurante, eso es un pendiente aparte, que no lo deja ocupado.
 
-Portería va como opción aparte y no dentro de «entregado», porque ese es el problema que tiene Williams: hoy no le avisan cuándo un pedido queda ahí.
+Portería va como opción aparte y no dentro de «entregado», porque es lo que el restaurante necesita saber para avisarle a su cliente.
 
 Los botones ya enviados de la lista anterior siguen sirviendo: «Entregado, vuelvo» y «En portería, vuelvo» solo marcan la entrega, y un «Ya volví» viejo no hace nada.
 
@@ -84,6 +103,24 @@ Tocar un botón no se cobra y el toque queda visible en su chat, pero eso no le 
 Los pasos se pueden saltar: elegir una entrega también cuenta como recogido, y «Recogí» también cuenta como «Voy en camino». Un botón olvidado no daña el flujo.
 
 Lo que escriba también sirve: «voy», «ya recogí» y «lo dejé en portería» hacen lo mismo que el botón. Ante la duda, sigue aplicando la regla de novedades de [BOT.md](BOT.md).
+
+## Lo que escribe el domiciliario
+
+Lo normal es que no escriba: los botones bastan. Cuando escribe, el bot clasifica el mensaje (`apps/bot/src/services/openai/courier.ts`):
+
+| Mensaje | Qué pasa |
+|---|---|
+| «Ok», «voy», «ya lo vi», «listo», 👍 con un pedido sin confirmar | Cuenta como «Voy en camino» (el más viejo sin confirmar) |
+| «Ya recogí», «entregado», «lo dejé en portería» | Lo mismo que el botón, si solo hay un pedido al que le aplique. Lo demás sigue a la clasificación |
+| «Recogí, llevo datáfono», «quedé debiendo en Donde Lucho», «ya devolví el datáfono», «ya le pagué a Donde Lucho» | Declara o cierra un pendiente de regreso, en cualquier momento, también después de entregar. Si no se sabe de qué restaurante, se le pregunta. «No llevo datáfono» o un mensaje largo no cuentan y siguen a la clasificación |
+| «Ok», «voy», «ya recogí», «listo» sin nada por confirmar | Nada: no se responde |
+| «Mándame la dirección», «la ficha» | Se le reenvía la ficha |
+| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido 🙏 La central ya te contacta». Ante la duda, se trata como novedad |
+| Escribe estando desconectado y sin viajes | Queda conectado |
+
+**Paga con tarjeta:** «datáfono», «lleve datáfono», «paga con tarjeta» o «tarjeta» sin decir que ya está pagado se leen como pago con datáfono (`metodoPago: "datafono"`, corregido en código con `fixPaymentMethod` aunque el modelo lo lea como transferencia), y el mensaje 1 le dice al motorizado «Pide el datáfono en el restaurante». Al restaurante no se le pregunta el método de pago.
+
+Qué hace la central con una novedad: [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md).
 
 ## Pendientes de regreso
 
@@ -139,6 +176,35 @@ Nunca vuelve con la comida de otro cliente encima, salvo que el regreso sea al m
   - A la central: alerta al celular y tarjeta en «Reclamos por atender» arriba de `/pendientes`, con «Mandar ya» (o «Registrar pendiente» si no existía) y «Lo resuelvo yo».
 - **Antes del cierre del restaurante:** `closingDebtMinutes` (30 min por defecto) antes de la hora límite del restaurante, el tick le recuerda al domiciliario «⏰ Donde Lucho cierra pronto: pasa a devolver el datáfono / a pagar», con las mismas reglas del caso claro. Si llega la hora límite y todavía hay un **datáfono** afuera, le llega una alerta a la central («Datáfono afuera al cierre»); la **plata** puede quedar para el día siguiente sin alerta.
 
+## Encargos
+
+Un encargo es comprarle o traerle algo al restaurante («me compran un queso tajado en la salsamentaria», «me traes 30 envases»). El bot lo reconoce y lo pasa a la central ([BOT.md](BOT.md), «Encargos»), que lo acuerda con el restaurante y lo crea como viaje con su precio ([INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md), «Encargos»). Es un viaje con código de la misma serie y de tipo distinto (`trips.kind = errand`), y su flujo es otro: **un solo mensaje con un solo botón**.
+
+- **Lo asigna solo la central**, con el «Asignar» de siempre en Viajes. El engine nunca asigna un encargo ni lo cuenta en la demanda.
+- **El mensaje** (`errandTicket` en `apps/bot/src/bot/notify.ts`) trae el código, el restaurante, lo que pidió tal cual (hasta 600 caracteres, para que quepa con el botón) y a dónde llevarlo, que es el mismo restaurante, con su enlace de Waze:
+
+  ```
+  🛍️ Carlos, tienes un encargo A-15
+
+  Para: Burgers 77
+
+  Lo que pidió: necesito que me compren un queso tajado en la salsamentaria
+
+  Llévalo a: Burgers 77 · Cra 66 # 9-50
+
+  Ruta en Waze: https://waze.com/ul?ll=…
+
+  Cuando lo entregues en el restaurante, toca «Entregado».
+  ```
+
+  Su único botón es **«✅ Entregado»** (el mismo id que el de un domicilio, `done:customer:finish:<id>`). No hay «Voy en camino», «Recogí», portería, «Cliente no contesta» ni segundo mensaje. Al restaurante le llega «🛵 Va Carlos con tu encargo A-15.».
+- **Los detalles** («es en la de la 25, pide factura») se los da la central por su chat en Conversaciones, y ahí mismo revisa que todo llegó bien. La foto que haya mandado el restaurante (el envase, por ejemplo) también se la reenvía la central por ahí: el bot todavía no la adjunta.
+- **Ocupado mientras lo tiene.** Queda `busy` como con cualquier pedido, y el engine lo deja fuera de la foto de la flota hasta que toque «Entregado»: no le asigna nada más. La central sí puede asignarle algo a mano.
+- **No le aplican** los recordatorios de «¿ya vas en camino?» o «ya está listo», la recogida o la llegada que marca el GPS, los botones o textos de datáfono y plata (un encargo no deja pendientes de regreso), la ruta numerada (el encargo no tiene paradas) ni las alertas de pedido bloqueado. «Ok» no cuenta como «Voy en camino» y «ya recogí» no aplica; escribir «entregado» sí lo cierra.
+- **Al tocar «Entregado»** el viaje queda entregado y la moto libre, igual que con un pedido normal, y cuenta en Finanzas con el precio de la central. Al restaurante le llega «🛍️ Encargo A-15 entregado a las …» si la agencia tiene encendido `notifyRestaurantOnDelivery`.
+
+En Viajes, la tarjeta lleva la marca **🛍️ Encargo**, muestra qué compra o trae en vez de la recogida, y su etiqueta es «Por asignar», «En el encargo · N min» o «Entregado». Nunca se pone en rojo.
+
 ## La ruta en los mensajes
 
 Con dos o más paradas pendientes, regresos incluidos, **cada mensaje que ya se le manda empieza con su ruta numerada**, con lo que sigue marcado:
@@ -154,6 +220,7 @@ Con dos o más paradas pendientes, regresos incluidos, **cada mensaje que ya se 
 - Con un solo pedido y nada más («Recoge A-07 → Entrega A-07») no se muestra: el mensaje ya lo dice. Sale desde dos cosas por hacer: dos pedidos, o un pedido y un regreso («Entrega A-07 → Devuelve el datáfono»).
 - Va en los mensajes 1 y 2, los recordatorios, el «terminado», los de los pendientes, el cliente que no contesta y los avisos de cambios. **Ningún mensaje se manda solo para mostrar la ruta.**
 - Si le asignan otro pedido, el mensaje de ese pedido trae la ruta nueva.
+- **Devolverse con comida encima es una sugerencia, no una orden.** Si la ruta pone la recogida del pedido nuevo antes de entregar lo que ya lleva (el engine solo lo hace si a ese cliente le cuesta 4 min o menos, [ALGORITMO.md](ALGORITMO.md), «Rutas sin vueltas raras»), la ficha del pedido nuevo le dice por qué: «💡 *Sugerencia de ruta:* este pedido es del mismo restaurante donde recogiste A-07 y ya está listo. Te conviene devolverte por él y entregar los dos seguidos: A-07 llega unos 3 min después. Si ya estás por entregar A-07, entrégalo primero y luego vienes.»
 - Después de cada entrega, la ruta va en el «✅ A-07 terminado.» si ese mensaje sale (`confirmDeliveryToCourier`). Si no sale, no se manda otro: la verá en el siguiente.
 - Es el mismo orden que ve la central en Flota (la tarjeta de cada moto) y el mapa del simulador: el del último plan del engine, con los regresos nuevos donde corresponden a la demanda (`courierRoutesFor`, `packages/shared/src/db/courier-route.ts`; el formato, en `domain/route.ts`).
 
@@ -176,18 +243,20 @@ Cada tarjeta de Viajes y cada domiciliario en Flota muestran una etiqueta con el
 
 | Etiqueta | Cuándo | Origen |
 |---|---|---|
-| Por asignar | Sin moto | Ya existe |
+| Por asignar | Sin moto | — |
 | Sin leer | Asignado y WhatsApp no ha avisado que lo leyó | Asignación |
 | Leído | Lo leyó, pero no ha tocado «Voy en camino» | Aviso de lectura de WhatsApp |
 | Va a recoger | Tocó «Voy en camino» | Botón |
 | Llevando el pedido | Tocó «Recogí» (o uno de los botones del datáfono o la plata) | Botón |
 | Entregado | Entregó al cliente | Botón |
 | En portería | Lo dejó en portería | Botón |
-| Cancelado | Se canceló | Ya existe |
-| En punto de recogida | Entró a la zona de recogida | GPS, fase 5 |
-| En punto de entrega | Entró a la zona de entrega | GPS, fase 5 |
+| Cancelado | Se canceló | Central o restaurante |
+| En punto de recogida | Entró a la zona de recogida | GPS |
+| En punto de entrega | Entró a la zona de entrega | GPS |
 
 Algunos domiciliarios tienen desactivada la confirmación de lectura, así que «Sin leer» no prueba que no lo haya visto.
+
+**Estados en Flota:** **Gris** (desconectado): recién agregado o desconectado; se conecta escribiéndole al bot. **Verde**: libre. **Amarillo**: en un viaje. **Rojo** (emergencia): la marca la central desde Flota o la pone una novedad; no recibe pedidos, su bot queda pausado y su chat fijado arriba en Conversaciones. Al quitarla vuelve el bot y queda libre, o en viaje si todavía lleva algo
 
 ## Recordatorios
 
@@ -199,89 +268,13 @@ Solo salen si hacen falta, y cada uno se envía una vez por asignación. La aler
 | «Voy en camino» | 3 min después del recordatorio | Alerta en rojo en el portal |
 | «Recogí» | 10 min después de la hora de listo | Alerta en el portal y un recordatorio: «El pedido B-12 ya está listo en…» |
 | Devolver el datáfono | 30 min desde que se entregó el pedido; se cambia en Pendientes | Alerta al celular de la central |
-| Marcar la entrega | 30 min después de «Recogí» (por confirmar con Williams) | Solo alerta en el portal |
+| Marcar la entrega | 30 min después de «Recogí» (por confirmar con el cliente, [PLAN](PLAN.md)) | Solo alerta en el portal |
 
-No se cuenta solo desde la asignación porque se puede asignar aunque la comida tarde 30 minutos, y eso daría alarmas falsas. Los tiempos son una propuesta y van en `settings.bot_config`.
+No se cuenta solo desde la asignación porque se puede asignar aunque la comida tarde 30 minutos, y eso daría alarmas falsas. Los tiempos van en `settings.bot_config` y están por confirmar con el cliente ([PLAN](PLAN.md), «Preguntas para el cliente»).
 
-## Mensajes por servicio
+## GPS con Traccar
 
-Meta cobra solo lo que enviamos: lo que escribe o toca el usuario no se cobra. Hay 1.000 mensajes de servicio gratis al mes por número, y luego unos US$0,0008 cada uno en Colombia (por confirmar en la tabla oficial).
-
-| A quién | Mensaje | Cantidad |
-|---|---|---|
-| Restaurante | Cotización | 1 |
-| Restaurante | Confirmación | 1 |
-| Restaurante | Entregado o en portería | 1 |
-| Domiciliario | Mensajes 1 y 2 | 2 |
-| Domiciliario | Terminado, salvo que ya le haya llegado otro pedido | 1 |
-| **Total** | | **6** |
-
-Suman uno más cada uno de estos casos:
-
-- Pedir un dato que faltaba.
-- Avisar quién va, si no había moto libre.
-- Un recordatorio.
-- Cerrar un pendiente de regreso, si declaró uno (le llega al entregar), y cada «Mandar ya» de la central.
-- «Aprovecha: pasa por X a pagar», una vez por pendiente, si queda libre con demanda baja y no le llegó ya al entregar.
-- Una consulta del restaurante.
-- Cada mensaje de Williams desde el portal.
-
-## Fases
-
-### Fase 0: antes de construir
-
-1. Confirmar el método de pago en la cuenta de Meta. Sin él, Meta dejó de entregar los mensajes de servicio desde el 1 de octubre de 2026.
-2. Confirmar la tarifa de Colombia en la tabla oficial de Meta.
-3. Probar en un celular real:
-   - Si «Recogí» sigue activo después de tocar «Voy en camino». Si se desactiva, se enciende `pickupButtonAfterGoing`: «Recogí» sale en un mensaje aparte y suma uno por servicio.
-   - Si la lista es cómoda desde la moto. Si no lo es, hay que definir otra opción con 3 botones.
-4. Resolver con Williams las preguntas de abajo.
-
-### Fase 1: datos y etiqueta en el portal
-
-- Migración `0012`: nuevas columnas en `assignments`.
-  - `read_at`, `picked_up_at`, `delivery_place` (`customer` o `gate`), `return_started_at`, `finished_at`, `pickup_reminder_at`. Los viajes anteriores no se reescriben: sin `return_started_at` cuentan como cerrados.
-  - `seen_at` pasa a significar «Voy en camino», para no perder las métricas de Flota.
-  - Debe aplicarse antes de desplegar el bot, porque `assignments` se lee con `select()`.
-- Al reasignar, limpiar también las columnas nuevas (`bindCourier` en `trip-lifecycle.ts`).
-- Separar `completeTrip` en dos pasos:
-  - **Entregar:** el viaje pasa a `delivered` y guarda la hora y el lugar. Así el arqueo cuenta bien, porque ya lee `status` y `deliveredAt`.
-  - **Terminar:** guarda `finished_at` y libera la moto, solo si no le queda otro viaje abierto. Hoy la libera aunque lleve otro.
-- Cambiar lo que considera activo un viaje, para incluir a quien va de regreso (`openTripCondition`): `activeTrips` del bot, `apps/bot/src/dispatch/engine.ts` y el tablero.
-- Una función común en `packages/shared` calcula el estado a partir de esas horas.
-- Portal: etiqueta en `TripCard` y en Flota. Un servicio de regreso sigue en la columna de en ruta.
-- Portal: el botón «Entregado» pregunta dónde quedó y si el domiciliario sigue ocupado. Revisar también el camino que marca entregado en `apps/portal/src/db/queries/trips.ts`.
-- Dejar de usar `requiresCashReturn`: no se puede deducir el regreso del método de pago, y hoy nada lo usa.
-
-### Fase 2: mensajes y botones
-
-- Partir `courierTicket` en mensaje 1 y mensaje 2. La ficha que se reenvía depende de la fase.
-- Waze hacia la recogida: coordenadas o, si no hay, la dirección escrita.
-- Agregar `sendList` en `apps/bot/src/services/whatsapp/client.ts`. `normalize.ts` ya recibe las respuestas de lista.
-- Nuevos botones en `handleCourier`. Los botones `seen:` y `deliver:` ya enviados siguen funcionando: el primero cuenta como «Voy en camino» y el segundo como «Entregado, terminé».
-- Reconocer lo que escribe. Hoy «ya recogí» y «ya llegué» se ignoran.
-- Nuevo aviso de portería al restaurante, y «¿ya llegó?» responde con la hora real y el lugar.
-- Las indicaciones mezclan datos como «billete de 100 mil». Se repiten en los dos mensajes hasta separarlas.
-- Probar primero con 2 o 3 domiciliarios.
-
-### Fase 3: recordatorios y lectura
-
-- Procesar los avisos de estado de Meta, que hoy `normalize.ts` descarta: `read` llena `read_at` y `failed` queda registrado y visible para la central.
-- Adaptar `remindUnseen` y agregar el recordatorio de recogida.
-- Nuevas alertas del portal.
-- Corregir `bot:mensajes` para que cuente también los mensajes de Williams.
-
-### Fase 4: algoritmo
-
-- `engine-request.ts` envía las paradas reales: sin recogida si ya recogió, sin entrega si ya entregó.
-- Nueva parada para el regreso. La parada `V` no sirve: significa devolver un pedido no entregado y saca a la moto de la evaluación.
-- Las motos deben estar ocupadas siempre: quien está entregando o volviendo puede recibir otro pedido. El motor cuenta el peor caso, el regreso a recogida después de cada entrega, porque solo se sabe al entregar (`asumirRegreso`).
-- Aplica con `settings.engine_config.mode = "auto"`, que es el valor por defecto y como está staging con el simulador.
-- «Recogí» y la entrega quedan como datos del contrato, en [ALGORITMO.md](ALGORITMO.md) y [CONTRATO-BOT-DESPACHO.md](CONTRATO-BOT-DESPACHO.md).
-
-### Fase 5: GPS con Traccar
-
-El receptor (`/api/gps`), la detección de llegadas (`apps/bot/src/bot/gps.ts`) y lo que ve la central (issue #42) ya están; falta probarlo con celulares reales. WhatsApp no sirve para esto, porque su API no admite ubicación en vivo.
+La ubicación en vivo llega de la app gratuita Traccar Client en el celular del domiciliario, no de WhatsApp: su API no admite ubicación en vivo. El receptor es `/api/gps` y la detección de llegadas, `apps/bot/src/bot/gps.ts`.
 
 | Con GPS | Qué cambia |
 |---|---|
@@ -290,24 +283,13 @@ El receptor (`/api/gps`), la detección de llegadas (`apps/bot/src/bot/gps.ts`) 
 | Llegó a la recogida | Etiqueta «En punto de recogida» |
 | Salió de la recogida tras estar un rato, con la comida lista | Cuenta como «Recogí» y le llega el mensaje 2, si no lo había tocado |
 | Llegó a la entrega | Etiqueta «En punto de entrega», si la dirección tiene coordenadas |
-| Se fue sin marcar la entrega | Alerta a Williams |
+| Se fue sin marcar la entrega | Alerta a la central |
 
 **El botón de entrega se queda.** Llegar no prueba que se entregó, ni dice si quedó en portería. Los demás botones siguen de respaldo por si falla la señal.
 
-Requisitos:
+La app se configura una vez por celular (identificador, URL del servidor y ajustes): [OPERACION.md](OPERACION.md), «Conectar a un domiciliario al GPS». La autorización de datos la pide el bot en la activación (abajo).
 
-- Instalar la app en cada celular, con la notificación permanente y el ahorro de batería desactivado.
-- Autorización por escrito y tiempo de retención definido (Ley 1581 de 2012).
-
-Cómo se configura cada celular, con [Traccar Client](https://www.traccar.org/client/):
-
-1. En Flota, «Ver más», generar el identificador GPS del domiciliario y usar **Enviar por WhatsApp** para pasarle el ID y la URL en líneas separadas (si lleva más de 24 h sin escribir, pide que mande «hola» primero).
-2. En la app: ese identificador y, como URL del servidor, `https://<host del bot>/api/gps`.
-3. Precisión alta y reportar cada 10 segundos en movimiento, sin restricciones de batería para que reporte con pantalla apagada y en segundo plano.
-
-El receptor acepta los tres formatos de Traccar Client: los datos en la URL, en el cuerpo del POST (la versión nueva de la app) o en JSON (`apps/bot/src/bot/gps-report.ts`). Un reporte que no se puede leer, o de un identificador desconocido, se responde con 200 y se descarta: la app muestra «Upload response 200» aunque no se haya guardado nada, así que la prueba de que llegó es verlo «En vivo» en Flota.
-
-Paso a paso para conectar a un domiciliario: [OPERACION.md](OPERACION.md), «Conectar a un domiciliario al GPS». La guía corta y el video para que cada domiciliario instale la app solo, en Android y en iPhone, salen de la prueba con los celulares reales (issue #42, segunda parte).
+El receptor acepta los tres formatos de Traccar Client: los datos en la URL, en el cuerpo del POST (la versión nueva de la app) o en JSON (`apps/bot/src/bot/gps-report.ts`). Un reporte que no se puede leer, de un identificador desconocido o de una moto quitada de la flota, se responde con 200 y se descarta; uno con más de 100 m de error (`accuracy`) tampoco se guarda, algo común bajo techo: la app muestra «Upload response 200» aunque no se haya guardado nada, así que la prueba de que llegó es verlo «En vivo» en Flota.
 
 **En vivo, quieto y sin señal.** El turno y la señal GPS se muestran por separado en Flota (issue #53). Una sola regla para todo el sistema (`NO_SIGNAL_MS` y `STILL_NO_SIGNAL_MS` en `packages/shared/src/domain/gps.ts`):
 
@@ -327,35 +309,26 @@ Paso a paso para conectar a un domiciliario: [OPERACION.md](OPERACION.md), «Con
 
 Para probar en local, `npm run bot:gps` mueve motos de ejemplo y reporta por la misma ruta.
 
-### Probar en staging: el simulador
+## Probar en staging: el simulador
 
 Con `SIMULATOR_ENABLED=1`, staging tiene motos simuladas que el algoritmo asigna en modo `auto` y que se mueven solas, reportando por `/api/gps` como lo hará Traccar. Los estados por ubicación los marca `gps.ts` con esas posiciones; ni el simulador ni el mapa los calculan. Cada número de prueba de Flota recibe por WhatsApp los mensajes de una moto simulada y toca sus botones, que entran por el mismo código de `handleCourier`. Las motos sin número marcan solas la entrega, por el mismo camino, y una parte (configurable) deja en portería, reporta un cliente que no contesta o declara un pendiente de regreso (datáfono o plata), que cierra sola unos 10 minutos después de entregar.
 
 Cómo se enciende y se usa: [OPERACION.md](OPERACION.md), «Simulador».
 
-### Cliente que no contesta
+## Cliente que no contesta
 
-La lista de entrega también trae «Cliente no contesta». El domiciliario espera hasta 10 minutos (`customerWaitMinutes`) sin recibir pedidos, y el restaurante recibe el aviso para contactar al cliente, porque la agencia nunca le escribe. Si el cliente sale, marca la entrega. Si no, le llega «Devolví el pedido», el restaurante se entera y, al tocarlo, el viaje se cancela. Hoy un pedido devuelto no suma al arqueo.
+La lista de entrega también trae «Cliente no contesta». El domiciliario espera hasta 10 minutos (`customerWaitMinutes`) sin recibir pedidos, y el restaurante recibe el aviso para contactar al cliente, porque la agencia nunca le escribe. Si el restaurante logra hablar con su cliente y escribe «ya contestó», «ya sale» o «ya baja», el bot se lo pasa a la moto («el restaurante habló con el cliente y ya sale») y la espera vuelve a contar desde ahí; si la espera ya se había cumplido y la moto va de regreso, el chat pasa a la central para decidir si vuelve (`routeCustomerComing` en `apps/bot/src/bot/trip-updates.ts`). Si el cliente sale, marca la entrega. Si no, le llega «Devolví el pedido», el restaurante se entera y, al tocarlo, el viaje se cancela. Hoy un pedido devuelto no suma al arqueo.
 
-### Cuando la central interviene
+## Cuando la central interviene
 
 - Un pedido pendiente se puede asignar a mano, con la lista de motos ordenada por cuántos pedidos llevan y a qué distancia están.
 - Un pedido sin recoger se puede pasar a otra moto o dejar que se asigne solo. La moto anterior recibe un aviso.
 - Si se desconecta una moto desde Flota, lo que no ha recogido se asigna de nuevo y termina lo que ya lleva.
-
-## Preguntas para Williams
-
-1. ¿Qué tan seguido vuelven al restaurante por el datáfono o la plata? ¿Le sirven los 30 minutos del aviso del datáfono?
-2. ¿Cuántos pedidos puede llevar a la vez una moto? El motor usa 3 en pico (demanda alta) y 2 en valle (demanda baja), y el de valle sigue sin confirmar. El modo ya no depende de la hora ([ALGORITMO.md](ALGORITMO.md), «Demanda»).
-3. ¿A los cuántos minutos alertar si no marca la entrega?
-4. ¿Los tiempos de los recordatorios le sirven?
-5. ¿El aviso de portería dice lo que el restaurante necesita?
-6. Si el cliente nunca contestó y el pedido se devuelve, ¿se le cobra el domicilio al restaurante? ¿Se le paga al domiciliario?
-7. ¿El restaurante necesita saber quién va? Con el algoritmo suele ser un mensaje más por servicio; se apaga con `notifyRestaurantOnAssign`.
+- Un encargo lo asigna siempre la central, y se puede pasar a otra moto mientras no se haya entregado (ver «Encargos»).
 
 ## Riesgos
 
-- **Que no toquen los botones.** Un estado mal marcado es peor que no tenerlo. Por eso se puede saltar pasos, se prueba primero con pocos y se miden los servicios cerrados por Williams.
-- **Ventana de 24 horas.** Meta solo deja escribirle a quien nos escribió en las últimas 24 horas. Un domiciliario que lleva más tiempo sin escribir no recibe el mensaje 1, y por eso la fase 3 registra los fallos.
+- **Que no toquen los botones.** Un estado mal marcado es peor que no tenerlo. Por eso se puede saltar pasos, se prueba primero con pocos y se miden los servicios que cierra la central a mano.
+- **Ventana de 24 horas.** Meta solo deja escribirle a quien nos escribió en las últimas 24 horas. Un domiciliario que lleva más tiempo sin escribir no recibe el mensaje 1: por eso escribe «hola» al empezar el turno, y un envío que Meta no entrega queda marcado con ⚠️ en su chat del portal.
 - **Pedidos múltiples.** Los mensajes siguen siendo por viaje; con varias paradas, cada uno empieza con la ruta (ver «La ruta en los mensajes»). Dos pedidos del mismo restaurante son dos mensajes.
-- **GPS en la calle.** Solo se ha probado con posiciones simuladas: falta medir el error real en conjuntos y zonas densas. Los 100 metros de llegada (`gpsArrivalMeters`) y el minuto de permanencia (`gpsDwellSeconds`) son una propuesta.
+- **GPS en la calle.** Ya reporta desde celulares reales, pero falta medir el error de las llegadas en conjuntos y zonas densas ([PLAN](PLAN.md), «Después de salir»). Los 100 metros de llegada (`gpsArrivalMeters`) y el minuto de permanencia (`gpsDwellSeconds`) son una propuesta.

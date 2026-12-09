@@ -1,3 +1,6 @@
+import { ERRAND_REASON_PREFIX, isErrandReason } from "./errand";
+import { isRemovedCourierReason, REMOVED_COURIER_REASON_PREFIX } from "./fleet-removal";
+
 /**
  * Alertas al celular (docs/INTERVENCION-MANUAL.md, «Alertas al celular»): el
  * texto de cada notificación y las reglas que no dependen de la base. La
@@ -92,10 +95,14 @@ export function chatHelpMessage(chat: {
   const who = chat.name?.trim() || formatPhoneCO(chat.phone);
   const why = chat.reason?.trim() || chat.lastText?.trim() || "Escribió y espera respuesta.";
   const severity: AlertSeverity = chat.courier ? "critical" : "attention";
+  // Un encargo (comprar o traer algo) lo coordina la central: se anuncia como tal, con lo que pidió.
+  const errand = !chat.courier && isErrandReason(chat.reason);
+  // Un domiciliario que la central quitó de la flota escribió: pide volver.
+  const removed = !chat.courier && isRemovedCourierReason(chat.reason);
   return {
     severity,
-    title: `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
-    body: clip(why),
+    title: errand ? `🛍️ Encargo · ${who}` : removed ? `🛵 Quiere volver a la flota · ${who}` : `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
+    body: clip(errand ? why.slice(ERRAND_REASON_PREFIX.length).trim() : removed ? why.slice(REMOVED_COURIER_REASON_PREFIX.length).trim() : why),
     // El mismo enlace que usa el portal para abrir un chat por su número.
     url: `/conversaciones#tel=${digits(chat.phone)}`,
     tag: `chat-${chat.id}`,
@@ -201,6 +208,45 @@ export function tripBlockage(t: TripBlockageInput, c: TripBlockageConfig): TripB
   // Igual que `pickupLateAt` (phase.ts): desde la hora de listo, o desde la asignación si fue más tarde.
   const base = Math.max(time(t.assignedAt) ?? 0, time(t.readyAt) ?? 0);
   return { kind: "pickup_late", at: new Date(base + minutes(c.pickupLateMinutes)) };
+}
+
+/**
+ * Desde cuándo un pedido confirmado sin moto es un problema. El engine asigna
+ * cerca de la hora de listo (espera a propósito), así que un pedido para dentro
+ * de 40 minutos sin moto es normal: cuenta `minutes` antes de que la comida
+ * esté lista, y nunca antes de `minutes` después de crearlo.
+ */
+export function unassignedAlertAt(trip: { createdAt: Stamp; readyAt?: Stamp }, minutesBefore: number): Date {
+  const created = time(trip.createdAt) ?? 0;
+  const ready = time(trip.readyAt) ?? created;
+  return new Date(Math.max(created + minutes(minutesBefore), ready - minutes(minutesBefore)));
+}
+
+/** Un pedido confirmado sigue sin domiciliario (cualquiera sea la causa: sin
+ *  motos libres, sin punto en el mapa y nadie libre, una falla del engine). */
+export function unassignedMessage(trip: { id: number; code: string; restaurant: string; deliveryAddress: string; at: Date }): PushMessage {
+  return {
+    severity: "critical",
+    title: `${SEVERITY_PREFIX.critical} Sin domiciliario · ${trip.code}`,
+    body: clip(`${trip.restaurant} → ${trip.deliveryAddress}. Asígnalo en Viajes.`),
+    url: `/viajes#pedido=${trip.id}`,
+    tag: `pedido-${trip.id}`,
+    at: trip.at.getTime(),
+  };
+}
+
+/** Una consulta del bot (dirección o cobertura) lleva demasiado sin respuesta
+ *  de la central, y el restaurante espera. */
+export function advisorQueryLateMessage(chat: { id: number; phone: string; name: string | null; minutes: number; at: Date }): PushMessage {
+  const who = chat.name?.trim() || `+${digits(chat.phone)}`;
+  return {
+    severity: "critical",
+    title: `${SEVERITY_PREFIX.critical} Consulta sin responder · ${who}`,
+    body: clip(`Lleva ${chat.minutes} min esperando que la central confirme la dirección.`),
+    url: `/conversaciones#tel=${digits(chat.phone)}`,
+    tag: `consulta-${chat.id}`,
+    at: chat.at.getTime(),
+  };
 }
 
 /** Un datáfono lleva demasiado afuera desde que se entregó su pedido

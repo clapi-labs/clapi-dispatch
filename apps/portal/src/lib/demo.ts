@@ -352,6 +352,7 @@ async function handle(method: string, path: string, body: string | null, params:
         originZoneId: o,
         destinationZoneId: d,
         restaurants: fareZones.find((z) => z.id === o)!.restaurants,
+        restaurantIds: [],
         km: Math.round(((min + max) / 2) * 10) / 10,
         kmMin: min,
         kmMax: max,
@@ -365,6 +366,7 @@ async function handle(method: string, path: string, body: string | null, params:
     }
     return json({ ok: true, missing: [] });
   }
+  if (path === "/api/fares/reglas") return method === "GET" ? json([]) : json({ error: "En la demostración no se guardan reglas." }, 400);
   if (path === "/api/fares/ranges") {
     if (method === "PUT") fareRanges = data.ranges;
     return json(method === "PUT" ? { ok: true } : fareRanges);

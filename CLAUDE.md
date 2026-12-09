@@ -18,7 +18,7 @@ Los mensajes de commit y de PR se escriben como si los hubiera escrito el equipo
 
 ## Comandos
 
-Monorepo con npm workspaces (Node según `.nvmrc`). Se trabaja en una rama desde `dev` y se vuelve con un PR a `dev`; las tareas pendientes y su criterio de éxito están en `docs/PLAN.md`. La verificación es lint + tipos + build + migraciones (lo mismo que corre CI en `.github/workflows/ci.yml`), más las pruebas unitarias de `npm test`.
+Monorepo con npm workspaces (Node según `.nvmrc`). Se trabaja en una rama desde `dev` y se vuelve con un PR a `dev`; lo que falta está en `docs/PLAN.md` (el único lugar de pendientes) y cada tarea, con su criterio de éxito, en su issue. La verificación es lint + tipos + build + migraciones (lo mismo que corre CI en `.github/workflows/ci.yml`), más las pruebas unitarias de `npm test`.
 
 ```bash
 docker compose up --build          # Postgres + migraciones + bot (:3001) + portal (:3002)
@@ -27,6 +27,7 @@ npm run bot:chat                   # conversar con el bot desde la terminal (Wha
 npm run bot:gps                    # motos de prueba que se mueven y reportan GPS al bot local (solo contra una base local)
 npm run bot:eval:restaurantes      # compara nombres de restaurantes contra OpenAI de verdad (gasta la llave; no va en CI)
 npm run calles:comparar            # km por calle (OSRM_URL) frente a línea recta × 1,3, con los restaurantes y zonas de la base; solo agregados
+npm run costos:historial           # mensajes por servicio con las conversaciones guardadas; solo lee e imprime totales (docs/METRICAS-Y-COSTOS.md)
 npm run bot:direcciones:medir       # precisión de las direcciones contra Google real (solo desde el servidor: deploy/measure-addresses.sh); los casos van en apps/bot/direcciones/casos.json
 npm test                           # pruebas unitarias (*.test.ts en packages/shared y apps/bot)
 npm run test:integration           # *.integration.test.ts contra Postgres real (TEST_DATABASE_URL a una base «test»; ver docs/OPERACION.md, «Pruebas de integración»)
@@ -50,6 +51,7 @@ Cambios de esquema: editar `schema.ts`, correr `db:generate` y commitear la migr
 - **`apps/bot`**: Next.js solo API. Recibe el webhook de WhatsApp (`api/webhook/whatsapp`), normaliza y verifica (`services/whatsapp`), extrae pedidos con OpenAI (`services/openai/extract.ts`) y maneja la conversación (`bot/intake.ts`). Es el **único** con credenciales de WhatsApp. Expone `/api/internal/{send,notify,tick}` protegidos con el header `x-internal-secret` (`INTERNAL_SECRET`).
 - **`apps/portal`**: tablero del despachador (Next.js + Tailwind) con login por sesión firmada (`SESSION_SECRET`, `lib/session.ts`) y guardada en `portal_sessions` (`lib/auth.ts`, `proxy.ts`): 12 h en el navegador, 30 días instalado en el celular. Es instalable como app (`app/manifest.ts`, `public/sw.js`) y manda las alertas al celular por Web Push: las detecta el tick del bot (`runPushAlerts` en `packages/shared/src/db/push.ts`), ver `docs/INTERVENCION-MANUAL.md`, «Alertas al celular». Lee y escribe la base directamente, pero para enviar WhatsApp llama al bot vía `lib/bot.ts`; si el envío falla, el cambio de estado igual se guarda.
 - **Simulador de staging** (`SIMULATOR_ENABLED=1`, solo staging): motos simuladas en `couriers`, `scripts/simulador.mjs` las mueve y reporta por `/api/gps`, el bot desvía sus mensajes a números de prueba (`apps/bot/src/simulator/`) y el portal tiene el mapa en `/simulador`. Ver `docs/OPERACION.md`, «Simulador».
+- **Métricas y costos**: cada mensaje, llamada a OpenAI o Google y señal queda en `usage_events` y se asigna a su servicio al terminar el turno (`meterTurn`, `packages/shared/src/db/metering.ts`). Medir nunca frena un pedido. Las llamadas a OpenAI van siempre por `callOpenAi`. El reporte es `/costos`, solo para `PORTAL_ADMIN_EMAILS`. Ver `docs/METRICAS-Y-COSTOS.md`.
 - **`scripts/worker.mjs`**: sin dependencias; cada 5 s hace `POST /api/internal/tick` al bot, que corre el engine sobre los viajes pendientes y notifica. El tick debe ser seguro en paralelo (los viajes se reclaman con UPDATE condicional).
 - **`apps/engine`**: algoritmo de asignación (`POST /evaluar`). Es el único asignador automático: `settings.engine_config.mode` es `auto` (por defecto) o `manual` (no corre; asigna solo la central). Ver `docs/ALGORITMO.md`. El flujo del motorizado, sus estados y el GPS: `docs/FLUJO-DOMICILIARIO.md`.
 - **`apps/osrm`**: OSRM propio con el mapa de Cali ya procesado (imagen `dispatch-osrm`). Con `settings.routing_config.porCalle` el bot cotiza con sus km por calle (`packages/shared/src/db/quote.ts`) y el engine mide los minutos con ellos (`apps/engine/calles.py`); si no responde, línea recta × 1,3. Ver `docs/DIRECCIONES-Y-ZONAS.md`, «Distancia por calle», y `docs/OPERACION.md`, «Mapa de calles (OSRM)».
@@ -58,5 +60,5 @@ Cambios de esquema: editar `schema.ts`, correr `db:generate` y commitear la migr
 
 - VPS Hetzner (OpenTofu en `infra/`), Caddy delante (`deploy/caddy/Caddyfile`); solo `/api/webhook/whatsapp`, `/api/health` y `/api/gps` del bot son públicos.
 - `images.yml` publica `ghcr.io/clapi-labs/dispatch-*:<hash>` en cada push a `dev`/`main`; se despliega por hash con `deploy/deploy.sh` (nunca `latest`). Rama `dev` → staging; `main` → producción, solo vía PR desde `dev`.
-- Bot: `docs/BOT.md` (principios y flujo) y `docs/CONTRATO-BOT-DESPACHO.md` (interfaz con el despacho) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
-- Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.
+- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
+- Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/CAPACIDAD.md` (cuánto aguanta), `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.

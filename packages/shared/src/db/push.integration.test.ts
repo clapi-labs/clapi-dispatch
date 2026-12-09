@@ -99,8 +99,12 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual(await run(), []);
     });
 
-    it("un pedido pendiente hace más de 2 minutos sin moto", async () => {
-      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(30) });
+    it("un pedido sin moto que todavía está a tiempo: el engine espera a propósito a que la comida esté casi lista", async () => {
+      const inThirty = new Date(Date.now() + 30 * MIN);
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(8), readyAt: inThirty });
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(2), readyAt: ago(0) });
+      // Un encargo lo asigna siempre la central.
+      await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(9), readyAt: ago(0), kind: "errand" });
       assert.deepEqual(await run(), []);
     });
 
@@ -119,6 +123,16 @@ describe("alertas al celular (Postgres)", { skip }, () => {
   });
 
   describe("🔴 rojo: bloqueos graves", () => {
+    it("un pedido confirmado sigue sin moto a 5 minutos de que la comida esté lista (o 5 minutos después de crearlo)", async () => {
+      const t = await trip({ id: 0, name: "-" }, {}, "pending", { createdAt: ago(8), readyAt: new Date(Date.now() + 4 * MIN) });
+      const alerts = await run();
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].severity, "critical");
+      assert.match(alerts[0].title, /Sin domiciliario · T\d+/);
+      assert.equal(alerts[0].url, `/viajes#pedido=${t.id}`);
+      assert.deepEqual(await run(), [], "suena una sola vez");
+    });
+
     it("la moto no recoge: pasó pickupLateMinutes desde la asignación", async () => {
       const c = await courier();
       const t = await trip(c, { assignedAt: ago(11) });
@@ -206,6 +220,41 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       const alerts = await run();
       assert.equal(alerts[0].severity, "critical");
       assert.match(alerts[0].title, /^🚨 /);
+    });
+  });
+
+  describe("advisor_query_late: la central no responde una consulta del bot", () => {
+    async function consulta(minutesAgo: number, opts: { reason?: string; agentMinutesAgo?: number } = {}) {
+      const [conv] = await client.db
+        .insert(schema.conversations)
+        .values({
+          phone: `57300${String(++seq).padStart(7, "0")}`,
+          displayName: "Arepas de prueba",
+          botPaused: true,
+          escalationReason: opts.reason ?? "Consulta de dirección: no la encuentro en el mapa.",
+          lastMessageAt: ago(minutesAgo + 20),
+          draft: { etapa: "recibiendo", origenRestaurante: null, entregas: [], consultaAsesor: { entregas: [0], desde: ago(minutesAgo).toISOString() } },
+        })
+        .returning();
+      if (opts.agentMinutesAgo != null) await client.db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "ya miro", createdAt: ago(opts.agentMinutesAgo) });
+      return conv;
+    }
+    const lateAlerts = async () => (await run()).filter((a) => a.title.includes("Consulta sin responder"));
+
+    it("a los 5 minutos sin respuesta, roja, una sola vez", async () => {
+      const conv = await consulta(6);
+      const alerts = await lateAlerts();
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].severity, "critical");
+      assert.equal(alerts[0].tag, `consulta-${conv.id}`);
+      assert.deepEqual(await lateAlerts(), [], "no se repite");
+    });
+
+    it("no suena antes de tiempo, si la central ya escribió en el chat, ni si intervino", async () => {
+      await consulta(2);
+      await consulta(8, { agentMinutesAgo: 3 });
+      await consulta(8, { reason: "Un operador tomó la conversación." });
+      assert.deepEqual(await lateAlerts(), []);
     });
   });
 

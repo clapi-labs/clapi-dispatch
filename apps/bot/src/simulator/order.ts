@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { assignTripTo, db, isRealGpsCourier, quoteByDistance, schema, updateSimulatorConfig } from "@dispatch/shared/db";
+import { assignTripTo, db, isRealGpsCourier, meterTurn, quoteByDistance, schema, updateSimulatorConfig } from "@dispatch/shared/db";
 import { emptyDelivery } from "@dispatch/shared";
 
 import { notifyAssigned } from "@/bot/notify";
@@ -16,14 +16,20 @@ import { dispatchTrip } from "@/dispatch/engine";
  * se le asigna a ella, como si lo hiciera la central, y el algoritmo no lo toca.
  * Recibe los mensajes en su WhatsApp y el GPS marca las llegadas.
  */
-export async function createSimulatedOrder(input: { restaurantId: number; lat: number; lng: number; readyInMinutes: number; courierId?: number | null }) {
+export function createSimulatedOrder(input: SimulatedOrder) {
+  return meterTurn({ conversationId: null }, () => createOrder(input));
+}
+
+type SimulatedOrder = { restaurantId: number; lat: number; lng: number; readyInMinutes: number; courierId?: number | null };
+
+async function createOrder(input: SimulatedOrder) {
   if (input.courierId != null && !(await isRealGpsCourier(input.courierId))) return { error: "No es una moto real con GPS" } as const;
 
   const [restaurant] = await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, input.restaurantId)).limit(1);
   if (!restaurant?.knownPickupLocation) return { error: "Ese restaurante no tiene ubicación" } as const;
 
   const delivery = { lat: input.lat, lng: input.lng };
-  const quote = await quoteByDistance(restaurant.knownPickupLocation, delivery);
+  const quote = await quoteByDistance(restaurant.knownPickupLocation, delivery, { restaurantId: restaurant.id });
   if (!quote.routable) return { error: "Ese punto queda fuera de las zonas de servicio o del mapa de calles: no se puede cotizar." } as const;
   if (quote.price === null) return { error: "La tabla de tarifas por km está vacía: no se puede cotizar." } as const;
   const draft = {
@@ -38,7 +44,14 @@ export async function createSimulatedOrder(input: { restaurantId: number; lat: n
       precio: quote.price,
       km: quote.km,
       fuente: quote.source,
-      desglose: quote.breakdown ? { tabla: quote.breakdown.table, ajuste: quote.breakdown.adjustment, zona: quote.breakdown.zone?.name ?? null } : null,
+      desglose: quote.breakdown
+        ? {
+            tabla: quote.breakdown.table,
+            ajuste: quote.breakdown.adjustment,
+            zona: quote.breakdown.zone?.name ?? null,
+            regla: quote.breakdown.rule ? { nombre: quote.breakdown.rule.name, precio: quote.breakdown.rule.price } : null,
+          }
+        : null,
     },
   };
   const trip = await createTrip(null, { origenRestaurante: restaurant.name, mensajeOrigen: null }, draft, quote.price, null, restaurant);

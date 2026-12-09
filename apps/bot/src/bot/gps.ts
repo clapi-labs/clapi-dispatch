@@ -6,7 +6,7 @@ import { haversineKm, isBeforePickup, tripPhase } from "@dispatch/shared";
 import { notifyPicked } from "@/bot/notify";
 
 /**
- * Lo que dice la ubicación (docs/FLUJO-DOMICILIARIO.md, fase 5). Marca los estados
+ * Lo que dice la ubicación (docs/FLUJO-DOMICILIARIO.md, «GPS con Traccar»). Marca los estados
  * que se pueden saber con solo verlo moverse: que salió, que llegó y que se fue.
  * La entrega no: llegar no prueba que se entregó, ni dice si quedó en
  * portería. Por eso se queda el botón, y si se va sin marcarla sale la alerta.
@@ -67,6 +67,8 @@ function update(tripId: number, values: Partial<typeof schema.assignments.$infer
 }
 
 async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, config: BotConfig) {
+  // Un encargo no tiene recogida que marcar: termina con «Entregado».
+  if (trip.kind === "errand") return;
   const phase = tripPhase({ ...a, status: trip.status });
   const arrived = config.gpsArrivalMeters;
   const left = arrived * LEAVE_FACTOR;

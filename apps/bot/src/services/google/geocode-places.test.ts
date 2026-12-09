@@ -109,7 +109,7 @@ describe("resolveGeocode: el caso de staging", () => {
     const google = fakeGoogle((address) => reserva(/torre|apto/i.test(address)));
     const { outcome, attempts, via } = await resolveGeocode("Unidad Reserva campestre, Torre 4 apto 803", google.request);
     assert.deepEqual(google.asked, ["Unidad Reserva campestre"]);
-    assert.deepEqual(outcome, { kind: "found", location: RESERVA, neighborhood: "Pance" });
+    assert.deepEqual(outcome, { kind: "found", location: RESERVA, neighborhood: "Pance", byName: true });
     assert.equal(attempts.length, 1);
     assert.equal(via, null);
   });

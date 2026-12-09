@@ -2,12 +2,18 @@
  * Cómo se presenta el bot con los restaurantes (issue #121):
  *
  * - **El saludo del día.** La primera respuesta del día a un restaurante va
- *   encabezada por «¡Buenos días! / ¡Buenas tardes! / ¡Buenas noches! Gracias
- *   por confiar en Express Cali 🙌», en el mismo mensaje. Las siguientes no:
- *   saludar en cada mensaje se ve artificial. El día es el de Cali.
- * - **Un saludo suelto** («hola», «buenas tardes») se responde preguntando para
- *   dónde es el servicio, sin pasar por OpenAI, sin sumar intentos y sin pasar
- *   el chat a la central.
+ *   encabezada por «Buenos días», «Buenas tardes» o «Buenas noches», en el
+ *   mismo mensaje, sin signos de exclamación ni el nombre del restaurante. Solo
+ *   la primera vez que un número le escribe al bot, «…, bienvenido a Express
+ *   Cali». Las siguientes respuestas del día no lo llevan. El día es el de Cali.
+ * - **Un saludo suelto** («hola», «buenas tardes») se responde con «Buenas
+ *   noches, ¿en qué te puedo ayudar?», sin pasar por OpenAI, sin sumar intentos
+ *   y sin pasar el chat a la central.
+ * - **Los saludos de después** van según la hora, sin el nombre del
+ *   restaurante, y alternan entre varias formas para no sonar a máquina
+ *   (`salutation`, `helpText`).
+ * - **Un «gracias» o un «ok 👍» suelto no se responde** (`isBareThanks`): cada
+ *   mensaje cuesta, y responderlo no aporta nada.
  * - **«¿Quién eres?»** se responde con la presentación de Clapi Solutions.
  *   Solo si lo preguntan.
  *
@@ -21,7 +27,17 @@ const CALI_OFFSET = "-05:00";
 export const IDENTITY_TEXT =
   "Soy un asistente implementado por Clapi Solutions, una empresa líder en automatizaciones que ayuda a Express Cali a mejorar sus flujos y tiempos de trabajo, agilizando la toma de servicios y brindando la mejor atención posible.";
 export const IDENTITY_QUESTION = "¿En qué te puedo colaborar hoy?";
-export const ASK_DESTINATION = "¿Para dónde necesitas el servicio hoy? 🛵";
+
+/** Las formas de decir lo mismo: el bot alterna entre ellas (`pick`). */
+// Sin signos de exclamación: se ven de máquina.
+export const SALUTATIONS = {
+  dia: ["Buenos días", "Buen día", "Hola, buenos días"],
+  tarde: ["Buenas tardes", "Hola, buenas tardes"],
+  noche: ["Buenas noches", "Hola, buenas noches"],
+} as const;
+export const HELP_ASKS = ["¿en qué te puedo ayudar?", "¿en qué te ayudo?", "¿en qué te puedo colaborar?"] as const;
+export const STILL_ON_ORDER = ["aquí sigo con tu pedido", "sigo pendiente de tu pedido"] as const;
+export const SURE = ["Claro que sí", "Con gusto"] as const;
 
 /** La fecha (AAAA-MM-DD) y la hora (0–23) en Cali. */
 function caliClock(now: Date): { date: string; hour: number } {
@@ -36,10 +52,69 @@ export function startOfCaliDay(now: Date): Date {
 }
 
 /** Mañana hasta las 11:59, tarde hasta las 18:59, noche desde las 19:00. */
-export function dayGreeting(now: Date): string {
+type DayPart = keyof typeof SALUTATIONS;
+
+function dayPart(now: Date): DayPart {
   const { hour } = caliClock(now);
-  const part = hour < 12 ? "¡Buenos días!" : hour < 19 ? "¡Buenas tardes!" : "¡Buenas noches!";
-  return `${part} Gracias por confiar en Express Cali 🙌`;
+  return hour < 12 ? "dia" : hour < 19 ? "tarde" : "noche";
+}
+
+/** El primer saludo del día. `firstEver`: el número nunca había hablado con
+ *  el bot (un restaurante nuevo): solo entonces, la bienvenida. */
+export function dayGreeting(now: Date, { firstEver = false } = {}): string {
+  const part = { dia: "Buenos días", tarde: "Buenas tardes", noche: "Buenas noches" }[dayPart(now)];
+  return firstEver ? `${part}, bienvenido a Express Cali` : part;
+}
+
+/**
+ * Una de las formas, alternando: cambia de un minuto al siguiente y de un
+ * chat a otro (`seed`: el chat), así dos respuestas seguidas no suenan
+ * idénticas. Determinista: con la misma hora y el mismo chat, la misma.
+ */
+function pick<T>(list: readonly T[], now: Date, seed: number): T {
+  const turn = Math.floor(now.getTime() / 60_000) + seed;
+  return list[((turn % list.length) + list.length) % list.length];
+}
+
+/** «Buenas noches», «Buen día»: según la hora de Cali, sin nombre. */
+export function salutation(now: Date, seed: number): string {
+  return pick(SALUTATIONS[dayPart(now)], now, seed);
+}
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Una frase después del saludo: «Buenas noches, ¿en qué te ayudo?». Si ya
+ *  lleva el saludo del día encima (`greeted`), sin repetirlo. */
+function afterSalutation(now: Date, seed: number, text: string, greeted: boolean) {
+  return greeted ? capitalize(text) : `${salutation(now, seed)}, ${text}`;
+}
+
+/** La respuesta a un saludo suelto. */
+export function helpText(now: Date, seed: number, { greeted = false } = {}): string {
+  return afterSalutation(now, seed, pick(HELP_ASKS, now, seed), greeted);
+}
+
+/** Un saludo suelto con un pedido a medio armar. */
+export function stillOnOrderText(now: Date, seed: number, { greeted = false } = {}): string {
+  return afterSalutation(now, seed, `${pick(STILL_ON_ORDER, now, seed)}.`, greeted);
+}
+
+/** «Claro que sí», «Con gusto», alternando. */
+export function sure(now: Date, seed: number): string {
+  return pick(SURE, now, seed);
+}
+
+/** «¿Cómo hago un pedido?», «¿cómo funciona?», «¿qué datos te mando?». */
+const HOW_IT_WORKS = [
+  /\bcomo (?:hago|hacemos|puedo hacer|se hace|debo hacer|realizo|hacer) (?:un |el |los )?(?:pedido|domicilio|domi|servicio)/,
+  /\bcomo (?:pido|se pide|solicito|puedo pedir|pedir) (?:un |el )?(?:pedido|domicilio|domi|servicio|moto)?/,
+  /\bcomo (?:funciona|es el proceso|trabajan)\b/,
+  /\bque (?:datos|informacion|info) (?:necesitas|necesitan|te (?:envio|mando|paso)|les (?:envio|mando|paso)|se necesita|debo (?:enviar|mandar))/,
+];
+
+export function asksHowItWorks(text: string): boolean {
+  const words = plain(text);
+  return HOW_IT_WORKS.some((p) => p.test(words));
 }
 
 /** ¿Es la primera respuesta del día? Sí, si nadie de nuestro lado (bot o
@@ -74,6 +149,35 @@ export function isBareGreeting(text: string): boolean {
   const words = plain(text).replace(/(\p{L})\1+/gu, "$1");
   if (!words || words.length > 60) return false;
   return GREETING_KEYS.test(words) && words.split(" ").every((w) => GREETING_WORDS.has(w));
+}
+
+// Un agradecimiento o un «listo» que no pide nada.
+const THANKS_WORDS = new Set([
+  "gracias", "muchas", "muchisimas", "mil", "muy", "amable", "amables", "ok", "okey", "okay", "oki", "vale", "listo", "lista",
+  "dale", "perfecto", "perfecta", "genial", "super", "excelente", "entendido", "de", "acuerdo", "claro", "igual", "usted", "ustedes",
+  "ti", "tu", "para", "quedo", "atento", "atenta", "pendiente", "dios", "le", "les", "pague", "te", "por", "todo", "bueno", "bien",
+]);
+// Sin «listo»: «listo» solo puede ser el restaurante avisando que la comida ya está.
+const THANKS_KEYS = /\b(gracias|ok|okey|okay|oki|vale|dale|perfecto|genial|super|excelente|entendido|de acuerdo|bendiciones|dios le pague)\b/;
+// Solo agradecer: con un pedido a medio armar, «dale» o «listo» pueden ser
+// confirmar, y eso lo decide el modelo.
+const PURE_THANKS_WORDS = new Set(["gracias", "muchas", "muchisimas", "mil", "muy", "amable", "amables", "bendiciones", "dios", "le", "les", "pague", "igual", "para", "ti", "usted", "ustedes"]);
+const PURE_THANKS_KEYS = /\b(gracias|bendiciones|dios le pague)\b/;
+
+/**
+ * «Gracias», «muchas gracias», «ok 👍», «listo, buenas noches», o solo un
+ * 👍 o 🙏: no pide nada. `strict` (hay un pedido a medio armar): solo
+ * agradecer, sin «ok», «listo» ni «dale», que pueden ser confirmar.
+ */
+export function isBareThanks(text: string, { strict = false } = {}): boolean {
+  if (!text.trim()) return false;
+  const words = plain(text).replace(/(\p{L})\1+/gu, "$1");
+  // Solo emojis o signos («👍», «🙏🙏»).
+  if (!words) return !strict && /\p{Extended_Pictographic}/u.test(text);
+  if (words.length > 60) return false;
+  const allowed = strict ? PURE_THANKS_WORDS : THANKS_WORDS;
+  const keys = strict ? PURE_THANKS_KEYS : THANKS_KEYS;
+  return keys.test(words) && words.split(" ").every((w) => allowed.has(w) || GREETING_WORDS.has(w));
 }
 
 // Las formas de preguntar con quién se habla.

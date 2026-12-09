@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { adjustmentZoneAt, fareBreakdown, priceForDistance, validateFareAdjustment, validateFareRanges, type FareRange, type PricedZone } from "./fare";
+import {
+  adjustmentZoneAt,
+  fareBreakdown,
+  fareRuleAt,
+  fareRuleName,
+  priceForDistance,
+  validateFareAdjustment,
+  validateFareRanges,
+  type FareRange,
+  type FareRule,
+  type PricedZone,
+} from "./fare";
 import { medianKm, zoneCenter, zoneOfPoint } from "./fare-examples";
 import { insideRing } from "./service-zones";
 
@@ -104,7 +115,7 @@ describe("validateFareAdjustment", () => {
 
 describe("fareBreakdown: tabla más ajuste de la zona", () => {
   it("un ajuste positivo sube el total", () => {
-    assert.deepEqual(fareBreakdown(6.2, TABLA, PANCE), { km: 6.2, table: 10_000, adjustment: 2_000, zone: { id: 1, name: "Pance" }, total: 12_000 });
+    assert.deepEqual(fareBreakdown(6.2, TABLA, PANCE), { km: 6.2, table: 10_000, adjustment: 2_000, zone: { id: 1, name: "Pance" }, rule: null, total: 12_000 });
   });
 
   it("un ajuste negativo lo baja", () => {
@@ -113,7 +124,7 @@ describe("fareBreakdown: tabla más ajuste de la zona", () => {
 
   it("el total nunca baja de 0", () => {
     const regalo = { ...CENTRO, fareAdjustment: -50_000 };
-    assert.deepEqual(fareBreakdown(1, TABLA, regalo), { km: 1, table: 5_000, adjustment: -50_000, zone: { id: 2, name: "Centro" }, total: 0 });
+    assert.deepEqual(fareBreakdown(1, TABLA, regalo), { km: 1, table: 5_000, adjustment: -50_000, zone: { id: 2, name: "Centro" }, rule: null, total: 0 });
   });
 
   it("sin zona no hay ajuste", () => {
@@ -123,6 +134,43 @@ describe("fareBreakdown: tabla más ajuste de la zona", () => {
 
   it("con la tabla vacía no hay precio, aunque haya ajuste", () => {
     assert.equal(fareBreakdown(3, [], PANCE), null);
+  });
+});
+
+describe("reglas de precio: restaurantes → zonas mandan sobre la tabla", () => {
+  // Dos restaurantes de un barrio cuya ruta el mapa mide mal hasta Centro.
+  const REGLA: FareRule = { id: 7, restaurantIds: [11, 12], zoneIds: [CENTRO.id], price: 9_000 };
+  const EN_CENTRO = { lat: 3.45, lng: -76.53 };
+
+  it("de uno de sus restaurantes a una de sus zonas, la regla; de otro restaurante, ninguna", () => {
+    assert.equal(fareRuleAt(12, EN_CENTRO, ZONES, [REGLA])?.id, 7);
+    assert.equal(fareRuleAt(13, EN_CENTRO, ZONES, [REGLA]), null);
+    assert.equal(fareRuleAt(11, { lat: 3.32, lng: -76.58 }, ZONES, [REGLA]), null, "a Pance no");
+    assert.equal(fareRuleAt(null, EN_CENTRO, ZONES, [REGLA]), null, "sin restaurante registrado no hay reglas");
+  });
+
+  it("cuenta cualquier zona que contenga la entrega; con dos reglas, la de la zona más pequeña", () => {
+    const grande: PricedZone = { id: 3, name: "Sur", ring: square(3.4, -76.6, 0.2), fareAdjustment: 0 };
+    const deGrande: FareRule = { id: 8, restaurantIds: [11], zoneIds: [grande.id], price: 12_000 };
+    assert.equal(fareRuleAt(11, EN_CENTRO, [grande, CENTRO], [deGrande])?.id, 8, "Centro queda dentro de Sur: la regla de Sur también cuenta");
+    assert.equal(fareRuleAt(11, EN_CENTRO, [grande, CENTRO], [deGrande, REGLA])?.id, 7, "pero la de Centro, más pequeña, gana");
+  });
+
+  it("cerca del borde, la zona más cercana; fuera y lejos, ninguna", () => {
+    assert.equal(fareRuleAt(11, { lat: 3.44 - 0.0005, lng: -76.53 }, ZONES, [REGLA])?.id, 7);
+    assert.equal(fareRuleAt(11, { lat: 3.6, lng: -76.53 }, ZONES, [REGLA]), null);
+  });
+
+  it("con regla, el total es su precio; la tabla y el ajuste quedan de referencia", () => {
+    const b = fareBreakdown(2, TABLA, CENTRO, { id: 7, name: "A → Centro", price: 9_000 });
+    assert.deepEqual(b, { km: 2, table: 6_000, adjustment: -1_000, zone: { id: 2, name: "Centro" }, rule: { id: 7, name: "A → Centro", price: 9_000 }, total: 9_000 });
+    assert.equal(fareBreakdown(2, [], CENTRO, { id: 7, name: "A → Centro", price: 9_000 }), null, "sin tabla no se cotiza");
+  });
+
+  it("el nombre: hasta dos por lado, y si son más «y N más»", () => {
+    assert.equal(fareRuleName(["Arepas"], ["Centro"]), "Arepas → Centro");
+    assert.equal(fareRuleName(["Arepas", "Pizza"], ["Centro", "Pance"]), "Arepas y Pizza → Centro y Pance");
+    assert.equal(fareRuleName(["A", "B", "C", "D", "E"], ["Centro"]), "A, B y 3 más → Centro");
   });
 });
 
@@ -137,7 +185,7 @@ describe("adjustmentZoneAt: el ajuste es de la zona de la entrega", () => {
   });
 
   it("cerca del borde, la zona más cercana; lejos o sin zonas, ninguna", () => {
-    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.001, lng: -76.58 }, ZONES)?.name, "Pance");
+    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.0005, lng: -76.58 }, ZONES)?.name, "Pance");
     assert.equal(adjustmentZoneAt({ lat: 3.6, lng: -76.58 }, ZONES), null);
     assert.equal(adjustmentZoneAt({ lat: 3.32, lng: -76.58 }, []), null);
   });

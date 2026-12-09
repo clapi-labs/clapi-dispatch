@@ -1,11 +1,13 @@
 "use client";
 
-import { isBeforePickup, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
-import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown } from "lucide-react";
+import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
+import { CANCEL_REASONS, chargesOnCancel } from "@dispatch/shared/domain/trip-cancel";
+import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
 
 import { AssignDialog } from "@/components/AssignDialog";
+import { ChargeAdjustDialog } from "@/components/ChargeAdjustDialog";
 import { Modal } from "@/components/Modal";
 import { PhoneLink } from "@/components/PhoneLink";
 import type { DeliveryOutcome } from "@/components/TripsProvider";
@@ -89,6 +91,34 @@ function PhaseBadge({ trip, alert }: { trip: Trip; alert: boolean }) {
   );
 }
 
+/** Un encargo no tiene fases de domicilio: está sin moto, con su moto desde
+ *  hace tanto, o terminado. Nunca en rojo: lo sigue la central por el chat. */
+/** Pasó la hora que se le prometió al restaurante y la moto todavía no llega
+ *  (#161): sin moto, o asignada y sin llegar. Se ve aunque nadie la mueva. */
+function PromiseBadge({ trip }: { trip: Trip }) {
+  const at = trip.promisedPickupAt ? Date.parse(trip.promisedPickupAt) : null;
+  const late = useAfter(at);
+  const phase = tripPhase(trip);
+  if (!late || !(phase === "pending" || phase === "unread" || phase === "read" || phase === "going")) return null;
+  return (
+    <span className="flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-semibold text-danger" title={`Se prometió en ${trip.promisedPickupMin} min`}>
+      <TriangleAlert size={12} /> Promesa vencida
+    </span>
+  );
+}
+
+function ErrandBadge({ trip }: { trip: Trip }) {
+  const going = trip.status === "en_route" && trip.assignedAt !== null;
+  const now = useNow(going ? 20_000 : null);
+  if (trip.status === "pending") return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE.pending}`}>Por asignar</span>;
+  if (going) {
+    const min = Math.max(0, Math.floor((now - Date.parse(trip.assignedAt!)) / 60_000));
+    return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE.going}`}>En el encargo · {min} min</span>;
+  }
+  const phase = tripPhase(trip);
+  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE[phase]}`}>{PHASE_LABEL[phase]}</span>;
+}
+
 const OUTCOMES: { label: string; outcome: DeliveryOutcome }[] = [
   { label: "Entregado", outcome: { place: "customer" } },
   { label: "En portería", outcome: { place: "gate" } },
@@ -97,12 +127,14 @@ const OUTCOMES: { label: string; outcome: DeliveryOutcome }[] = [
 /** Las mismas opciones que tiene el motorizado en WhatsApp, para cuando no pudo
  *  marcarlo él. El servicio termina al entregar: si tiene que volver por el
  *  datáfono o la plata, eso es un pendiente aparte (Pendientes). */
-function DeliverDialog({ code, onChoose, onClose }: { code: string; onChoose: (outcome: DeliveryOutcome) => void; onClose: () => void }) {
+function DeliverDialog({ code, errand, onChoose, onClose }: { code: string; errand: boolean; onChoose: (outcome: DeliveryOutcome) => void; onClose: () => void }) {
+  // Un encargo se entrega en el mismo restaurante: no hay portería.
+  const outcomes = errand ? OUTCOMES.slice(0, 1) : OUTCOMES;
   return (
     <Modal label={`Marcar entrega de ${code}`} onClose={onClose}>
       <p className="text-base font-semibold text-ink">¿Cómo quedó {code}?</p>
       <div className="flex flex-col gap-2">
-        {OUTCOMES.map(({ label, outcome }) => (
+        {outcomes.map(({ label, outcome }) => (
           <button
             key={label}
             type="button"
@@ -123,6 +155,101 @@ function DeliverDialog({ code, onChoose, onClose }: { code: string; onChoose: (o
   );
 }
 
+const FIELD = "ease-ui h-10 w-full min-w-0 rounded-xl bg-sunken px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/40";
+
+/**
+ * Cancelar un viaje abierto (docs/INTERVENCION-MANUAL.md, «Cancelar»): el
+ * motivo, si se cobra el domicilio y si se le avisa al restaurante. El cobro
+ * viene marcado por la regla de la agencia (la moto ya salió del restaurante),
+ * y la central lo puede cambiar. A la moto se le avisa siempre.
+ */
+function CancelTripDialog({ trip, onClose }: { trip: Trip; onClose: () => void }) {
+  const errand = trip.kind === "errand";
+  const withCourier = trip.courierId !== null;
+  const [choice, setChoice] = useState<string | null>(null);
+  const [other, setOther] = useState("");
+  const [charge, setCharge] = useState(() => withCourier && chargesOnCancel(trip));
+  const [notifyRestaurant, setNotifyRestaurant] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reason = choice === "Otro" ? other.trim() : choice;
+  const what = errand ? "el encargo" : "el pedido";
+  const ruleHint = errand
+    ? "Un encargo no marca recogida: decide tú si se cobra."
+    : trip.pickedUpAt
+      ? "La moto ya salió del restaurante: por regla se cobra."
+      : "La moto no había salido del restaurante: por regla no se cobra.";
+
+  async function submit() {
+    if (!reason) return setError("Elige o escribe el motivo.");
+    setBusy(true);
+    setError(null);
+    const res = await fetch(`/api/trips/${trip.id}/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ reason, charge, notifyRestaurant }),
+    }).catch(() => null);
+    setBusy(false);
+    if (res?.ok) return onClose();
+    const data = await res?.json().catch(() => ({}));
+    setError(typeof data?.error === "string" ? data.error : "No se pudo cancelar. Intenta de nuevo.");
+  }
+
+  return (
+    <Modal label={`Cancelar ${what} ${trip.code}`} onClose={onClose}>
+      <p className="text-base font-semibold text-ink">
+        ¿Cancelar {what} {trip.code}?
+      </p>
+
+      <div className="flex flex-col gap-1.5">
+        <p className="text-xs font-semibold text-ink-2">Motivo</p>
+        <div className="flex flex-wrap gap-1.5">
+          {[...CANCEL_REASONS, "Otro"].map((r) => (
+            <button
+              key={r}
+              type="button"
+              aria-pressed={choice === r}
+              onClick={() => setChoice(r)}
+              className={`ease-ui rounded-full px-3 py-1.5 text-xs font-semibold ${choice === r ? "bg-clapi text-white" : "bg-sunken text-ink-2 can-hover:hover:bg-clapi-soft"}`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        {choice === "Otro" && <input value={other} onChange={(e) => setOther(e.target.value)} maxLength={300} placeholder="¿Qué pasó?" aria-label="Motivo" className={FIELD} autoFocus />}
+      </div>
+
+      {withCourier ? (
+        <div className="flex flex-col gap-1 rounded-xl bg-sunken px-3 py-2.5">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" checked={charge} onChange={(e) => setCharge(e.target.checked)} className="h-4 w-4 accent-clapi" />
+            Cobrar el domicilio{trip.deliveryFee > 0 ? ` (${formatCOP(trip.deliveryFee)})` : ""}
+          </label>
+          <p className="text-xs leading-snug text-ink-3">{ruleHint} Lo cobrado cuenta en Finanzas para {trip.courierName ?? "la moto"}.</p>
+        </div>
+      ) : (
+        <p className="text-xs leading-snug text-ink-3">Sigue sin moto: no se cobra nada.</p>
+      )}
+
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" checked={notifyRestaurant} onChange={(e) => setNotifyRestaurant(e.target.checked)} className="h-4 w-4 accent-clapi" />
+        Avisarle al restaurante
+      </label>
+      {withCourier && <p className="-mt-2 text-xs text-ink-3">A {trip.courierName ?? "la moto"} se le avisa siempre.</p>}
+
+      {error && <p className="text-xs font-medium text-danger">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={onClose} className="ease-ui h-10 flex-1 rounded-xl bg-sunken text-sm font-semibold text-ink-2">
+          Volver
+        </button>
+        <button type="button" disabled={busy} onClick={() => void submit()} className="ease-ui h-10 flex-1 rounded-xl bg-danger text-sm font-semibold text-white disabled:opacity-50">
+          {busy ? "Cancelando…" : "Cancelar"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
 /**
  * La tarjeta no depende del reloj: solo el cronómetro (`Timer`) late cada
  * segundo. Antes la tarjeta entera, con su animación de `layout`, se volvía a
@@ -136,8 +263,9 @@ function signedCOP(n: number) {
 
 /**
  * De dónde sale el precio, para explicárselo a un restaurante: los km, lo de
- * la tabla por km y el ajuste de la zona de la entrega. Lo ve solo la
- * central; el restaurante solo ve el total.
+ * la tabla por km y el ajuste de la zona de la entrega, o la regla
+ * restaurante → zona que mandó. Lo ve solo la central; el restaurante solo ve
+ * el total.
  */
 function FareDetail({ trip }: { trip: Trip }) {
   const km = trip.distanceKm != null ? `${trip.distanceKm.toLocaleString("es-CO", { maximumFractionDigits: 1 })} km` : null;
@@ -150,7 +278,14 @@ function FareDetail({ trip }: { trip: Trip }) {
           <dd className="text-right">{km}</dd>
         </>
       )}
-      {split ? (
+      {split && trip.fareRuleName ? (
+        <>
+          <dt className="text-ink-3">Regla {trip.fareRuleName}</dt>
+          <dd className="text-right">manda</dd>
+          <dt className="text-ink-3">Por km habría sido</dt>
+          <dd className="text-right text-ink-3">{formatCOP(Math.max(0, trip.fareTablePrice! + (trip.fareAdjustment ?? 0)))}</dd>
+        </>
+      ) : split ? (
         <>
           <dt className="text-ink-3">Tabla por km</dt>
           <dd className="text-right">{formatCOP(trip.fareTablePrice!)}</dd>
@@ -165,7 +300,34 @@ function FareDetail({ trip }: { trip: Trip }) {
       )}
       <dt className="font-semibold">Total</dt>
       <dd className="text-right font-semibold">{formatCOP(trip.deliveryFee)}</dd>
+      {/* Lo pone el sistema al entregar si el cliente pagó con datáfono; no es del restaurante. */}
+      {(trip.datafonoSurcharge ?? 0) > 0 && (
+        <>
+          <dt className="text-ink-3">Recargo datáfono</dt>
+          <dd className="text-right">{signedCOP(trip.datafonoSurcharge!)}</dd>
+        </>
+      )}
     </dl>
+  );
+}
+
+const CHARGE_LABEL = { domicilio: "Domicilio", recargo: "Recargo datáfono", cobro_cancelacion: "Cobro al cancelar" } as const;
+
+/** Lo que la central corrigió a mano: de cuánto a cuánto, por qué y quién. */
+function ChargeHistory({ trip }: { trip: Trip }) {
+  if (!trip.chargeAdjustments?.length) return null;
+  return (
+    <ul className="flex w-full flex-col gap-1 rounded-xl bg-gold-soft px-3 py-2 text-xs leading-snug text-gold-ink">
+      {trip.chargeAdjustments.map((a, i) => (
+        <li key={i}>
+          <span className="font-semibold">
+            {CHARGE_LABEL[a.field]}: {formatCOP(a.before)} → {formatCOP(a.after)}
+          </span>{" "}
+          · {a.reason}
+          {a.userName ? ` (${a.userName})` : ""}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -181,13 +343,17 @@ export const TripCard = memo(function TripCard({
   onDeliver: (id: number, outcome: DeliveryOutcome) => void;
   onAssign: (id: number, courierId: number | null) => Promise<boolean>;
 }) {
+  const errand = trip.kind === "errand";
   // Si el engine lo está aguantando a propósito, cuenta desde la hora de despachar.
-  const urgent = useAfter(trip.status === "pending" ? Math.max(Date.parse(trip.createdAt), trip.dispatchAt ? Date.parse(trip.dispatchAt) : 0) + 120_000 : null);
+  // Un encargo lo asigna la central cuando lo tenga acordado: no titila.
+  const urgent = useAfter(trip.status === "pending" && !errand ? Math.max(Date.parse(trip.createdAt), trip.dispatchAt ? Date.parse(trip.dispatchAt) : 0) + 120_000 : null);
   const assignedFor8s = useAfter(trip.status === "en_route" && trip.assignedAt ? Date.parse(trip.assignedAt) + 8000 : null);
   const justAssigned = trip.status === "en_route" && trip.assignedAt !== null && !assignedFor8s;
   const [open, setOpen] = useState(false);
   const [confirmingDeliver, setConfirmingDeliver] = useState(false);
   const [assigning, setAssigning] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const phaseAlert = useAfter(trip.alertAt ? Date.parse(trip.alertAt) : null);
   const tag = [trip.distanceKm != null && `${Math.max(1, Math.round(trip.distanceKm))} km`, trip.deliveryFee > 0 && formatCOP(trip.deliveryFee)].filter(Boolean).join(" · ");
 
@@ -211,29 +377,55 @@ export const TripCard = memo(function TripCard({
       }`}
     >
       <header className="flex items-center justify-between gap-2">
-        <span className="text-sm font-semibold tracking-tight">{trip.code}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="text-sm font-semibold tracking-tight">{trip.code}</span>
+          {errand && (
+            <span className="flex items-center gap-1 rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-bold text-gold-ink">
+              <ShoppingBag size={11} /> Encargo
+            </span>
+          )}
+        </span>
         <Timer trip={trip} />
       </header>
 
-      {/* Recorrido A → B: el conector sale del punto de recogida y llega al de entrega. */}
+      {/* Recorrido A → B: el conector sale del punto de recogida y llega al de entrega.
+          En un encargo, A es lo que hay que comprar (la tienda la acuerda la central) y B, el mismo restaurante. */}
       <div className="flex flex-col">
         <div className="relative pb-3 pl-7">
           <span className="absolute left-0 top-0.5 h-4 w-4 rounded-full border-2 border-clapi bg-surface" />
           <span className="absolute bottom-0 left-[7px] top-5 w-0.5 rounded-full bg-linear-to-b from-clapi/30 to-clapi" />
-          <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Recoge</p>
-          <p className="text-sm font-semibold leading-snug">{trip.originRestaurantName}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">{errand ? "Compra o trae" : "Recoge"}</p>
+          {errand ? (
+            <p className={`text-sm leading-snug text-ink ${open ? "" : "line-clamp-3"}`}>{trip.notes ?? "Ver el chat del restaurante"}</p>
+          ) : (
+            <p className="text-sm font-semibold leading-snug">{trip.originRestaurantName}</p>
+          )}
         </div>
         <div className="relative pl-7">
           <span className="absolute left-0 top-0.5 h-4 w-4 rounded-full bg-clapi" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Entrega</p>
-          <p className="text-sm leading-snug text-ink">{trip.deliveryAddress}</p>
+          {errand ? (
+            <p className="text-sm leading-snug text-ink">
+              <span className="font-semibold">{trip.originRestaurantName}</span>
+              {trip.deliveryAddress !== trip.originRestaurantName ? ` · ${trip.deliveryAddress}` : ""}
+            </p>
+          ) : (
+            <p className="text-sm leading-snug text-ink">{trip.deliveryAddress}</p>
+          )}
+          {/* La central aprobó la dirección escrita: sin punto no hay Waze ni GPS en la entrega. Solo informa. */}
+          {!errand && trip.deliveryLocation === null && (
+            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
+              <TriangleAlert size={12} /> Sin ubicación en el mapa
+            </p>
+          )}
         </div>
       </div>
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-3">
           {tag && <span className="rounded-full bg-gold px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-deep">{tag}</span>}
-          <PhaseBadge trip={trip} alert={phaseAlert} />
+          {errand ? <ErrandBadge trip={trip} /> : <PhaseBadge trip={trip} alert={phaseAlert} />}
+          {!errand && <PromiseBadge trip={trip} />}
         </div>
         <button
           type="button"
@@ -253,9 +445,16 @@ export const TripCard = memo(function TripCard({
       >
         <div className="min-h-0 overflow-hidden">
           <div className="flex flex-col items-start gap-2 pt-2.5">
+            {trip.status === "cancelled" && (
+              <p className="rounded-xl bg-sunken px-3 py-2 text-xs leading-snug text-ink-2">
+                <span className="font-semibold">Cancelado</span>
+                {trip.cancelReason ? `: ${trip.cancelReason}` : ""}. {trip.cancelFee ? `Se cobró el domicilio (${formatCOP(trip.cancelFee)}).` : "Sin cobro."}
+              </p>
+            )}
             {trip.deliveryFee > 0 && <FareDetail trip={trip} />}
+            <ChargeHistory trip={trip} />
             {/* Las indicaciones que el bot sacó del pedido: referencias del lugar, con cuánto paga, etc. */}
-            {trip.notes && <p className="text-xs leading-snug text-ink">{trip.notes}</p>}
+            {trip.notes && !errand && <p className="text-xs leading-snug text-ink">{trip.notes}</p>}
             {/* El cliente final no tiene chat con el bot: su número solo llama. */}
             {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call />}
             {!trip.notes && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs text-ink-3">Sin información adicional</span>}
@@ -267,6 +466,24 @@ export const TripCard = memo(function TripCard({
                 className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
               >
                 <ArrowRightLeft size={13} /> Pasar a otra moto
+              </button>
+            )}
+            {(trip.status === "delivered" || trip.status === "cancelled") && (
+              <button
+                type="button"
+                onClick={() => setAdjusting(true)}
+                className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+              >
+                <Pencil size={13} /> Ajustar valor
+              </button>
+            )}
+            {(trip.status === "pending" || isTripOpen(trip)) && (
+              <button
+                type="button"
+                onClick={() => setCancelling(true)}
+                className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
+              >
+                <X size={13} /> Cancelar {errand ? "encargo" : "pedido"}
               </button>
             )}
           </div>
@@ -294,7 +511,7 @@ export const TripCard = memo(function TripCard({
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-dashed lg:h-8 lg:w-8 border-ink-3/40">
               <span className="h-1.5 w-1.5 rounded-full bg-warn" />
             </span>
-            {trip.dispatchNote ?? "Buscando moto libre…"}
+            {errand ? "Lo asignas tú" : (trip.dispatchNote ?? "Buscando moto libre…")}
           </div>
         )}
 
@@ -302,7 +519,7 @@ export const TripCard = memo(function TripCard({
           <button
             type="button"
             onClick={() => setAssigning(true)}
-            className="ease-ui ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
+            className={`ease-ui ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white`}
           >
             <Bike size={14} />
             Asignar
@@ -321,7 +538,11 @@ export const TripCard = memo(function TripCard({
         )}
       </footer>
 
-      {confirmingDeliver && <DeliverDialog code={trip.code} onChoose={(outcome) => onDeliver(trip.id, outcome)} onClose={() => setConfirmingDeliver(false)} />}
+      {confirmingDeliver && <DeliverDialog code={trip.code} errand={errand} onChoose={(outcome) => onDeliver(trip.id, outcome)} onClose={() => setConfirmingDeliver(false)} />}
+
+      {cancelling && <CancelTripDialog trip={trip} onClose={() => setCancelling(false)} />}
+
+      {adjusting && <ChargeAdjustDialog trip={trip} onClose={() => setAdjusting(false)} />}
 
       {assigning && <AssignDialog trip={trip} onAssign={(courierId) => onAssign(trip.id, courierId)} onClose={() => setAssigning(false)} />}
     </motion.article>

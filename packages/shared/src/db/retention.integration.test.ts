@@ -16,7 +16,7 @@ import { assignments, engineEvaluations, messages, processedMessages, trips } fr
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = new Date("2026-11-19T12:00:00Z");
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * DAY);
-const CONFIG = { processedMessagesDays: 14, engineEvaluationsDays: 30, messagesDays: 365 };
+const CONFIG = { processedMessagesDays: 14, engineEvaluationsDays: 30, messagesDays: 365, usageEventsDays: 400 };
 
 const count = async (table: typeof messages | typeof processedMessages | typeof engineEvaluations | typeof trips | typeof assignments) =>
   (await db.select({ n: sql<number>`count(*)::int` }).from(table))[0].n;
@@ -71,8 +71,8 @@ describe("runRetention (Postgres)", { skip: integrationSkip }, () => {
     const chat = await createConversation();
     await db.insert(messages).values({ conversationId: chat.id, role: "restaurant", text: "viejo", createdAt: daysAgo(4000) });
     await db.insert(processedMessages).values({ waMessageId: "wamid.viejo", processedAt: daysAgo(400) });
-    const result = await runRetention(NOW, { processedMessagesDays: null, engineEvaluationsDays: null, messagesDays: null });
-    assert.deepEqual(result, { processedMessages: 0, engineEvaluations: 0, messages: 0 });
+    const result = await runRetention(NOW, { processedMessagesDays: null, engineEvaluationsDays: null, messagesDays: null, usageEventsDays: null });
+    assert.deepEqual(result, { processedMessages: 0, engineEvaluations: 0, messages: 0, usageEvents: 0 });
     assert.equal(await count(messages), 1);
     assert.equal(await count(processedMessages), 1);
   });
@@ -89,6 +89,6 @@ describe("runRetention (Postgres)", { skip: integrationSkip }, () => {
   it("se puede correr seguido: la segunda pasada no encuentra nada", async () => {
     await db.insert(processedMessages).values({ waMessageId: "wamid.viejo", processedAt: daysAgo(20) });
     await runRetention(NOW, CONFIG);
-    assert.deepEqual(await runRetention(NOW, CONFIG), { processedMessages: 0, engineEvaluations: 0, messages: 0 });
+    assert.deepEqual(await runRetention(NOW, CONFIG), { processedMessages: 0, engineEvaluations: 0, messages: 0, usageEvents: 0 });
   });
 });

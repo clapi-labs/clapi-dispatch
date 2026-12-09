@@ -7,13 +7,16 @@ import {
   db,
   getReturnDebt,
   openReturnDebts,
+  noteTrips,
   openTripCondition,
+  owesDues,
   resolveReturnDebtGroup,
   schema,
   simulatorEnabled,
 } from "@dispatch/shared/db";
-import { debtClosedText, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
+import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
+import { handleOnboardingButton, handleOnboardingMessage, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
 import { courierSay, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
@@ -23,6 +26,9 @@ import type { IncomingMessage } from "@/services/whatsapp/types";
 
 export type Courier = typeof schema.couriers.$inferSelect;
 
+/** Solo con `testNumber` (el simulador encendido): el saludo de un número de prueba al conectarse. */
+const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
+
 /** Los últimos 10 dígitos: un motorizado guardado como "3001234567" y el
  *  wa_id "573001234567" de WhatsApp son la misma persona. */
 export async function findCourier(phone: string): Promise<Courier | null> {
@@ -31,6 +37,26 @@ export async function findCourier(phone: string): Promise<Courier | null> {
     .select()
     .from(schema.couriers)
     .where(and(eq(schema.couriers.active, true), sql`right(regexp_replace(${schema.couriers.phone}, '\\D', '', 'g'), 10) = ${last10}`))
+    .limit(1);
+  return courier ?? null;
+}
+
+/** Un domiciliario que la central quitó de la flota (el más reciente con ese
+ *  número): si escribe, no es un restaurante nuevo. Las motos simuladas no
+ *  escriben. */
+export async function findRemovedCourier(phone: string): Promise<Courier | null> {
+  const last10 = phone.replace(/\D/g, "").slice(-10);
+  const [courier] = await db
+    .select()
+    .from(schema.couriers)
+    .where(
+      and(
+        eq(schema.couriers.active, false),
+        eq(schema.couriers.simulated, false),
+        sql`right(regexp_replace(${schema.couriers.phone}, '\\D', '', 'g'), 10) = ${last10}`,
+      ),
+    )
+    .orderBy(desc(schema.couriers.createdAt))
     .limit(1);
   return courier ?? null;
 }
@@ -119,6 +145,8 @@ async function recentTrips(courierId: number) {
         eq(schema.assignments.courierId, courierId),
         ne(schema.trips.status, "cancelled"),
         ne(schema.trips.status, "pending"),
+        // Un encargo no deja pendientes de regreso: no se recoge en el restaurante.
+        eq(schema.trips.kind, "delivery"),
         gt(schema.assignments.assignedAt, new Date(Date.now() - 12 * 60 * 60_000)),
       ),
     )
@@ -207,12 +235,27 @@ async function markReturned(tripId: number) {
  * - «Llevo datáfono», «quedé debiendo en X», «ya devolví el datáfono», «ya le
  *   pagué a X»: declara o cierra un pendiente de regreso.
  * - «Desactivado»: termina su turno si no lleva pedidos encima.
+ * - «Hola» desconectado: lo conecta, salvo que deba el cuadre semanal.
  */
 export async function handleCourier(courier: Courier, conversation: Conversation, message: IncomingMessage) {
   const button = message.kind === "button" ? parseCourierButton(message.buttonId) : null;
+  if (button?.kind === "onboarding" && button.action === "test") {
+    // Staging: «Número de prueba» en el consentimiento. Sin el simulador el botón
+    // no existe, y si llegara uno viejo no hace nada.
+    const testNumber = simulatorEnabled() && !courier.simulated;
+    if (!testNumber || !(await skipOnboardingAsTestNumber(courier.id))) return;
+    await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, courier.id));
+    await say(conversation.id, message.phone, testNumberWelcome(courier.name));
+    return;
+  }
+  if (button?.kind === "onboarding") {
+    await handleOnboardingButton(courier, conversation, message, button.action);
+    return;
+  }
   if (button?.kind === "debt_done") {
     const debt = await getReturnDebt(button.debtId);
     if (!debt || debt.courierId !== courier.id) return;
+    if (debt.tripId) noteTrips([debt.tripId]);
     // Ya estaba cerrado (otro toque, o lo cerró la central): no hay nada que decir.
     if (debt.resolvedAt) return;
     const closed = await resolveReturnDebtGroup(debt.id, { kind: "courier" });
@@ -222,6 +265,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   // «Ya volví» de antes de los pendientes: el servicio ya terminó al entregar.
   if (button?.kind === "back") return;
   if (button) {
+    noteTrips([button.tripId]);
     if (!(await isMine(courier.id, button.tripId))) {
       await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre 🙏", { tripId: button.tripId });
       return;
@@ -252,7 +296,8 @@ export async function handleCourier(courier: Courier, conversation: Conversation
 
   // Un «ok» o «voy» con un pedido sin confirmar es «Voy en camino»: así lo
   // hacen hoy muchos. Con varios sin confirmar, el más viejo primero.
-  const unseen = trips.filter((t) => t.phase === "unread" || t.phase === "read");
+  // Un encargo no tiene «Voy en camino»: solo «Entregado».
+  const unseen = trips.filter((t) => t.trip.kind === "delivery" && (t.phase === "unread" || t.phase === "read"));
   if (message.kind === "text" && unseen.length && isAck(message.text)) {
     const oldest = unseen[unseen.length - 1].trip.id;
     if (await mark(courier.id, oldest, "going")) await notifyGoing(oldest);
@@ -288,9 +333,23 @@ export async function handleCourier(courier: Courier, conversation: Conversation
     return;
   }
 
+  // Simulador: un número de prueba no recibe pedidos propios, controla motos
+  // simuladas. Se le dice, para que sepa qué esperar.
+  const testNumber = simulatorEnabled() && !courier.simulated;
+
+  // Primera conexión de un domiciliario real: consentimiento de datos/GPS,
+  // video guía y verificación de señal antes de quedar disponible. También en
+  // staging: ahí el consentimiento trae el botón «Número de prueba» para quien
+  // solo va a controlar motos simuladas.
+  if (!trips.length && courier.status === "offline" && !courier.simulated) {
+    if (await handleOnboardingMessage(courier, conversation, message)) return;
+  }
+
   const written = message.kind === "text" ? parseCourierText(message.text) : null;
   if (written) {
     const applies = trips.filter((t) => {
+      // Un encargo solo se entrega.
+      if (t.trip.kind === "errand") return written.kind === "delivered";
       if (written.kind === "returned") return t.phase === "undelivered";
       if (written.kind === "picked") return isBeforePickup(t.phase);
       if (written.kind === "no_answer") return t.phase === "carrying" || t.phase === "at_delivery";
@@ -302,7 +361,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       if (written.kind === "picked") await markPicked(courier.id, tripId);
       else if (written.kind === "returned") await markReturned(tripId);
       else if (written.kind === "no_answer") await markNoAnswer(courier.id, tripId);
-      else await markDelivered(tripId, written.place);
+      else await markDelivered(tripId, applies[0].trip.kind === "errand" ? "customer" : written.place);
       return;
     }
   }
@@ -323,20 +382,22 @@ export async function handleCourier(courier: Courier, conversation: Conversation
     return;
   }
 
-  // Simulador: un número de prueba no recibe pedidos propios, controla motos
-  // simuladas. Se le dice, para que sepa qué esperar.
-  const testNumber = simulatorEnabled() && !courier.simulated;
-
   // Sin viajes y desconectado: escribir es conectarse. En pausa no: esa la
   // pone y la quita la central.
   if (!trips.length && courier.status === "offline") {
+    // Debe el cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): no
+    // se conecta hasta que la central marque que pagó.
+    if (!testNumber && !courier.isAdmin && (await owesDues(courier.id))) {
+      await say(conversation.id, message.phone, DUES_BLOCKED_TEXT);
+      return;
+    }
     await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, courier.id));
     const first = courier.name.split(" ")[0];
     await say(
       conversation.id,
       message.phone,
       testNumber
-        ? `🧪 ${first}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`
+        ? testNumberWelcome(courier.name)
         : `👋 ${first}, quedaste conectado. Te escribo apenas tengas un servicio 🛵 Para desconectarte escribe desactivado.`,
     );
     return;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildGeocodeQuery, interpretGeocode, requestedMunicipality } from "./geocode";
+import { buildGeocodeQuery, interpretGeocode, interpretPlaces, namesAUnit, requestedMunicipality, resolveGeocode, type GooglePlacesResponse } from "./geocode";
 
 describe("requestedMunicipality y buildGeocodeQuery", () => {
   it("para una dirección de Cali agrega «, Cali, Valle del Cauca» y separa el #", () => {
@@ -442,5 +442,193 @@ describe("interpretGeocode: lo que destapó la medición contra Google", () => {
     for (const addr of ["Conjunto residencial", "Unidad residencial", "Edificio"]) {
       assert.deepEqual(interpretGeocode(fakeRooftop, addr), { kind: "not_found" }, addr);
     }
+  });
+});
+
+describe("namesAUnit: Google dice que el punto es de unidades", () => {
+  const result = (over: Record<string, unknown>) => ({
+    formatted_address: "Carrera 50 #10 - 25, El Ingenio, Cali, Valle del Cauca, Colombia",
+    geometry: { location: { lat: 3.38, lng: -76.53 }, location_type: "ROOFTOP" },
+    types: ["premise", "street_address"],
+    address_components: [
+      { long_name: "10 - 25", types: ["street_number"] },
+      { long_name: "Carrera 50", types: ["route"] },
+    ],
+    ...over,
+  });
+
+  it("una casa (premise y street_address, sin nombre de conjunto) no", () => {
+    assert.equal(namesAUnit(result({})), false);
+  });
+
+  it("una unidad dentro de un predio, o el predio con nombre de conjunto o edificio, sí", () => {
+    assert.equal(namesAUnit(result({ types: ["street_address", "subpremise"] })), true);
+    assert.equal(namesAUnit(result({ address_components: [{ long_name: "Conjunto Residencial Los Almendros", types: ["premise"] }] })), true);
+    assert.equal(namesAUnit(result({ formatted_address: "Edificio Torre Alta, Carrera 50 #10 - 25, Cali, Colombia" })), true);
+  });
+
+  it("llega en lo que devuelve interpretGeocode, sin otra llamada", () => {
+    const outcome = interpretGeocode({ status: "OK", results: [result({ types: ["street_address", "subpremise"] })] }, "Carrera 50 # 10-25");
+    assert.equal(outcome.kind === "found" && outcome.unit, true);
+  });
+});
+
+describe("interpretGeocode: direcciones exactas que pasaban a la central (pruebas del 2/12)", () => {
+  const comps = (route: string, plate: string) => [
+    { long_name: plate, types: ["street_number"] },
+    { long_name: route, types: ["route"] },
+    { long_name: "Cali", types: ["locality"] },
+  ];
+
+  it("un predio con la vía y la placa escritas como GEOMETRIC_CENTER es el predio: se ubica", () => {
+    const outcome = interpretGeocode(
+      {
+        status: "OK",
+        results: [
+          {
+            types: ["premise", "street_address"],
+            formatted_address: "Cra 96 #47-31, Comuna 17, Cali, Valle del Cauca, Colombia",
+            geometry: { location: { lat: 3.3721, lng: -76.5161 }, location_type: "GEOMETRIC_CENTER" },
+            address_components: comps("Carrera 96", "47-31"),
+          },
+        ],
+      },
+      "Carrera 96 # 47-31",
+    );
+    assert.deepEqual(outcome.kind === "found" && outcome.location, { lat: 3.3721, lng: -76.5161 });
+  });
+
+  it("GEOMETRIC_CENTER de otra placa sigue sin valer", () => {
+    const outcome = interpretGeocode(
+      {
+        status: "OK",
+        results: [
+          {
+            types: ["premise", "street_address"],
+            formatted_address: "Cra 96 #47-90, Comuna 17, Cali, Valle del Cauca, Colombia",
+            geometry: { location: { lat: 3.3721, lng: -76.5161 }, location_type: "GEOMETRIC_CENTER" },
+            address_components: comps("Carrera 96", "47-90"),
+          },
+        ],
+      },
+      "Carrera 96 # 47-31",
+    );
+    assert.deepEqual(outcome, { kind: "not_found" });
+  });
+
+  it("la placa exacta no se vuelve dudosa por otro conjunto de la misma carrera en otra cuadra", () => {
+    const outcome = interpretGeocode(
+      {
+        status: "OK",
+        results: [
+          {
+            types: ["establishment", "point_of_interest"],
+            partial_match: true,
+            formatted_address: "Cra 118 B #52 - 101, Villa Fatima, Cali, Valle del Cauca, Colombia",
+            geometry: { location: { lat: 3.3509, lng: -76.5069 }, location_type: "ROOFTOP" },
+            address_components: comps("Carrera 118 B", "52 - 101"),
+          },
+          {
+            types: ["establishment", "point_of_interest"],
+            partial_match: true,
+            formatted_address: "Conjunto, Cra 118b #58-140, Villa Fatima, Cali, Valle del Cauca, Colombia",
+            geometry: { location: { lat: 3.3539, lng: -76.5007 }, location_type: "ROOFTOP" },
+            address_components: comps("Carrera 118b", "58-140"),
+          },
+        ],
+      },
+      "Carrera 118b # 52-101, Hacienda",
+    );
+    assert.deepEqual(outcome.kind === "found" && outcome.location, { lat: 3.3509, lng: -76.5069 });
+  });
+
+  it("«…, Cali, Valle» no se manda con la ciudad dos veces", () => {
+    assert.equal(buildGeocodeQuery("Carrera 96 # 47-31, Cali, Valle"), "Carrera 96 # 47-31, Cali, Valle del Cauca");
+  });
+});
+
+describe("interpretPlaces: lugares con nombre que Geocoding no ubica (pruebas del 2/12)", () => {
+  const RESTAURANT = { lat: 3.3737, lng: -76.519 };
+  const place = (name: string, lat: number, lng: number, address = "Cali, Valle del Cauca") => ({ displayName: { text: name }, formattedAddress: address, location: { latitude: lat, longitude: lng } });
+
+  it("un solo lugar con ese nombre: ese, con su nombre para mostrarlo", () => {
+    const outcome = interpretPlaces({ places: [place("Clínica Los Robles", 3.3727, -76.5256, "Cra. 98 #18-49, Comuna 17, Cali")] }, "Clínica Los Robles, entrada de urgencias", RESTAURANT);
+    assert.deepEqual(outcome, { kind: "found", location: { lat: 3.3727, lng: -76.5256 }, byName: true, place: "Clínica Los Robles, Cra. 98 #18-49" });
+  });
+
+  it("varios con el mismo nombre en sitios distintos: el más cercano al restaurante, marcado para confirmar", () => {
+    const outcome = interpretPlaces(
+      {
+        places: [
+          place("Conjunto Los Almendros", 3.4857, -76.511, "Cl. 56 Nte. #2HN-89, Cali"),
+          place("Conjunto Residencial Los Almendros", 3.3716, -76.5147, "Cra 9 #8-76, Comuna 17, Cali"),
+          place("Conjunto residencial Los Almendros - Manzana B", 3.4296, -76.5292, "Colseguros, Cali"),
+        ],
+      },
+      "Unidad Los Almendros",
+      RESTAURANT,
+    );
+    assert.equal(outcome.kind, "found");
+    assert.deepEqual(outcome.kind === "found" && [outcome.location, outcome.guessed, outcome.byName], [{ lat: 3.3716, lng: -76.5147 }, true, true]);
+  });
+
+  it("varios con el mismo nombre y ninguno cerca del restaurante: no elige (central)", () => {
+    const outcome = interpretPlaces({ places: [place("Conjunto Los Almendros", 3.4857, -76.511), place("Conjunto Los Almendros", 3.4296, -76.5292)] }, "Unidad Los Almendros", RESTAURANT);
+    assert.deepEqual(outcome, { kind: "not_found" });
+  });
+
+  it("gana el que más palabras comparte, no el de nombre más corto", () => {
+    const outcome = interpretPlaces(
+      { places: [place("Centro Comercial Alfaguara", 3.2597, -76.5588, "Jamundí, Valle del Cauca"), place("Parcelación Campestre Océano Verde", 3.2483, -76.5845, "Via Chipaya, Jamundí, Valle del Cauca")] },
+      "Km 3.5 Av Chipaya, Parcelación Océano Verde, Alfaguara, Jamundí",
+      RESTAURANT,
+    );
+    assert.deepEqual(outcome.kind === "found" && outcome.location, { lat: 3.2483, lng: -76.5845 });
+  });
+
+  it("un lugar cuyo nombre no está en lo escrito no vale", () => {
+    const outcome = interpretPlaces({ places: [place("Corporación Universitaria Autónoma de Nariño", 3.4217, -76.546)] }, "Universidad Autónoma, en portería 3", RESTAURANT);
+    assert.deepEqual(outcome, { kind: "not_found" });
+  });
+});
+
+describe("resolveGeocode: Places va antes de las otras formas del nombre", () => {
+  it("«Unidad Los Almendros» que Geocoding no ubica se busca en Places, y no se prueba «Los Almendros» suelto", async () => {
+    const asked: string[] = [];
+    const places: string[] = [];
+    const response: GooglePlacesResponse = { places: [{ displayName: { text: "Conjunto Residencial Los Almendros" }, formattedAddress: "Cra 9 #8-76, Cali", location: { latitude: 3.3716, longitude: -76.5147 } }] };
+    const resolution = await resolveGeocode(
+      "Unidad Los Almendros",
+      async (address) => {
+        asked.push(address);
+        return { kind: "response", data: { status: "ZERO_RESULTS", results: [] } };
+      },
+      { near: { lat: 3.3737, lng: -76.519 }, places: async (address) => (places.push(address), { kind: "response", data: response }) },
+    );
+    assert.deepEqual(asked, ["Unidad Los Almendros"], "no llega a la variante «Los Almendros»");
+    assert.deepEqual(places, ["Unidad Los Almendros"]);
+    assert.deepEqual(resolution.outcome.kind === "found" && resolution.outcome.location, { lat: 3.3716, lng: -76.5147 });
+  });
+
+  it("si Places no responde, siguen las variantes de siempre", async () => {
+    const asked: string[] = [];
+    await resolveGeocode(
+      "Unidad Los Almendros",
+      async (address) => {
+        asked.push(address);
+        return { kind: "response", data: { status: "ZERO_RESULTS", results: [] } };
+      },
+      { places: async () => ({ kind: "disabled" }) },
+    );
+    assert.ok(asked.length > 1, "probó las variantes");
+  });
+});
+
+describe("buildGeocodeQuery: «C1» por «Cl» en una foto escrita a mano (2/12)", () => {
+  it("al comienzo y antes de un número, es la calle", () => {
+    assert.equal(buildGeocodeQuery("C1 15 # 20-30"), "Calle 15 # 20-30, Cali, Valle del Cauca");
+  });
+  it("en otro lugar (una torre C1) no se toca", () => {
+    assert.equal(buildGeocodeQuery("Conjunto Los Pinos Torre C1"), "Conjunto Los Pinos Torre C1, Cali, Valle del Cauca");
   });
 });

@@ -160,7 +160,7 @@ describe("engine.ts: asignación automática (Postgres)", { skip: integrationSki
     });
 
     describe("por qué un pedido sigue esperando (queda anotado para la central)", () => {
-      it("faltan datos: sin hora de listo, sin ubicación de recogida o de entrega; no se le pregunta al engine", async () => {
+      it("faltan datos: sin hora de listo o sin ubicación de recogida; no se le pregunta al engine", async () => {
         const w = await world({ courier: liveCourier() });
         const noReady = await pendingTrip(w, { readyAt: null });
         const noPickup = await pendingTrip(w, { pickupLocation: null });
@@ -169,7 +169,7 @@ describe("engine.ts: asignación automática (Postgres)", { skip: integrationSki
         assert.equal(engineCalls.length, 0);
         assert.equal((await evaluationOf(noReady.id)).reason, "Faltan datos: hora de listo");
         assert.equal((await evaluationOf(noPickup.id)).reason, "Faltan datos: ubicación del restaurante");
-        assert.equal((await evaluationOf(noBoth.id)).reason, "Faltan datos: ubicación de la entrega, hora de listo");
+        assert.equal((await evaluationOf(noBoth.id)).reason, "Faltan datos: hora de listo", "sin punto de entrega no falta nada: se asigna igual");
         for (const t of [noReady, noPickup, noBoth]) assert.equal((await evaluationOf(t.id)).status, "waiting");
       });
 

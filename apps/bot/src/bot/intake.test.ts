@@ -7,6 +7,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 
+import { TAKEOVER_REASON, emptyDelivery, emptyDraft, type OrderDraft } from "@dispatch/shared";
 import { db, schema, setBusinessPaused, saveFareRanges, setServiceHours } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
@@ -158,6 +159,42 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
     });
   });
 
+  describe("domiciliario quitado de la flota", () => {
+    it("si escribe no es un restaurante nuevo: se le dice que ya no está en la flota y su chat pasa a la central", async () => {
+      const removed = await createCourier({ name: "Lauri Gómez", active: false, status: "offline" });
+      const started = Date.now();
+      await intake.handleIncoming(text(removed.phone, "hola"));
+      assert.ok(Date.now() - started < 2_000, "no espera ni llama a OpenAI");
+      assert.equal(modelCalls.length, 0);
+      assert.equal(sentTo(removed.phone).length, 1);
+      assert.match(sentTo(removed.phone)[0].text, /^Hola Lauri 👋 Ya no estás en la flota/);
+      const conv = await conversationByPhone(removed.phone);
+      assert.equal(conv.botPaused, true);
+      assert.match(conv.escalationReason ?? "", /^Quitado de la flota: Lauri Gómez pide volver/);
+
+      // Si vuelve a escribir, el bot se mantiene callado: ya lo tiene la central.
+      await intake.handleIncoming(text(removed.phone, "¿hola?"));
+      assert.equal(sentTo(removed.phone).length, 1);
+    });
+
+    it("si ese número ahora es un restaurante registrado, se le atiende como restaurante", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      await createCourier({ name: "Antes Domi", phone: restaurant.phone!, active: false, status: "offline" });
+      await intake.handleIncoming(text(restaurant.phone!, "Calle 10 # 5-20"));
+      assert.equal(modelCalls.length, 1, "pasa por el flujo del restaurante");
+      assert.equal((await conversationByPhone(restaurant.phone!)).botPaused, false);
+    });
+
+    it("si la central lo volvió a agregar, es domiciliario otra vez", async () => {
+      const w = await world();
+      await createCourier({ name: "Ficha vieja", phone: w.courier.phone, active: false, status: "offline" });
+      const { trip } = await assignedTrip(w);
+      await intake.handleIncoming(text(w.courier.phone, "ya recogí"));
+      assert.ok((await getAssignment(trip.id)).pickedUpAt);
+      assert.equal((await conversationByPhone(w.courier.phone)).botPaused, false);
+    });
+  });
+
   describe("pausa general de la agencia", () => {
     it("el bot no le responde a nadie: queda el mensaje en el chat y nada más", async () => {
       const w = await world();
@@ -239,6 +276,175 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       const conversation = await conversationByPhone(phone);
       const stored = await messagesOf(conversation.id);
       assert.equal(conversation.processedThroughMessageId, stored.filter((m) => m.role === "restaurant").at(-1)?.id, "quedó procesado hasta el último");
+    });
+
+    it("lo que escribió con la central al frente no se cuela en el siguiente turno (el pedido nuevo no queda como de ayer)", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Encargo" });
+      await intake.handleIncoming(text(phone, "gracias"));
+      const paused = await conversationByPhone(phone);
+      assert.equal(paused.processedThroughMessageId, (await messagesOf(paused.id)).at(-1)?.id, "quedó atendido aunque el bot no respondió");
+
+      // La central termina y el chat vuelve al bot; al otro día llega un pedido.
+      await db.update(schema.conversations).set({ botPaused: false, escalationReason: null }).where(eq(schema.conversations.id, paused.id));
+      await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"], "el «gracias» viejo no entra");
+      const draft = (await conversationByPhone(phone)).draft as { actualizadoEn?: string } | null;
+      assert.ok(draft?.actualizadoEn && Date.now() - Date.parse(draft.actualizadoEn) < 60_000, "el borrador lleva la hora de hoy");
+    });
+
+    it("lo que escribe mientras la central revisa una dirección del bot sí es para el bot: entra en el siguiente turno", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = { ...emptyDraft(), consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" } };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección", draft: consulta });
+      await intake.handleIncoming(text(phone, "y otro a la Calle 20 # 3-10"));
+      assert.equal((await conversationByPhone(phone)).processedThroughMessageId, null, "queda pendiente");
+
+      // La central responde y el chat vuelve al bot; el restaurante sigue.
+      await db.update(schema.conversations).set({ botPaused: false, escalationReason: null, draft: null }).where(eq(schema.conversations.phone, phone));
+      await intake.handleIncoming(text(phone, "Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["y otro a la Calle 20 # 3-10\nMarta Ríos 3001234567"]);
+    });
+
+    it("mientras la central revisa una dirección, al restaurante se le dice una sola vez que se sigue esperando", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date(Date.now() - 3 * 60_000).toISOString(), motivo: "direccion" },
+      };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta });
+      await intake.handleIncoming(text(phone, "Hola aún nada?"));
+      await intake.handleIncoming(text(phone, "hola?"));
+      await intake.handleIncoming(text(phone, "gracias"));
+      assert.equal(sentTo(phone).length, 1, "un solo aviso");
+      assert.match(plain(sentTo(phone)[0].text), /^Sigo esperando que la central me confirme «Callejón Los Robles 103» 🙏/);
+      assert.equal(modelCalls.length, 0);
+    });
+
+    it("con la consulta recién abierta (el mensaje llegó en la misma ráfaga), no se repite el aviso en el mismo segundo", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" },
+      };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta });
+      await intake.handleIncoming(text(phone, "5 minutos"));
+      assert.equal(sentTo(phone).length, 0);
+    });
+
+    it("el 29/11 de punta a punta: «¿aún nada?», la central interviene y devuelve el chat, y el pedido no se olvida", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const reason = "Consulta de dirección: «Callejón Los Robles 103» no aparece en el mapa.";
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        origenRestaurante: "Pizza Nona",
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103", detalleDireccion: "T3", nombreCliente: "Marta Ríos" }],
+        consultaAsesor: { entregas: [0], desde: new Date(Date.now() - 10 * 60_000).toISOString(), motivo: "direccion", razon: reason },
+      };
+      const [row] = await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: reason, draft: consulta }).returning();
+
+      // «Es en valle del lili» y, nueve minutos después, «Hola aún nada?»: un solo aviso de que se sigue esperando.
+      await intake.handleIncoming(text(phone, "Es en valle del lili"));
+      await intake.handleIncoming(text(phone, "Hola aún nada?"));
+      assert.equal(sentTo(phone).length, 1);
+      assert.match(plain(sentTo(phone)[0].text), /^Sigo esperando que la central me confirme «Callejón Los Robles 103 · T3»/);
+
+      // La central toca «Intervenir» (el bot calla) y devuelve el chat: queda otra vez esperando su respuesta, con el pedido.
+      await db.update(schema.conversations).set({ escalationReason: TAKEOVER_REASON }).where(eq(schema.conversations.id, row.id));
+      await intake.handleIncoming(text(phone, "Hola buenas noches"));
+      await db.update(schema.conversations).set({ escalationReason: reason }).where(eq(schema.conversations.id, row.id));
+      await intake.handleIncoming(text(phone, "Hola buenas noches"));
+      assert.equal(sentTo(phone).length, 1, "ni «¿Para dónde necesitas el servicio hoy?» ni otro aviso");
+      assert.equal(modelCalls.length, 0);
+      const after = (await conversationByPhone(phone)).draft as OrderDraft;
+      assert.equal(after.entregas[0].direccionEntrega, "Callejón Los Robles 103", "el pedido sigue ahí");
+      assert.ok(after.consultaAsesor, "y la consulta sigue abierta");
+
+      // La central responde: el bot sigue con ese pedido, sin que el restaurante repita la dirección.
+      const advisor = await import("./advisor");
+      assert.ok((await advisor.answerAdvisorQuery(row.id, [{ indice: 0, valida: true, precio: 5_000 }])).ok);
+      assert.match(plain(sentTo(phone).at(-1)!.text), /La central confirmó la dirección ✅/);
+      assert.equal((await conversationByPhone(phone)).botPaused, false);
+    });
+
+    it("«Ya no va ese domicilio» mientras la central revisa: se retira la consulta y el chat queda libre (3/12)", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date(Date.now() - 3 * 60_000).toISOString(), motivo: "direccion" },
+      };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta });
+      await intake.handleIncoming(text(phone, "Ya no va ese domicilio, gracias"));
+      assert.equal(plain(sentTo(phone)[0].text), "Listo, no pido nada 👍 Cuando necesites un domi, aquí estoy.");
+      const row = await conversationByPhone(phone);
+      assert.deepEqual([row.botPaused, row.escalationReason, row.draft], [false, null, null]);
+    });
+
+    it("cuando la central responde, lo que llegó mientras revisaba se atiende de una vez (3/12)", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date(Date.now() - 3 * 60_000).toISOString(), motivo: "direccion" },
+      };
+      const [row] = await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta }).returning();
+      await intake.handleIncoming(text(phone, "y otro a la Calle 20 # 3-10, Luis 3009998877"));
+      assert.equal(modelCalls.length, 0, "en cola mientras la central revisa");
+
+      const advisor = await import("./advisor");
+      const result = await advisor.answerAdvisorQuery(row.id, [{ indice: 0, valida: false }]);
+      assert.ok(result.ok && result.rejected);
+      await intake.resumePending(row.id, { onlyNews: true });
+      assert.deepEqual(modelCalls, ["y otro a la Calle 20 # 3-10, Luis 3009998877"], "el pedido de la cola entra sin que vuelva a escribir");
+    });
+
+    it("si la central no encontró la dirección y en la cola solo hay un «hola», no se responde otra vez", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = {
+        ...emptyDraft(),
+        entregas: [{ ...emptyDelivery(), direccionEntrega: "Callejón Los Robles 103" }],
+        consultaAsesor: { entregas: [0], desde: new Date(Date.now() - 3 * 60_000).toISOString(), motivo: "direccion", avisado: true },
+      };
+      const [row] = await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta }).returning();
+      await intake.handleIncoming(text(phone, "hola"));
+      const advisor = await import("./advisor");
+      await advisor.answerAdvisorQuery(row.id, [{ indice: 0, valida: false }]);
+      const before = sentTo(phone).length;
+      await intake.resumePending(row.id, { onlyNews: true });
+      assert.equal(modelCalls.length, 0);
+      assert.equal(sentTo(phone).length, before);
+    });
+
+    it("si la central intervino, el bot no le dice nada al restaurante aunque haya una consulta abierta", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const consulta: OrderDraft = { ...emptyDraft(), consultaAsesor: { entregas: [0], desde: new Date().toISOString(), motivo: "direccion" } };
+      await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: TAKEOVER_REASON, draft: consulta });
+      await intake.handleIncoming(text(phone, "Hola aún nada?"));
+      assert.equal(sentTo(phone).length, 0);
+    });
+
+    it("un mensaje viejo que quedó sin responder no entra en el turno de hoy", { timeout: 20_000 }, async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      const [conversation] = await db.insert(schema.conversations).values({ phone }).returning();
+      const yesterday = new Date(Date.now() - 20 * 60 * 60_000);
+      await db.insert(schema.messages).values({ conversationId: conversation.id, role: "restaurant", text: "Carrera 80 # 12-30", createdAt: yesterday, incoming: { kind: "text", text: "Carrera 80 # 12-30", replyTo: null } });
+      await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567"));
+      assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"]);
+      const after = await conversationByPhone(phone);
+      assert.equal(after.processedThroughMessageId, (await messagesOf(after.id)).filter((m) => m.role === "restaurant").at(-1)?.id);
     });
 
     it("un número no registrado recibe un único aviso y pasa a la central sin gastar OpenAI", async () => {

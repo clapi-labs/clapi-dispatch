@@ -40,6 +40,13 @@ export type BotConfig = {
   pickupLateMinutes: number;
   /** Minutos después de «Recogí» sin marcar la entrega: alerta. */
   deliveryAlertMinutes: number;
+  /** Un pedido confirmado sin moto: alerta al celular de la central a estos
+   *  minutos de creado, y nunca antes de estos minutos previos a que la comida
+   *  esté lista (`unassignedAlertAt`). La respuesta de estado usa la misma hora. */
+  unassignedAlertMinutes: number;
+  /** Minutos sin que la central responda una consulta del bot (una dirección
+   *  que el mapa no ubica, una entrega cerca del borde): segunda alerta, roja. */
+  advisorAlertMinutes: number;
   /** Minutos devolviendo un pedido no entregado sin «Devolví el pedido»: alerta. */
   returnAlertMinutes: number;
   /** Minutos con un datáfono afuera desde que se entregó el pedido: alerta al
@@ -69,6 +76,8 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   readyLeadMinutes: 10,
   pickupLateMinutes: 10,
   deliveryAlertMinutes: 30,
+  unassignedAlertMinutes: 5,
+  advisorAlertMinutes: 5,
   returnAlertMinutes: 20,
   datafonoAlertMinutes: DEFAULT_DATAFONO_ALERT_MINUTES,
   closingDebtMinutes: DEFAULT_CLOSING_DEBT_MINUTES,
@@ -97,6 +106,8 @@ export async function getBotConfig(): Promise<BotConfig> {
     readyLeadMinutes: positive(saved.readyLeadMinutes) ?? DEFAULT_BOT_CONFIG.readyLeadMinutes,
     pickupLateMinutes: positive(saved.pickupLateMinutes) ?? DEFAULT_BOT_CONFIG.pickupLateMinutes,
     deliveryAlertMinutes: positive(saved.deliveryAlertMinutes) ?? DEFAULT_BOT_CONFIG.deliveryAlertMinutes,
+    unassignedAlertMinutes: positive(saved.unassignedAlertMinutes) ?? DEFAULT_BOT_CONFIG.unassignedAlertMinutes,
+    advisorAlertMinutes: positive(saved.advisorAlertMinutes) ?? DEFAULT_BOT_CONFIG.advisorAlertMinutes,
     returnAlertMinutes: positive(saved.returnAlertMinutes) ?? DEFAULT_BOT_CONFIG.returnAlertMinutes,
     datafonoAlertMinutes: positive(saved.datafonoAlertMinutes) ?? DEFAULT_BOT_CONFIG.datafonoAlertMinutes,
     closingDebtMinutes: positive(saved.closingDebtMinutes) ?? DEFAULT_BOT_CONFIG.closingDebtMinutes,

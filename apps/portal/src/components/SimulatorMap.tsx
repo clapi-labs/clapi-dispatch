@@ -110,6 +110,8 @@ const EXCLUSION: Record<string, string> = {
   ocupada_sin_multipedido: "ocupada",
   capacidad: "cupo lleno",
   retraso: "retrasaría otro pedido",
+  desvio: "mucho desvío",
+  comida_espera: "la comida esperaría",
 };
 
 const STATUS_COLOR: Record<SimCourier["status"], string> = {

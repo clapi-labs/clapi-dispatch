@@ -1,4 +1,4 @@
-import { notifyAssigned, notifyCourierGpsConfig, notifyDebtNudge, notifyDelivered, notifyUnassigned } from "@/bot/notify";
+import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyDuesCleared, notifyErrandCreated, notifyUnassigned } from "@/bot/notify";
 
 import { isInternal } from "../auth";
 
@@ -10,6 +10,13 @@ export const dynamic = "force-dynamic";
  * del motorizado) y le pide al bot que avise por WhatsApp.
  * - `debtNudge`: «Mandar ya» de un pendiente de regreso.
  * - `courierGps`: «Enviar por WhatsApp» los datos de Traccar Client (#53).
+ * - `errandCreated`: la central creó encargos desde Conversaciones; se le
+ *   confirma a cada restaurante con su código.
+ * - `removedCourier`: la central lo quitó de la flota; se le avisa.
+ * - `cancelled`: la central canceló viajes; se le avisa a la moto que lo
+ *   llevaba y, si la central lo dejó marcado, al restaurante.
+ * - `duesCleared`: la central marcó «Pagó» en Finanzas; si la moto quedó al
+ *   día y está desconectada, se le dice que ya puede escribir «hola».
  */
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response("Unauthorized", { status: 401 });
@@ -18,16 +25,24 @@ export async function POST(request: Request) {
     assigned = [],
     delivered = [],
     unassigned = [],
+    errandCreated = [],
+    cancelled = [],
     debtNudge,
     courierGps,
     gpsUrl,
+    removedCourier,
+    duesCleared,
   } = (await request.json()) as {
     assigned?: number[];
     delivered?: number[];
     unassigned?: { tripId: number; courierId: number }[];
+    errandCreated?: number[];
+    cancelled?: { tripId: number; courierId: number | null; notifyRestaurant?: boolean }[];
     debtNudge?: number;
     courierGps?: number;
     gpsUrl?: string;
+    removedCourier?: number;
+    duesCleared?: number;
   };
 
   if (typeof debtNudge === "number") {
@@ -42,6 +57,18 @@ export async function POST(request: Request) {
     return Response.json({ ok: false, reason: sent.reason }, { status });
   }
 
+  if (typeof removedCourier === "number") {
+    await notifyCourierRemoved(removedCourier);
+    return Response.json({ ok: true });
+  }
+
+  if (typeof duesCleared === "number") {
+    await notifyDuesCleared(duesCleared);
+    return Response.json({ ok: true });
+  }
+
+  for (const id of errandCreated) await notifyErrandCreated(id);
+  for (const { tripId, courierId, notifyRestaurant } of cancelled) await notifyCancelled(tripId, courierId, { toRestaurant: notifyRestaurant !== false });
   for (const { tripId, courierId } of unassigned) await notifyUnassigned(tripId, courierId);
   for (const id of delivered) await notifyDelivered(id);
   for (const id of assigned) await notifyAssigned(id);

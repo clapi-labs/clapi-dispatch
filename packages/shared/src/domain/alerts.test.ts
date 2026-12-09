@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  unassignedAlertAt,
   ALERT_FRESH_MS,
   chatHelpMessage,
   datafonoLateMessage,
@@ -19,6 +20,8 @@ import {
   testMessage,
   tripBlockage,
 } from "./alerts";
+import { errandReason } from "./errand";
+import { removedCourierReason } from "./fleet-removal";
 
 const AT = new Date("2026-11-10T19:30:00Z");
 
@@ -38,6 +41,28 @@ describe("chatHelpMessage", () => {
     assert.equal(m.url, "/conversaciones#tel=573001112233");
     assert.equal(m.tag, "chat-12");
     assert.equal(m.at, AT.getTime());
+  });
+
+  it("un encargo se anuncia como encargo, con lo que pidió el restaurante", () => {
+    const m = chatHelpMessage({
+      id: 21,
+      phone: "573001112233",
+      name: "Pizzería La Esquina",
+      reason: errandReason("necesito que me compren un queso tajado en la salsamentaria"),
+      lastText: "necesito que me compren un queso tajado en la salsamentaria",
+      at: AT,
+    });
+    assert.equal(m.title, "🛍️ Encargo · Pizzería La Esquina");
+    assert.equal(m.severity, "attention");
+    assert.equal(m.body, "«necesito que me compren un queso tajado en la salsamentaria»");
+    assert.equal(m.url, "/conversaciones#tel=573001112233");
+  });
+
+  it("un domiciliario que la central quitó de la flota y escribió se anuncia como que quiere volver", () => {
+    const m = chatHelpMessage({ id: 22, phone: "573001112233", name: "Lauri", reason: removedCourierReason("Lauri Gómez"), lastText: "hola", at: AT });
+    assert.equal(m.title, "🛵 Quiere volver a la flota · Lauri");
+    assert.equal(m.severity, "attention");
+    assert.match(m.body, /^Lauri Gómez pide volver\. Si lo agregas de nuevo en Flota/);
   });
 
   it("sin nombre usa el teléfono, y sin razón el último mensaje", () => {
@@ -209,5 +234,19 @@ describe("datafonoLateMessage", () => {
   it("sin pedido, sin código", () => {
     const m = datafonoLateMessage({ id: 8, courierName: "Carlos", restaurant: "Donde Lucho", tripCode: null, minutes: 5, at: AT });
     assert.equal(m.body, "Carlos lo tiene hace más de 5 min.");
+  });
+});
+
+describe("unassignedAlertAt: desde cuándo un pedido sin moto es un problema", () => {
+  const at = (iso: string) => new Date(`2026-11-29T${iso}:00-05:00`);
+  it("comida para dentro de 15 min: 5 min antes de que esté lista", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: at("22:24") }, 5), at("22:19"));
+  });
+  it("comida lista ya, o sin hora de listo: 5 min después de crearlo", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: at("22:10") }, 5), at("22:14"));
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: null }, 5), at("22:14"));
+  });
+  it("comida para dentro de una hora: no suena hasta 5 min antes", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("21:00"), readyAt: at("22:00") }, 5), at("21:55"));
   });
 });

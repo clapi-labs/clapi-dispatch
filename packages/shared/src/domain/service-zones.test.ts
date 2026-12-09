@@ -79,12 +79,12 @@ describe("serviceVerdictAt", () => {
     assert.deepEqual(v.kind === "dentro" && v.zones.map((z) => z.name), ["El Ingenio", "Ciudad Jardín"]);
   });
 
-  it("fuera pero a menos de 300 m del borde: cerca, con la zona y la distancia", () => {
-    const v = serviceVerdictAt({ lat: 3.36 - metersLat(200), lng: -76.53 }, ZONES);
+  it("fuera pero a menos de 100 m del borde: cerca, con la zona y la distancia", () => {
+    const v = serviceVerdictAt({ lat: 3.36 - metersLat(60), lng: -76.53 }, ZONES);
     assert.equal(v.kind, "cerca");
     if (v.kind !== "cerca") return;
     assert.equal(v.zone.name, "Ciudad Jardín");
-    assert.ok(Math.abs(v.distanceM - 200) < 3, `distancia ${v.distanceM}`);
+    assert.ok(Math.abs(v.distanceM - 60) < 3, `distancia ${v.distanceM}`);
   });
 
   it("fuera y lejos de toda zona: no hay servicio, y dice cuál es la más cercana", () => {
@@ -95,10 +95,10 @@ describe("serviceVerdictAt", () => {
     assert.ok(v.distanceM > 6_000);
   });
 
-  it("el límite de 300 m: 290 m es cerca, 310 m es lejos", () => {
-    assert.equal(NEAR_ZONE_M, 300);
-    assert.equal(serviceVerdictAt({ lat: 3.36 - metersLat(290), lng: -76.53 }, ZONES).kind, "cerca");
-    assert.equal(serviceVerdictAt({ lat: 3.36 - metersLat(310), lng: -76.53 }, ZONES).kind, "fuera");
+  it("el límite de 100 m: 90 m es cerca, 110 m es lejos", () => {
+    assert.equal(NEAR_ZONE_M, 100);
+    assert.equal(serviceVerdictAt({ lat: 3.36 - metersLat(90), lng: -76.53 }, ZONES).kind, "cerca");
+    assert.equal(serviceVerdictAt({ lat: 3.36 - metersLat(110), lng: -76.53 }, ZONES).kind, "fuera");
   });
 
   it("en el hueco de una zona cóncava, cerca del borde, es cerca y no dentro", () => {
@@ -117,9 +117,9 @@ describe("serviceVerdictAt", () => {
         { lat: 3.409, lng: -76.5 },
       ],
     };
-    const v = serviceVerdictAt({ lat: 3.406, lng: -76.4955 }, [u]);
+    const v = serviceVerdictAt({ lat: 3.406, lng: -76.4949 }, [u]);
     assert.equal(v.kind, "cerca");
-    assert.ok(v.kind === "cerca" && v.distanceM < 120);
+    assert.ok(v.kind === "cerca" && v.distanceM < 50);
   });
 
   it("no depende del orden de las zonas", () => {

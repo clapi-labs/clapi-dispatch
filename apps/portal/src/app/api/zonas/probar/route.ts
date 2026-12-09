@@ -1,4 +1,4 @@
-import { NEAR_ZONE_M, serviceVerdictAt } from "@dispatch/shared";
+import { NEAR_ZONE_M, hasZoneHours, serviceVerdictAt, zoneOpen } from "@dispatch/shared";
 import { db, listServiceZones, quoteByDistance, schema, type Quote } from "@dispatch/shared/db";
 import { eq } from "drizzle-orm";
 
@@ -25,7 +25,7 @@ const REASONS: Record<string, string> = {
  *
  * Con `restaurantId`, también la cotización real desde ese restaurante
  * (`quoteByDistance` vía el bot, la misma de un pedido): km, precio de la tabla, ajuste de la
- * zona y total. Fuera de las zonas o del mapa de calles no hay precio: el bot
+ * zona, la regla de precio si manda, y total. Fuera de las zonas o del mapa de calles no hay precio: el bot
  * no lo toma. No crea pedidos ni manda mensajes.
  */
 export async function POST(request: Request) {
@@ -33,6 +33,7 @@ export async function POST(request: Request) {
 
   let pickup: { lat: number; lng: number } | null = null;
   let restaurantName: string | null = null;
+  let restaurantId: number | null = null;
   if (body.restaurantId != null && body.restaurantId !== "") {
     const id = Number(body.restaurantId);
     const [restaurant] = Number.isInteger(id) ? await db.select().from(schema.restaurants).where(eq(schema.restaurants.id, id)).limit(1) : [];
@@ -40,6 +41,7 @@ export async function POST(request: Request) {
     if (!restaurant.knownPickupLocation) return Response.json({ error: "Ese restaurante no tiene ubicación de recogida: ubícalo en Restaurantes." }, { status: 400 });
     pickup = restaurant.knownPickupLocation;
     restaurantName = restaurant.name;
+    restaurantId = restaurant.id;
   }
 
   let point: { lat: number; lng: number };
@@ -67,9 +69,9 @@ export async function POST(request: Request) {
   if (pickup && verdict.kind !== "fuera") {
     // Los km salen igual que en un pedido real (Google Routes): la llave solo
     // la tiene el bot. Si no responde, se mide aquí con OSRM (sin Google).
-    const viaBot = await askBot<Quote>("/api/internal/quote", { pickup, point });
+    const viaBot = await askBot<Quote>("/api/internal/quote", { pickup, point, restaurantId });
     if (!viaBot.ok) console.warn(`[portal] el bot no cotizó (${viaBot.reason}): se mide con OSRM local`);
-    const q = viaBot.ok ? viaBot.data : await quoteByDistance(pickup, point, { zones });
+    const q = viaBot.ok ? viaBot.data : await quoteByDistance(pickup, point, { zones, restaurantId });
     quote = {
       restaurant: restaurantName,
       pickup,
@@ -79,11 +81,16 @@ export async function POST(request: Request) {
       table: q.breakdown?.table ?? null,
       adjustment: q.breakdown?.adjustment ?? 0,
       zone: q.breakdown?.zone ?? null,
+      rule: q.breakdown?.rule ?? null,
       total: q.price,
     };
   }
+  // El horario que manda ahí (la zona más pequeña con horario) y si a esta hora se toma.
+  const ruling = verdict.kind === "dentro" ? verdict.zones.find((z) => hasZoneHours(z)) : undefined;
+  const hours = ruling && hasZoneHours(ruling) ? { zone: ruling.name, opensAt: ruling.opensAt, closesAt: ruling.closesAt, openNow: zoneOpen(new Date(), ruling) } : null;
   return Response.json({
     quote,
+    hours,
     point,
     neighborhood,
     nearM: NEAR_ZONE_M,

@@ -1,9 +1,11 @@
-import { ESCALATION_MESSAGE } from "@dispatch/shared";
-import { and, asc, eq, gt, isNull, lte, max } from "drizzle-orm";
+import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
-import { db, findRestaurantByPhone, getBusinessState, schema } from "@dispatch/shared/db";
+import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
 
-import { findCourier, handleCourier } from "@/bot/courier";
+import { remindWaitingForCentral, withdrawAdvisorQuery } from "@/bot/advisor";
+import { findCourier, findRemovedCourier, handleCourier } from "@/bot/courier";
+import { isBareThanks } from "@/bot/greeting";
 import { say } from "@/bot/messaging";
 import { parseCourierButton } from "@/bot/notify";
 import { handleRestaurant } from "@/bot/order";
@@ -24,7 +26,8 @@ import type { IncomingMessage } from "@/services/whatsapp/types";
  *   Se espera un momento antes de responder, como haría una persona.
  *
  * Cualquier otro número no pide: recibe un único aviso y el chat pasa a la
- * central (`holdUnknownNumber`).
+ * central (`holdUnknownNumber`). Si es de un domiciliario que la central quitó
+ * de la flota, el aviso y el motivo lo dicen (`holdRemovedCourier`).
  */
 
 /** Por qué el chat de un número no registrado está en la central. */
@@ -41,12 +44,25 @@ export const UNKNOWN_NUMBER_REASON = "Número no registrado: agrégalo en Restau
  * vez, solo uno envía el aviso.
  */
 async function holdUnknownNumber(conversationId: number, phone: string) {
+  await holdForCentral(conversationId, phone, UNKNOWN_NUMBER_REASON, ESCALATION_MESSAGE);
+}
+
+/**
+ * Un domiciliario que la central quitó de la flota y vuelve a escribir: no es
+ * un restaurante nuevo ni un número desconocido. Se le dice que ya no está en
+ * la flota y su chat pasa a la central, que decide si lo agrega de nuevo.
+ */
+async function holdRemovedCourier(conversationId: number, phone: string, name: string) {
+  await holdForCentral(conversationId, phone, removedCourierReason(name), removedCourierHoldText(name));
+}
+
+async function holdForCentral(conversationId: number, phone: string, reason: string, text: string) {
   const [claimed] = await db
     .update(schema.conversations)
-    .set({ botPaused: true, escalationReason: UNKNOWN_NUMBER_REASON, draft: null, failedAttempts: 0 })
+    .set({ botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 })
     .where(and(eq(schema.conversations.id, conversationId), eq(schema.conversations.botPaused, false)))
     .returning({ id: schema.conversations.id });
-  if (claimed) await say(conversationId, phone, ESCALATION_MESSAGE);
+  if (claimed) await say(conversationId, phone, text);
 }
 
 /**
@@ -97,6 +113,7 @@ function content(message: IncomingMessage): schema.IncomingPayload {
 }
 
 export async function handleIncoming(incoming: IncomingMessage) {
+  const receivedAt = new Date();
   // El motorizado va primero: sus botones tienen que funcionar
   // siempre, aunque la central haya tomado su chat. Solo leído: casi nunca
   // se le responde, y un «escribiendo…» sin respuesta confunde.
@@ -117,23 +134,67 @@ export async function handleIncoming(incoming: IncomingMessage) {
     media,
   });
 
+  // Con la central al frente del chat nadie interpreta el mensaje: para medir
+  // su costo se deduce de qué pedido habla (docs/METRICAS-Y-COSTOS.md). Un
+  // «gracias» suelto no es de ninguno.
+  const said = message.kind === "text" ? message.text : null;
+  const centralLed = conversation.botPaused && !(said && isBareThanks(said)) ? { infer: { text: said, replyTo: message.replyTo } } : {};
+
   // Pausa general: el bot no le responde a nadie. Solo sigue funcionando
   // lo que marca el motorizado con sus botones, para cerrar lo que ya está en la calle.
   if ((await getBusinessState()).paused) {
-    const delivering = message.kind === "button" && parseCourierButton(message.buttonId) !== null;
-    if (!(courier && delivering)) return;
+    const parsedButton = message.kind === "button" ? parseCourierButton(message.buttonId) : null;
+    const delivering = parsedButton !== null && parsedButton.kind !== "onboarding";
+    if (!(courier && delivering)) {
+      if (!courier) await markHandled(conversation.id, messageId);
+      return;
+    }
   }
   if (courier) {
     await markRead(message.waMessageId);
-    return handleCourier(courier, conversation, message);
+    return meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, () =>
+      handleCourier(courier, conversation, message),
+    );
   }
 
   // Con un asesor al frente, el bot no contesta nada: escuchar y callar.
-  // Tampoco marca leído: eso le toca al asesor.
-  if (conversation.botPaused) return;
+  // Tampoco marca leído: eso le toca al asesor. El mensaje queda atendido: al
+  // volver al bot no se cuela en el siguiente turno. Si el bot solo espera que
+  // la central le responda una consulta (una dirección, la cobertura), lo que
+  // escriba el restaurante es para el bot: queda pendiente y entra en el
+  // siguiente turno («y otro a la Calle 5» mientras se revisa la primera).
+  if (conversation.botPaused) {
+    if (!normalizeDraft(conversation.draft).consultaAsesor) {
+      await meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, () =>
+        markHandled(conversation.id, messageId),
+      );
+      return;
+    }
+    // Espera la respuesta de la central a una consulta del bot: una vez se le
+    // dice al restaurante que se sigue esperando. Si la central intervino, ya
+    // está hablando con él: el bot no se mete.
+    const intervened = conversation.escalationReason === TAKEOVER_REASON;
+    await meterTurn({ conversationId: conversation.id, startedAt: receivedAt, inbound: [message.waMessageId], ...centralLed }, async () => {
+      if (!intervened && (await findRestaurantByPhone(message.phone))) {
+        // «Ya no va», «mejor no»: desiste del pedido que la central revisa. Se
+        // retira la consulta y el chat queda libre para el siguiente pedido (2/12:
+        // la central seguía revisando una dirección que el restaurante ya no quería).
+        if (said && looksLikeDropDraft(said) && (await withdrawAdvisorQuery(conversation.id))) {
+          await markHandled(conversation.id, messageId);
+          await say(conversation.id, message.phone, DRAFT_DROPPED_TEXT);
+          return;
+        }
+        await remindWaitingForCentral(conversation.id, message.phone, said);
+      }
+    });
+    return;
+  }
 
   if (!(await findRestaurantByPhone(message.phone))) {
-    await holdUnknownNumber(conversation.id, message.phone);
+    const removed = await findRemovedCourier(message.phone);
+    if (removed) await holdRemovedCourier(conversation.id, message.phone, removed.name);
+    else await holdUnknownNumber(conversation.id, message.phone);
+    await markHandled(conversation.id, messageId);
     return;
   }
 
@@ -150,7 +211,7 @@ export async function handleIncoming(incoming: IncomingMessage) {
   await sleep(REPLY_DELAY_MS * (1 - TYPING_AT));
   if (!(await isLatest(conversation.id, messageId))) return;
 
-  const pending = await claimPending(conversation, messageId);
+  const pending = recentOnly(await claimPending(conversation, messageId));
   for (const turn of mergeTurns(pending, message, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
     // Se relee en cada turno: el anterior pudo cambiar el borrador o pausar el bot.
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversation.id));
@@ -158,6 +219,34 @@ export async function handleIncoming(incoming: IncomingMessage) {
     const restaurant = await findRestaurantByPhone(message.phone);
     await handleRestaurant({ conversation: fresh, message: turn, restaurant });
   }
+}
+
+/**
+ * Lo que el bot no va a responder (la central está al frente del chat, la
+ * agencia está en pausa, el número no es de un restaurante) queda atendido
+ * igual: si no, al volver al bot se juntaría con el siguiente mensaje del
+ * restaurante, horas después, con la hora del viejo (y el pedido nuevo
+ * quedaría como de ayer).
+ */
+async function markHandled(conversationId: number, messageId: number) {
+  await db
+    .update(schema.conversations)
+    .set({ processedThroughMessageId: sql`greatest(coalesce(${schema.conversations.processedThroughMessageId}, 0), ${messageId})` })
+    .where(eq(schema.conversations.id, conversationId));
+}
+
+/** Cuánto antes del último mensaje puede estar otro del mismo turno. Una
+ *  ráfaga dura segundos; lo que quedó pendiente de antes no es de este turno. */
+export const MAX_TURN_SPAN_MS = 15 * 60_000;
+
+/** Solo los mensajes de esta ráfaga: los que quedaron sin responder de antes
+ *  (de un chat que tuvo la central, o de antes de este arreglo) se descartan. */
+function recentOnly<R extends { createdAt: Date }>(rows: R[]): R[] {
+  const last = rows.at(-1);
+  if (!last) return rows;
+  const recent = rows.filter((r) => last.createdAt.getTime() - r.createdAt.getTime() <= MAX_TURN_SPAN_MS);
+  if (recent.length < rows.length) console.warn(`[bot] ${rows.length - recent.length} mensajes viejos sin responder no entran en el turno`);
+  return recent;
 }
 
 /** ¿Sigue siendo el último mensaje del restaurante en esta conversación? */
@@ -202,4 +291,47 @@ async function claimPending(conversation: Conversation, throughId: number) {
       ),
     )
     .orderBy(asc(schema.messages.id));
+}
+
+/** Lo que trae un pedido nuevo o lo cambia: una foto, un pin, una dirección o un «ya no va». */
+function bringsNews(rows: { text: string; incoming: schema.IncomingPayload | null }[]): boolean {
+  return rows.some((r) => {
+    const p = r.incoming ?? { kind: "text" as const, text: r.text };
+    if (p.kind === "image" || p.kind === "location") return true;
+    if (p.kind !== "text") return false;
+    return looksLikeDropDraft(p.text) || (/\d/.test(p.text) && /#|\b(?:calle|cl|cll|carrera|cra|cr|kr|av|avenida|diagonal|transversal|conjunto|unidad|torre)\b/i.test(p.text));
+  });
+}
+
+/**
+ * La central respondió una consulta y el chat volvió al bot: lo que el
+ * restaurante escribió mientras esperaba (otra foto, «ya no va») se atiende de
+ * una vez, sin esperar a que vuelva a escribir (3/12: los pedidos de la cola
+ * quedaban quietos). Si la central dijo que no encuentra la dirección, solo si
+ * lo pendiente trae algo nuevo: un «hola» o «20 minutos» no necesita otra respuesta.
+ */
+export async function resumePending(conversationId: number, { onlyNews = false } = {}) {
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  if (!conversation || conversation.botPaused) return;
+  const [row] = await db
+    .select({ last: max(schema.messages.id) })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant")));
+  const last = row?.last;
+  if (!last || (conversation.processedThroughMessageId ?? 0) >= last) return;
+  if (onlyNews) {
+    const waiting = await db
+      .select({ text: schema.messages.text, incoming: schema.messages.incoming })
+      .from(schema.messages)
+      .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), gt(schema.messages.id, conversation.processedThroughMessageId ?? 0)));
+    if (!bringsNews(waiting)) return;
+  }
+  const pending = recentOnly(await claimPending(conversation, last));
+  const sender = { phone: conversation.phone, profileName: conversation.displayName };
+  for (const turn of mergeTurns(pending, sender, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
+    const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+    if (!fresh || fresh.botPaused) return;
+    const restaurant = await findRestaurantByPhone(conversation.phone);
+    await handleRestaurant({ conversation: fresh, message: turn, restaurant });
+  }
 }

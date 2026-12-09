@@ -8,6 +8,7 @@ import {
   missingFields,
   priceQuestionPlace,
   rescuePriceQuestion,
+  saysNotAUnit,
   separateDoor,
   splitDoor,
   DEFAULT_REQUIRED_FIELDS,
@@ -250,5 +251,28 @@ describe("preguntar el precio a un conjunto por su nombre no es confuso", () => 
     assert.deepEqual(confusing.entregas, []);
     const angry = rescuePriceQuestion("no me han mandado la moto a la unidad reserva campestre", [], true);
     assert.equal(angry.confused, true);
+  });
+});
+
+describe("torre y apto por el punto (zona de unidades o pedidos anteriores)", () => {
+  const house = { ...emptyDelivery(), direccionEntrega: "Cra 50 # 10-20", nombreCliente: "Ana", telefonoCliente: "3001234567", listoEnMinutos: 5 };
+
+  it("una dirección que parece de casa los pide si el punto es de unidades, y no si dijeron que es una casa", () => {
+    assert.deepEqual(missingFields(house, DEFAULT_REQUIRED_FIELDS), []);
+    assert.deepEqual(missingFields({ ...house, pideUnidad: "zona" }, DEFAULT_REQUIRED_FIELDS), ["detalleDireccion"]);
+    assert.deepEqual(missingFields({ ...house, pideUnidad: "historial" }, DEFAULT_REQUIRED_FIELDS), ["detalleDireccion"]);
+    assert.deepEqual(missingFields({ ...house, pideUnidad: "zona", noEsUnidad: true }, DEFAULT_REQUIRED_FIELDS), []);
+  });
+
+  it("otra dirección olvida lo que se sabía del punto anterior", () => {
+    const known: DeliveryDraft = { ...house, pideUnidad: "zona", noEsUnidad: true };
+    const [next] = mergeTripFields({ etapa: "recibiendo", origenRestaurante: null, entregas: [known] }, { origenRestaurante: null, entregas: [{ ...emptyDelivery(), direccionEntrega: "Cra 60 # 30-40" }] }).entregas;
+    assert.equal(next.pideUnidad, null);
+    assert.equal(next.noEsUnidad, false);
+  });
+
+  it("«es una casa», «no es unidad»: dicen que no es una unidad; «casa 14» o «es en la unidad», no", () => {
+    for (const t of ["es una casa", "no es unidad", "no es en un conjunto", "nono es casa sola", "no tiene torre ni apto", "no es apartamento"]) assert.equal(saysNotAUnit(t), true, t);
+    for (const t of ["casa 14", "es en la unidad Las Palmas", "torre 2 apto 301", "la casa de la esquina", null]) assert.equal(saysNotAUnit(t), false, String(t));
   });
 });

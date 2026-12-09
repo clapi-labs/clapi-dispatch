@@ -1,3 +1,4 @@
+import { PIN_ADDRESS } from "@dispatch/shared";
 import type { schema } from "@dispatch/shared/db";
 
 import type { IncomingMessage, TurnButton, TurnPin } from "@/services/whatsapp/types";
@@ -16,9 +17,11 @@ type Sender = Pick<IncomingMessage, "phone" | "profileName">;
  * La única excepción es el botón para elegir de qué pedido habla
  * (`separateButton`): responde a otra pregunta, así que parte el turno.
  *
- * El turno conserva el wamid y la hora del primer mensaje, que es el que se
- * cita en los avisos y desde el que se cuenta el tiempo de preparación.
- * Un turno de un solo mensaje queda tal cual llegó.
+ * El turno conserva el wamid y la hora del primer mensaje, desde el que se
+ * cuenta el tiempo de preparación. Lo que se cita es el mensaje con los datos
+ * (`dataMessageId`): la foto del ticket o el texto con la dirección, no el
+ * «hola, un domi porfa» que llegó antes. Un turno de un solo mensaje queda tal
+ * cual llegó.
  */
 export function mergeTurns(rows: Row[], from: Sender, separateButton: (buttonId: string) => boolean): IncomingMessage[] {
   const turns: IncomingMessage[] = [];
@@ -42,7 +45,7 @@ export function mergeTurns(rows: Row[], from: Sender, separateButton: (buttonId:
 
 /** La dirección con que se guarda la entrega de un pin. */
 export function pinAddress(pin: Pick<TurnPin, "label">) {
-  return pin.label ?? "Ubicación enviada por WhatsApp";
+  return pin.label ?? PIN_ADDRESS;
 }
 
 /** Cómo lee el modelo un pin que llegó en medio del texto. */
@@ -54,11 +57,16 @@ function payloadOf(row: Row): schema.IncomingPayload {
   return row.incoming ?? { kind: "text", text: row.text };
 }
 
+const idOf = (row: Row) => row.waMessageId ?? `msg-${row.id}`;
+
+/** Un texto con datos del pedido (una dirección, un teléfono), no un saludo. */
+const carriesData = (text: string) => /\d/.test(text) && text.trim().length >= 8;
+
 function base(row: Row, from: Sender) {
   return {
     phone: from.phone,
     profileName: from.profileName,
-    waMessageId: row.waMessageId ?? `msg-${row.id}`,
+    waMessageId: idOf(row),
     timestamp: row.createdAt,
     replyTo: payloadOf(row).replyTo ?? null,
   };
@@ -71,7 +79,7 @@ function single(row: Row, from: Sender): IncomingMessage {
     case "text":
       return { ...head, kind: "text", text: payload.text };
     case "image":
-      return { ...head, kind: "text", text: payload.caption ?? "", images: [payload.mediaId] };
+      return { ...head, kind: "text", text: payload.caption ?? "", images: [payload.mediaId], imageMessageIds: [head.waMessageId] };
     case "location":
       return { ...head, kind: "location", lat: payload.lat, lng: payload.lng, label: payload.label };
     case "button":
@@ -84,6 +92,8 @@ function single(row: Row, from: Sender): IncomingMessage {
 function combined(rows: Row[], from: Sender): IncomingMessage {
   const texts: string[] = [];
   const images: string[] = [];
+  const imageMessageIds: string[] = [];
+  let dataText: string | null = null;
   const pins: TurnPin[] = [];
   const buttons: TurnButton[] = [];
   let unsupported = false;
@@ -94,9 +104,11 @@ function combined(rows: Row[], from: Sender): IncomingMessage {
     switch (payload.kind) {
       case "text":
         if (payload.text.trim()) texts.push(payload.text);
+        if (!dataText && carriesData(payload.text)) dataText = idOf(row);
         break;
       case "image":
         images.push(payload.mediaId);
+        imageMessageIds.push(idOf(row));
         if (payload.caption?.trim()) texts.push(payload.caption);
         break;
       case "location": {
@@ -116,10 +128,12 @@ function combined(rows: Row[], from: Sender): IncomingMessage {
   }
   return {
     ...base(rows[0], from),
+    turnMessageIds: rows.map(idOf),
     replyTo,
     kind: "text",
     text: texts.join("\n"),
-    ...(images.length ? { images } : {}),
+    ...(images.length ? { images, imageMessageIds } : {}),
+    dataMessageId: imageMessageIds[0] ?? dataText ?? idOf(rows[0]),
     ...(pins.length ? { pins } : {}),
     ...(buttons.length ? { buttons } : {}),
     ...(unsupported ? { unsupported } : {}),

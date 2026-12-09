@@ -1,10 +1,10 @@
 import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 
-import { db, schema } from "@dispatch/shared/db";
-import { estimateEtaMinutes, haversineKm } from "@dispatch/shared";
+import { db, getBotConfig, schema } from "@dispatch/shared/db";
+import { MAX_PICKUP_MIN, estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
-import type { Conversation } from "@/db/queries/conversation";
+import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import type { Trip } from "@/db/queries/trips";
 
 /**
@@ -27,6 +27,8 @@ type Row = {
   courierName: string | null;
   deliveredAt: Date | null;
   deliveryPlace: "customer" | "gate" | null;
+  assignment: typeof schema.assignments.$inferSelect | null;
+  courier: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null;
 };
 
 async function load(conversationId: number, tripId: number | null): Promise<Row[]> {
@@ -37,9 +39,12 @@ async function load(conversationId: number, tripId: number | null): Promise<Row[
       courierName: schema.assignments.courierName,
       deliveredAt: schema.assignments.deliveredAt,
       deliveryPlace: schema.assignments.deliveryPlace,
+      assignment: schema.assignments,
+      courier: { lat: schema.couriers.lat, lng: schema.couriers.lng, locationUpdatedAt: schema.couriers.locationUpdatedAt },
     })
     .from(schema.trips)
     .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .leftJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
     .where(
       and(
         eq(schema.trips.conversationId, conversationId),
@@ -64,6 +69,11 @@ const STANDARD_MAX_MIN = 15;
 /** Sin moto libre, cuánto se estima que tarda la primera en desocuparse y
  *  llegar. Es un tranquilizador, no una promesa exacta. */
 const BUSY_FLEET_MIN = 20;
+
+/** Sin moto todavía: con la comida lista en al menos esto, se promete «para
+ *  cuando esté lista» (es lo que busca el engine); con menos, el tiempo de
+ *  siempre («10 - 15 minutos»). */
+const NO_COURIER_READY_MIN = 10;
 
 /** Las calles reales son más largas que la línea recta. */
 const ROAD_FACTOR = 1.4;
@@ -107,11 +117,22 @@ export function estimatePickup(opts: {
   readyAt: Date | null;
   pickup: Point | null;
   courier?: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null;
+  /** Todavía no hay moto: el engine la manda para que llegue cuando la comida
+   *  esté lista (o la asigna la central). Esperar es a propósito, no una
+   *  demora: no hay moto que medir, así que no se inventa una razón ni se
+   *  piden disculpas. */
+  noCourierYet?: boolean;
   now?: Date;
 }): PickupEstimate {
   const now = opts.now ?? new Date();
   const margin = trafficMargin(now);
   const readyIn = opts.readyAt ? Math.max(0, Math.ceil((opts.readyAt.getTime() - now.getTime()) / 60_000)) : 0;
+
+  if (opts.noCourierYet) {
+    // La comida tarda lo suficiente para que la moto llegue a tiempo: «para cuando esté lista».
+    if (readyIn >= NO_COURIER_READY_MIN) return { minutes: readyIn, reason: "food" };
+    return { minutes: STANDARD_MAX_MIN, reason: "standard" };
+  }
 
   let travel: number;
   let slow: PickupEstimate["reason"];
@@ -158,28 +179,139 @@ export const COURIER_CONTACT_NOTE = "Si necesitas algo del domiciliario, escríb
  * eficiencia del despacho no es suya. Solo el nombre del domiciliario,
  * nunca su número.
  */
-export function confirmedText(code: string, estimate: PickupEstimate, courierName?: string | null, fee?: string): string {
+export function confirmedText(code: string, estimate: PickupEstimate | null, courierName?: string | null, fee?: string, { unlocated = false } = {}): string {
   const price = fee ? ` · ${fee}` : "";
-  const who = courierName ? `Va ${courierName}. ` : "";
-  return `✅ Servicio motorizado confirmado para el pedido ${code}${price}.\n\n🛵 ${who}${pickupEtaText(estimate)}\n\n${COURIER_CONTACT_NOTE}`;
+  // Sin estimado: el tiempo ya se le dijo antes de confirmar (#160) y no se repite.
+  const who = courierName ? `Va ${courierName}.${estimate ? " " : ""}` : estimate ? "" : "Te aviso quién va apenas se asigne.";
+  const eta = estimate ? pickupEtaText(estimate) : "";
+  const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
+  return `Listo, servicio confirmado ✅\nPedido ${code}${price}\n\n🛵 ${who}${eta}${note}\n\n${COURIER_CONTACT_NOTE}`;
 }
+
+/** Desde aquí se le dice al restaurante que hay mucha demanda, junto con el tiempo. */
+const BUSY_PROMISE_MIN = 25;
+
+/** El tiempo antes de confirmar (#160): en condicional, todavía no hay servicio. */
+export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>): string {
+  if (p.food) return `🕒 El domiciliario estaría ahí para cuando la comida esté lista (en ${p.minutes} min).`;
+  if (p.minutes <= 10) return "🕒 El domiciliario estaría ahí en máximo 10 minutos.";
+  if (p.minutes <= STANDARD_MAX_MIN) return `🕒 El domiciliario estaría ahí en ${PICKUP_WINDOW}.`;
+  const busy = p.minutes >= BUSY_PROMISE_MIN ? " Tenemos mucha demanda en este momento." : "";
+  return `🕒 El domiciliario estaría ahí en unos ${p.minutes} minutos.${busy}`;
+}
+
+/** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
+export function fullText(retryMin: number): string {
+  return `En este momento tenemos mucha demanda 🙏 Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
+}
+
+/** El tiempo empeoró entre la cotización y el «sí»: se le muestra antes de confirmar. */
+export const PROMISE_CHANGED_INTRO = "⚠️ El tiempo cambió mientras confirmabas.";
+
+/** La entrega no tiene punto en el mapa (la central aprobó la dirección escrita). */
+export const UNLOCATED_RESTAURANT_NOTE = "📍 Esa dirección no aparece en el mapa: el domiciliario va con la dirección tal cual la escribiste.";
 
 /** La moto se asignó después de confirmar: solo quién va. */
 export function courierAssignedText(code: string, courierName: string): string {
   return `🛵 Pedido ${code}: va ${courierName}.`;
 }
 
+/** La fase del viaje vista desde el restaurante (domain/phase.ts). */
+function phaseOf(row: Row): TripPhase {
+  const a = row.assignment;
+  return tripPhase({ status: row.trip.status, ...(a ?? {}), deliveryPlace: a?.deliveryPlace ?? null });
+}
+
+/** La posición de la moto, si es reciente: sin ella no se estima nada. */
+function courierAt(row: Row, now: Date): Point | null {
+  const c = row.courier;
+  if (!c || c.lat == null || c.lng == null || !c.locationUpdatedAt || now.getTime() - c.locationUpdatedAt.getTime() >= FRESH_LOCATION_MS) return null;
+  return { lat: c.lat, lng: c.lng };
+}
+
+/** «unos 10 minutos» hasta un punto, desde la moto; null sin posición o sin destino. */
+function minutesTo(row: Row, target: Point | null | undefined, now: Date): number | null {
+  const from = courierAt(row, now);
+  if (!from || !target) return null;
+  return Math.max(5, Math.ceil((estimateEtaMinutes(haversineKm(from, target) * ROAD_FACTOR) + trafficMargin(now)) / 5) * 5);
+}
+
+/**
+ * En qué va un pedido con moto, dicho al restaurante: si ya va para allá (y
+ * en cuánto llega), si ya está ahí, si ya lo recogió y va donde el cliente, o
+ * si el cliente no contesta. Solo el nombre del domiciliario.
+ */
+function onTheWayText(row: Row, where: string, courier: string, now = new Date()): string {
+  const { trip } = row;
+  const phase = phaseOf(row);
+  if (phase === "unread" || phase === "read" || phase === "going") {
+    const eta = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, courier: row.courier ?? null, now });
+    const lead = phase === "going" ? `${courier} va en camino a recogerlo` : `${courier} ya tiene el pedido y va para allá`;
+    return `🛵 ${trip.code}${where}: ${lead}. Estará ahí en unos ${eta.minutes} minutos.`;
+  }
+  if (phase === "at_pickup") return `📍 ${trip.code}${where}: ${courier} ya está en el restaurante.`;
+  if (phase === "carrying") {
+    const eta = minutesTo(row, trip.deliveryLocation, now);
+    return `📦 ${trip.code}${where}: ${courier} ya lo recogió y va camino al cliente${eta ? `. Llega en unos ${eta} minutos` : ""}.`;
+  }
+  if (phase === "at_delivery") return `📍 ${trip.code}${where}: ${courier} ya llegó donde el cliente.`;
+  if (phase === "waiting_customer") return `⏰ ${trip.code}${where}: ${courier} está donde el cliente, pero el cliente no contesta. Si hablas con él y te dice que ya sale, escríbeme y le aviso a ${courier}.`;
+  if (phase === "undelivered") return `↩️ ${trip.code}${where}: el cliente no contestó y ${courier} lo está devolviendo al restaurante.`;
+  return `🛵 ${trip.code}${where}: va ${courier}.`;
+}
+
+/**
+ * «El domiciliario aún no llega», «ya se demoró mucho», «hace rato pedí»: un
+ * reclamo por la demora, no solo una pregunta. Se responde con el estado y,
+ * si la moto todavía no ha recogido, pasa a la central para que la llame.
+ */
+const DELAY_COMPLAINT =
+  /\b(?:no (?:ha )?llega(?:do)?|aun no llega|todavia no llega|no (?:ha )?venido|no viene|no vienen|no ha recogido|no lo han recogido|no han venido|no ha ido|no (?:ha )?pasado|no aparece|ya se demoro|se demoro mucho|se ha demorado|se esta demorando mucho|esta muy demorad[oa]|demorad[oa]sim[oa]|tarda(?:ndo)? mucho|se demora mucho|lleva(?:mos)? mucho|hace rato|mucho tiempo|que paso con (?:el )?(?:domi|domiciliario|moto|motorizado|pedido)|demora (?:el|la) (?:domi|domiciliario|moto|motorizado|servicio|[a-z] ?\d{1,4})|^y (?:el|la) (?:domi|domiciliario|moto|motorizado)|donde (?:esta|va|viene) (?:el|la) (?:domi|domiciliario|moto|motorizado))\b/;
+
+export function looksLikeDelayComplaint(raw: string | null | undefined): boolean {
+  if (!raw?.trim()) return false;
+  const text = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ");
+  return DELAY_COMPLAINT.test(text.trim());
+}
+
+/** El motivo del chat que pasa a la central por un reclamo de demora. */
+export function delayComplaintReason(codes: string[]): string {
+  return `Reclama demora: el domiciliario ${codes.length === 1 ? `del ${codes[0]}` : `de ${codes.join(", ")}`} no ha llegado. Llámalo y confírmale al restaurante.`;
+}
+
+export const DELAY_COMPLAINT_ACK = "Ya le aviso a la central para que lo llame y te confirmamos 🙏";
+
+/** Pregunta por un pedido que ya debería tener moto y no la tiene. */
+export function unassignedReason(codes: string[]): string {
+  return `Pregunta por ${codes.length === 1 ? `el ${codes[0]}` : codes.join(", ")}: sigue sin domiciliario. Asígnalo en Viajes y confírmale al restaurante.`;
+}
+
+export const UNASSIGNED_ACK = "Ya le aviso a la central para que te asigne el domiciliario y te confirmamos 🙏";
+
 /** Una línea por pedido: dónde va y quién lo lleva (solo el nombre). */
 function describe(row: Row, withAddress: boolean) {
   const { trip } = row;
   const where = withAddress ? ` (${trip.deliveryAddress})` : "";
   const courier = row.courierName ?? "un domiciliario";
+  // Un encargo lo coordina la central: no hay tiempo de recogida que prometer.
+  if (trip.kind === "errand") {
+    if (trip.status === "pending") return `🛍️ Encargo ${trip.code}: registrado, la central lo está coordinando.`;
+    if (trip.status === "assigned" || trip.status === "en_route") return `🛍️ Encargo ${trip.code}: va ${courier}.\n\n${COURIER_CONTACT_NOTE}`;
+    if (trip.status === "delivered") return `🛍️ Encargo ${trip.code}: entregado${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}`;
+    return `❌ Encargo ${trip.code}: cancelado.`;
+  }
   switch (trip.status) {
     case "pending":
-      return `✅ ${trip.code}${where}: confirmado, el domiciliario estará ahí en ${PICKUP_WINDOW}.`;
+      // Sin moto todavía: no se promete un tiempo que nadie va a cumplir.
+      return `✅ ${trip.code}${where}: confirmado, ya estamos buscando el domiciliario 🛵`;
     case "assigned":
     case "en_route":
-      return `✅ Servicio motorizado confirmado para el pedido ${trip.code}${where}: va ${courier}.\n\n${COURIER_CONTACT_NOTE}`;
+      return onTheWayText(row, where, courier);
     case "delivered":
       // Sin punto final: la hora ya termina en "p. m.".
       return `✅ ${trip.code}${where}: ${row.deliveryPlace === "gate" ? "quedó en portería" : "entregado"}${row.deliveredAt ? ` a las ${time(row.deliveredAt)}` : ""}`;
@@ -188,7 +320,7 @@ function describe(row: Row, withAddress: boolean) {
   }
 }
 
-export async function answerStatus(conversation: Conversation, phone: string, quoted: Trip | null) {
+export async function answerStatus(conversation: Conversation, phone: string, quoted: Trip | null, opts: { complaint?: boolean } = {}) {
   const rows = await load(conversation.id, quoted?.id ?? null);
 
   if (!rows.length) {
@@ -196,8 +328,25 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
     return;
   }
 
+  // Un reclamo por demora de un pedido que la moto todavía no ha recogido (o
+  // que sigue sin moto): además del estado, la central lo revisa.
+  const late = opts.complaint ? rows.filter((r) => r.trip.status === "pending" || ((r.trip.status === "assigned" || r.trip.status === "en_route") && (isBeforePickup(phaseOf(r)) || phaseOf(r) === "at_pickup"))) : [];
+  // Sin reclamo, igual: un pedido que ya debería tener moto (la misma hora de
+  // la alerta al celular) y no la tiene pasa a la central.
+  const { unassignedAlertMinutes } = await getBotConfig();
+  const now = Date.now();
+  const overdue = opts.complaint
+    ? []
+    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt(r.trip, unassignedAlertMinutes).getTime() <= now);
+  const ack = late.length ? DELAY_COMPLAINT_ACK : overdue.length ? UNASSIGNED_ACK : null;
+  if (late.length) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: delayComplaintReason(late.map((r) => r.trip.code)), failedAttempts: 0 });
+  } else if (overdue.length) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: unassignedReason(overdue.map((r) => r.trip.code)), failedAttempts: 0 });
+  }
+
   if (rows.length === 1) {
-    await say(conversation.id, phone, describe(rows[0], false), { replyTo: rows[0].trip.sourceWaMessageId, tripId: rows[0].trip.id });
+    await say(conversation.id, phone, [describe(rows[0], false), ack].filter(Boolean).join("\n\n"), { replyTo: rows[0].trip.sourceWaMessageId, tripId: rows[0].trip.id });
     return;
   }
 
@@ -209,4 +358,5 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
     const quote = row.trip.sourceWaMessageId;
     await say(conversation.id, phone, describe(row, !quote || sharedSource(row)), { replyTo: quote, tripId: row.trip.id });
   }
+  if (ack) await say(conversation.id, phone, ack);
 }

@@ -3,11 +3,11 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, schema } from "@dispatch/shared/db";
+import { db, schema, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { addDays, bogotaDate, weekRange } from "@/lib/week";
-import { assignedTrip,createCourier, installMocks, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
+import { assignedTrip, botCalls, createCourier, installMocks, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
 
 /**
  * El arqueo (`GET /api/settlement`): el cierre del día desde los viajes
@@ -18,11 +18,13 @@ import { assignedTrip,createCourier, installMocks, resetMocks, restoreMocks, set
 
 type Settlement = typeof import("./route");
 let route: Settlement;
+let paid: typeof import("./paid/route");
 
 before(async () => {
   if (integrationSkip) return;
   await installMocks();
   route = await import("./route");
+  paid = await import("./paid/route");
 });
 
 beforeEach(async () => {
@@ -62,7 +64,7 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
   });
 
   it("sin viajes entregados hoy: todo en cero", async () => {
-    assert.deepEqual(await settle(), { total: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] });
+    assert.deepEqual(await settle(), { total: 0, surchargeTotal: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] });
   });
 
   describe("solo cuentan los viajes entregados hoy, hora de Colombia", () => {
@@ -164,6 +166,63 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
       assert.equal((await get("?semana=ayer")).status, 400);
       assert.equal((await get("?dia=2026-02-30")).status, 400);
       assert.equal((await get(`?semana=${monday.start}&dia=${addDays(monday.start, 7)}`)).status, 400);
+    });
+  });
+
+  describe("cuadre semanal: «Pagó» por moto en la vista de la semana", () => {
+    const get = (query: string) => route.GET(new Request(`http://portal.test/api/settlement${query}`));
+    type Dues = { courierId: number; courierName: string; dues?: { status: string; paidAt: string | null } };
+    const lastWeek = () => weekRange(addDays(bogotaDate(Date.now()), -7));
+    const countFrom = (desde: string) => db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde } });
+
+    it("la semana ya terminada trae el cuadre de cada moto (no el de los admin), y «Pagó» lo marca y avisa al bot", async () => {
+      const week = lastWeek();
+      await countFrom(week.start);
+      const pedro = await createCourier({ name: "Pedro", status: "available" });
+      const admin = await createCourier({ name: "Admin", status: "available", isAdmin: true });
+      await delivered(pedro.id, 6_000, new Date(week.days[2].from.getTime() + 3600_000));
+      await delivered(admin.id, 5_000, new Date(week.days[2].from.getTime() + 3600_000));
+
+      const before = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
+      const status = Object.fromEntries(before.couriers.map((c) => [c.courierName, c.dues?.status ?? null]));
+      assert.ok(status.Pedro === "pending" || status.Pedro === "overdue", `Pedro debe la semana pasada (${status.Pedro})`);
+      assert.equal(status.Admin, null, "el admin no cuadra");
+      // En la vista de un día no sale.
+      const day = (await (await get(`?semana=${week.start}&dia=${week.days[2].date}`)).json()) as { couriers: Dues[] };
+      assert.ok(day.couriers.every((c) => c.dues === undefined));
+
+      const res = await paid.POST(request("POST", "/api/settlement/paid", { body: { courierId: pedro.id, semana: week.days[4].date, paid: true } }));
+      assert.equal(res.status, 200);
+      assert.deepEqual(botCalls.map((c) => c.body), [{ duesCleared: pedro.id }]);
+      const after = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
+      const row = after.couriers.find((c) => c.courierName === "Pedro");
+      assert.equal(row?.dues?.status, "paid");
+      assert.ok(row?.dues?.paidAt);
+
+      // Quitarlo no le avisa nada.
+      await paid.POST(request("POST", "/api/settlement/paid", { body: { courierId: pedro.id, semana: week.start, paid: false } }));
+      assert.equal(botCalls.length, 1);
+      const undone = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
+      assert.notEqual(undone.couriers.find((c) => c.courierName === "Pedro")?.dues?.status, "paid");
+    });
+
+    it("la semana en curso sale abierta, y las de antes de que contara el cuadre no traen nada", async () => {
+      const courier = await createCourier({ name: "Pedro", status: "available" });
+      const thisWeek = weekRange(bogotaDate(Date.now()));
+      await countFrom(thisWeek.start);
+      await delivered(courier.id, 6_000, new Date(thisWeek.from.getTime() + 60_000));
+      await delivered(courier.id, 6_000, new Date(thisWeek.from.getTime() - 3600_000));
+      const now = (await (await get(`?semana=${thisWeek.start}`)).json()) as { couriers: Dues[] };
+      assert.equal(now.couriers[0].dues?.status, "open");
+      const before = (await (await get(`?semana=${addDays(thisWeek.start, -7)}`)).json()) as { couriers: Dues[] };
+      assert.equal(before.couriers[0].dues, undefined);
+    });
+
+    it("un cuerpo inválido: 400", async () => {
+      const post = (body: unknown) => paid.POST(request("POST", "/api/settlement/paid", { body }));
+      assert.equal((await post({ courierId: 1, semana: "ayer", paid: true })).status, 400);
+      assert.equal((await post({ semana: "2026-12-01", paid: true })).status, 400);
+      assert.equal((await post({ courierId: 1, semana: "2026-12-01", paid: "si" })).status, 400);
     });
   });
 

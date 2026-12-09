@@ -69,5 +69,19 @@ function normalizeOne(message: WaMessage, profileName: string | null): IncomingM
     return { ...base, kind: "button", buttonId: reply.id, title: reply.title };
   }
 
+  // Un contacto compartido es el cliente: su nombre y su teléfono, como si los
+  // hubiera escrito («Por ahora leo mensajes de texto» no servía, 3/12).
+  if (message.type === "contacts" && "contacts" in message && Array.isArray(message.contacts)) {
+    const text = message.contacts
+      .map((c) => {
+        const name = c.name?.formatted_name?.trim() || [c.name?.first_name, c.name?.last_name].filter(Boolean).join(" ").trim();
+        const phone = c.phones?.find((p) => p.phone || p.wa_id);
+        return [name, phone?.phone ?? phone?.wa_id].filter(Boolean).join("\n");
+      })
+      .filter(Boolean)
+      .join("\n\n");
+    if (text) return { ...base, kind: "text", text };
+  }
+
   return { ...base, kind: "unsupported", type: message.type };
 }

@@ -1,6 +1,7 @@
 import { asc, eq } from "drizzle-orm";
 
 import { validateFareAdjustment } from "../domain/fare";
+import { validateZoneHours } from "../domain/service-hours";
 import { db } from "./client";
 import { serviceZones, serviceZoneVersions } from "./schema";
 
@@ -17,6 +18,13 @@ export type ServiceZoneInput = {
   barrioCode: string | null;
   /** Pesos que se suman al precio de la tabla por km (negativo: se restan). */
   fareAdjustment: number;
+  /** El horario de la zona ("HH:MM"), las dos o ninguna. Sin las llaves (un
+   *  portal viejo), se deja el que tenía. */
+  opensAt?: string | null;
+  closesAt?: string | null;
+  /** Zona de puras unidades: el bot pide siempre torre y apartamento. Sin la
+   *  llave, se deja como estaba. */
+  onlyUnits?: boolean;
 };
 
 export const MAX_ZONE_VERTICES = 500;
@@ -35,9 +43,9 @@ export function validateRing(input: unknown): ServiceZoneInput["ring"] | null {
   return ring;
 }
 
-/** Lo que manda el mapa, validado: un nombre, el contorno y el ajuste de precio. */
+/** Lo que manda el mapa, validado: un nombre, el contorno, el ajuste de precio y el horario. */
 export function validateServiceZone(input: unknown): { zone: ServiceZoneInput } | { error: string } {
-  const raw = (input ?? {}) as { name?: unknown; ring?: unknown; barrioCode?: unknown; fareAdjustment?: unknown };
+  const raw = (input ?? {}) as { name?: unknown; ring?: unknown; barrioCode?: unknown; fareAdjustment?: unknown; opensAt?: unknown; closesAt?: unknown; onlyUnits?: unknown };
   const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 120) : "";
   if (!name) return { error: "Falta el nombre" };
   const ring = validateRing(raw.ring);
@@ -45,7 +53,12 @@ export function validateServiceZone(input: unknown): { zone: ServiceZoneInput } 
   const barrioCode = typeof raw.barrioCode === "string" && /^[\w-]{1,20}$/.test(raw.barrioCode) ? raw.barrioCode : null;
   const fareAdjustment = validateFareAdjustment(raw.fareAdjustment);
   if (fareAdjustment === null) return { error: "El ajuste debe ser un número entero de pesos, de −200.000 a 200.000" };
-  return { zone: { name, ring, barrioCode, fareAdjustment } };
+  const zone: ServiceZoneInput = { name, ring, barrioCode, fareAdjustment };
+  if (typeof raw.onlyUnits === "boolean") zone.onlyUnits = raw.onlyUnits;
+  if (!("opensAt" in raw) && !("closesAt" in raw)) return { zone };
+  const hours = validateZoneHours(raw.opensAt, raw.closesAt);
+  if ("error" in hours) return { error: hours.error };
+  return { zone: { ...zone, ...hours } };
 }
 
 export function listServiceZones(): Promise<ServiceZone[]> {
@@ -64,6 +77,9 @@ async function saveVersion(zone: ServiceZone, action: Action, userId: number | n
     ring: zone.ring,
     barrioCode: zone.barrioCode,
     fareAdjustment: zone.fareAdjustment,
+    opensAt: zone.opensAt,
+    closesAt: zone.closesAt,
+    onlyUnits: zone.onlyUnits,
     userId,
   });
 }
@@ -74,7 +90,7 @@ export async function createServiceZone(zone: ServiceZoneInput, userId: number |
   return row;
 }
 
-/** Cambia el nombre, el borde o el ajuste. `null` si la zona ya no existe. */
+/** Cambia el nombre, el borde, el ajuste o el horario. `null` si la zona ya no existe. */
 export async function updateServiceZone(id: number, zone: ServiceZoneInput, userId: number | null = null): Promise<ServiceZone | null> {
   const [row] = await db
     .update(serviceZones)

@@ -1,3 +1,5 @@
+import type { WaPricing } from "@dispatch/shared";
+
 /** Forma del webhook de la Cloud API — solo lo que usamos. Igual que CLAPI. */
 
 export type WaTextMessage = {
@@ -39,6 +41,15 @@ export type WaImageMessage = {
   image: { id: string; mime_type?: string; caption?: string };
 };
 
+/** Un contacto compartido: el restaurante manda la tarjeta de su cliente. */
+export type WaContactsMessage = {
+  id: string;
+  from: string;
+  timestamp: string;
+  type: "contacts";
+  contacts: { name?: { formatted_name?: string; first_name?: string; last_name?: string }; phones?: { phone?: string; wa_id?: string }[] }[];
+};
+
 export type WaOtherMessage = {
   id: string;
   from: string;
@@ -47,7 +58,7 @@ export type WaOtherMessage = {
 };
 
 /** Cuando el restaurante responde citando un mensaje, llega `context.id`. */
-export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaOtherMessage) & {
+export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaContactsMessage | WaOtherMessage) & {
   context?: { id?: string; from?: string };
 };
 
@@ -57,6 +68,10 @@ export type WaStatus = {
   id: string;
   status: "sent" | "delivered" | "read" | "failed";
   recipient_id: string;
+  /** Segundos desde 1970, como texto. */
+  timestamp?: string;
+  /** Si Meta lo cobra y en qué categoría. No todos los acuses lo traen. */
+  pricing?: WaPricing;
   errors?: { code?: number; title?: string }[];
 };
 
@@ -89,13 +104,27 @@ export type IncomingMessage = {
   timestamp: Date;
   /** El wamid del mensaje que citó, si respondió a uno. */
   replyTo?: string | null;
+  /** El wamid de cada mensaje del turno, si son varios. */
+  turnMessageIds?: string[];
 } & (
   /** Un turno: lo que el restaurante mandó seguido, junto (`bot/turns.ts`).
    *  `images`: fotos (ids de Meta); el texto es su pie de foto o lo que se
    *  escribió junto a ellas. `pins` y `buttons`: ubicaciones y botones que
    *  llegaron en el mismo turno. `unsupported`: también mandó algo que no se
-   *  lee (un audio, un sticker). */
-  | { kind: "text"; text: string; images?: string[]; pins?: TurnPin[]; buttons?: TurnButton[]; unsupported?: boolean }
+   *  lee (un audio, un sticker). `imageMessageIds`: el wamid de cada foto, en
+   *  el orden de `images`. `dataMessageId`: el mensaje del turno que trae los
+   *  datos del pedido (la foto, o el texto con la dirección), que es el que se
+   *  cita: al tocar la cita, el restaurante llega al pedido. */
+  | {
+      kind: "text";
+      text: string;
+      images?: string[];
+      imageMessageIds?: string[];
+      dataMessageId?: string;
+      pins?: TurnPin[];
+      buttons?: TurnButton[];
+      unsupported?: boolean;
+    }
   | { kind: "image"; mediaId: string; caption: string | null }
   | { kind: "location"; lat: number; lng: number; label: string | null }
   | { kind: "button"; buttonId: string; title: string }

@@ -1,11 +1,14 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  doublePrecision,
+  date,
   index,
   integer,
   jsonb,
   pgSequence,
   pgTable,
+  primaryKey,
   real,
   serial,
   text,
@@ -17,7 +20,9 @@ import type { Interpretation, OrderDraft, PaymentMethod } from "../domain/extrac
 import type { OfferOutcome } from "../domain/dispatch/types";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
 import type { DemandConfig, DemandLevel, DemandMetrics, DemandSignal } from "../domain/demand";
+import type { AllocationPhase, UsageAudience, UsageKind, UsageSender, UsageSignal } from "../domain/metering";
 import type { ReturnDebtReason } from "../domain/return-debts";
+import type { DayUsage } from "../domain/usage-stats";
 
 /**
  * Esquema de CLAPI Dispatch.
@@ -196,6 +201,11 @@ export const restaurants = pgTable(
 
 export type TripStatus = "pending" | "assigned" | "en_route" | "delivered" | "cancelled";
 
+/** `delivery`: llevar la comida del restaurante a su cliente. `errand`: un
+ *  encargo, comprarle o traerle algo al restaurante (domain/errand.ts). Lo crea
+ *  la central desde la conversación y solo ella lo asigna. */
+export type TripKind = "delivery" | "errand";
+
 /** El contador del código de cada pedido (`B-12`): de 0 (A-00) a 2599 (Z-99)
  *  y vuelve a empezar. Ver `trip-code.ts`. */
 export const tripCodeSeq = pgSequence("trip_code_seq", { startWith: 0, minValue: 0, maxValue: 2599, cycle: true });
@@ -211,6 +221,11 @@ export const trips = pgTable(
     conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
 
     status: text("status").notNull().$type<TripStatus>().default("pending"),
+    /** Un encargo no tiene recogida conocida (la tienda la acuerda la central):
+     *  `pickupAddress` va vacía, la entrega es el mismo restaurante y `notes`
+     *  guarda lo que pidió, tal cual. El engine no lo asigna ni lo cuenta en la
+     *  demanda; la moto que lo lleva queda fuera del engine hasta entregarlo. */
+    kind: text("kind").notNull().$type<TripKind>().default("delivery"),
 
     /** Lo que el restaurante escribió como su propio nombre — no una
      *  dirección. La dirección de recogida (`pickupAddress`) puede quedar
@@ -233,6 +248,12 @@ export const trips = pgTable(
      *  tabla por km más el ajuste de la zona de la entrega, y se congela al
      *  crear el viaje — cambiar la tarifa mañana no reescribe el arqueo de hoy. */
     deliveryFee: integer("delivery_fee").notNull().default(0),
+    /** Recargo por datáfono (docs/INTERVENCION-MANUAL.md, «Ajustes en las
+     *  cuentas»): el restaurante se lo paga a la moto cuando el cliente paga con
+     *  tarjeta. Se fija al entregar, con el valor de ese momento
+     *  (`settings.finance_config`), y suma a lo generado en Finanzas. No se le
+     *  dice al restaurante. */
+    datafonoSurcharge: integer("datafono_surcharge").notNull().default(0),
     /** Los km con que se cotizó, congelados como el precio: el portal muestra
      *  estos. Nulos si el precio lo puso la central sin distancia, o en los
      *  viajes de antes de este dato (ahí se calculan en línea recta × 1,3). */
@@ -247,6 +268,10 @@ export const trips = pgTable(
     fareTablePrice: integer("fare_table_price"),
     fareAdjustment: integer("fare_adjustment"),
     fareZoneName: text("fare_zone_name"),
+    /** La regla de precio que mandó (restaurantes → zonas), si alguna: el
+     *  precio es el de la regla, y la tabla y el ajuste son lo que habría
+     *  salido sin ella. */
+    fareRuleName: text("fare_rule_name"),
     pickupZone: text("pickup_zone"),
     deliveryZone: text("delivery_zone"),
     paymentMethod: text("payment_method").$type<PaymentMethod>(),
@@ -263,6 +288,29 @@ export const trips = pgTable(
      *  "listo en 15" y se guarda la hora, para que el engine sepa cuánto
      *  falta cada vez que evalúa. Nulo en los viajes anteriores a este dato. */
     readyAt: timestamp("ready_at", { withTimezone: true }),
+    /** Lo que se le dijo al restaurante antes de confirmar (#160, #161): en
+     *  cuánto llegaba el domiciliario (el tope del rango: 10, 15, 20…, o
+     *  cuándo estaba lista la comida) y la hora que eso da. El engine no le
+     *  asigna a nadie un pedido nuevo que la haga pasar. Nulos si no se le
+     *  dijo (no se pudo calcular, o un viaje de antes). */
+    promisedPickupMin: integer("promised_pickup_min"),
+    promisedPickupAt: timestamp("promised_pickup_at", { withTimezone: true }),
+    /** Lo que calculó el engine al confirmar: minutos hasta que la moto que
+     *  ganaba llegaba al restaurante, sin redondear (#163). Con la llegada
+     *  real dice qué tan bien calcula. */
+    estimatedPickupMin: real("estimated_pickup_min"),
+
+    /** La cancelación (`trip-lifecycle.ts`, `cancelTrip`): cuándo y por qué.
+     *  `cancelFee` es lo que se cobra del domicilio cancelado (lo cuenta
+     *  Finanzas como un viaje de esa moto); nulo si no se cobra. Por regla,
+     *  se cobra si la moto ya había salido del restaurante. */
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelReason: text("cancel_reason"),
+    cancelFee: integer("cancel_fee"),
+    /** Quién lo canceló: el restaurante (aunque lo haya hecho la central porque
+     *  él lo pidió), la central, o `undelivered` si se cerró sin entregar. Nulo
+     *  en los de antes de este dato. */
+    cancelledBy: text("cancelled_by").$type<"restaurant" | "central" | "undelivered">(),
 
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -321,8 +369,76 @@ export const couriers = pgTable("couriers", {
    *  algoritmo y el portal, con un número que no existe. Solo se usa con
    *  `SIMULATOR_ENABLED`. */
   simulated: boolean("simulated").notNull().default(false),
+  /** Cuándo la central lo conectó desde Flota aunque debía el cuadre semanal
+   *  (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): las semanas vencidas hasta
+   *  ese momento no lo desconectan ni lo sacan del algoritmo mientras siga
+   *  conectado. Al escribir «hola» de nuevo sí lo frenan. */
+  duesWaivedAt: timestamp("dues_waived_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Lo que la central corrigió a mano en lo cobrado de un viaje (Viajes,
+ * «Ajustar valor»): una fila por valor cambiado, con el de antes, el nuevo y
+ * el motivo. Finanzas usa siempre el valor del viaje; esto es el rastro.
+ */
+export type TripChargeField = "domicilio" | "recargo" | "cobro_cancelacion";
+
+export const tripChargeAdjustments = pgTable(
+  "trip_charge_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    tripId: integer("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    field: text("field").$type<TripChargeField>().notNull(),
+    before: integer("before").notNull(),
+    after: integer("after").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("trip_charge_adjustments_trip_idx").on(t.tripId)],
+);
+
+/**
+ * Ajuste libre de la central sobre lo que una moto le debe a la agencia en una
+ * semana (Finanzas, «+ Ajuste»): positivo suma a lo que debe, negativo resta
+ * (un descuento, un bono, una corrección). Va aparte de los viajes.
+ */
+export const courierAdjustments = pgTable(
+  "courier_adjustments",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    amount: integer("amount").notNull(),
+    reason: text("reason").notNull(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("courier_adjustments_week_idx").on(t.weekStart)],
+);
+
+/**
+ * Cuadre semanal: la central marcó «Pagó» para esa moto en esa semana (lunes,
+ * `YYYY-MM-DD`). Solo si pagó o no: los montos salen de Finanzas. Ver
+ * `db/weekly-dues.ts`.
+ */
+export const courierWeekPayments = pgTable(
+  "courier_week_payments",
+  {
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    weekStart: date("week_start", { mode: "string" }).notNull(),
+    paidAt: timestamp("paid_at", { withTimezone: true }).notNull().defaultNow(),
+    paidByUserId: integer("paid_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [primaryKey({ columns: [t.courierId, t.weekStart] })],
+);
 
 /**
  * Simulador de staging: qué moto simulada controla cada número de prueba (una
@@ -357,6 +473,14 @@ export const courierProfiles = pgTable("courier_profiles", {
   /** El identificador con que su celular reporta el GPS. Aleatorio y difícil de
    *  adivinar: es lo único que autoriza a reportar la posición de esta moto. */
   gpsDeviceId: text("gps_device_id").unique(),
+  /** Cuándo aceptó el uso de sus datos y ubicación GPS (Ley 1581 de 2012). */
+  gpsConsentAt: timestamp("gps_consent_at", { withTimezone: true }),
+  /** Versión del aviso de privacidad que aceptó (p. ej. "2026-11-v1"). */
+  gpsConsentVersion: text("gps_consent_version"),
+  /** wamid del mensaje de WhatsApp con que tocó «Acepto y seguir» (prueba auditable). */
+  gpsConsentWaMessageId: text("gps_consent_wa_message_id"),
+  /** Cuándo terminó su activación inicial y se verificó su señal GPS en vivo. */
+  onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -578,6 +702,14 @@ export const serviceZones = pgTable("service_zones", {
   /** Pesos que se suman (o restan, si es negativo) al precio de la tabla por
    *  km cuando la entrega queda en esta zona. El total nunca baja de 0. */
   fareAdjustment: integer("fare_adjustment").notNull().default(0),
+  /** Horario de la zona ("HH:MM", hora de Cali): una entrega aquí solo se toma
+   *  de `opensAt` a `closesAt`, dentro del horario del restaurante. Ambas
+   *  nulas: la zona sigue el horario general. */
+  opensAt: text("opens_at"),
+  closesAt: text("closes_at"),
+  /** Zona de puras unidades (conjuntos, edificios): a una entrega aquí sin
+   *  torre ni apartamento, el bot se los pide siempre. */
+  onlyUnits: boolean("only_units").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -599,12 +731,36 @@ export const serviceZoneVersions = pgTable(
     barrioCode: text("barrio_code"),
     /** El ajuste de precio de esa versión (nulo en las de antes de este dato). */
     fareAdjustment: integer("fare_adjustment"),
+    /** El horario de esa versión (nulo: sin horario propio, o de antes de este dato). */
+    opensAt: text("opens_at"),
+    closesAt: text("closes_at"),
+    onlyUnits: boolean("only_units"),
     /** Quién lo hizo en el portal, si se sabe. */
     userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
     at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("service_zone_versions_zone_idx").on(t.zoneId)],
 );
+
+/**
+ * Precios que mandan sobre la tabla por km (docs/DIRECCIONES-Y-ZONAS.md,
+ * «Reglas de precio»): una entrega desde cualquiera de `restaurantIds` hasta
+ * cualquiera de `zoneIds` cuesta `price`, sin tabla ni ajuste de zona. Son
+ * excepciones para trayectos que el mapa mide mal (calles que en Google
+ * aparecen abiertas y no existen). Un mismo restaurante con una misma zona
+ * está en una sola regla (`db/fare-rules.ts`). Sin llave foránea: un
+ * restaurante o una zona que ya no existen simplemente no cuentan.
+ */
+export const fareRules = pgTable("fare_rules", {
+  id: serial("id").primaryKey(),
+  restaurantIds: jsonb("restaurant_ids").$type<number[]>().notNull(),
+  zoneIds: jsonb("zone_ids").$type<number[]>().notNull(),
+  price: integer("price").notNull(),
+  /** Quién la guardó por última vez en el portal, si se sabe. */
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ---------------------------------------------------------------------------
 // Sesiones del portal y alertas al celular (docs/INTERVENCION-MANUAL.md,
@@ -788,4 +944,122 @@ export const demandChanges = pgTable(
     config: jsonb("config").$type<DemandConfig>().notNull(),
   },
   (t) => [index("demand_changes_at_idx").on(t.at)],
+);
+
+// ---------------------------------------------------------------------------
+// Métricas y costos (docs/METRICAS-Y-COSTOS.md)
+// ---------------------------------------------------------------------------
+
+/**
+ * Todo lo que se mide, una fila por cosa: un mensaje, una llamada a OpenAI o a
+ * Google, o una señal (pasó por la central, el bot se equivocó). Solo conteos y
+ * datos de cobro, nunca el contenido. Sin llaves foráneas a propósito: medir no
+ * puede frenar un pedido, y borrar un restaurante no borra lo que costó.
+ */
+export const usageEvents = pgTable(
+  "usage_events",
+  {
+    id: serial("id").primaryKey(),
+    kind: text("kind").notNull().$type<UsageKind>(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    conversationId: integer("conversation_id"),
+    restaurantId: integer("restaurant_id"),
+    /** Con quién es la conversación. */
+    audience: text("audience").$type<UsageAudience>(),
+    /** El pedido que se estaba armando (`OrderDraft.claveMedicion`). Si termina
+     *  en uno o más viajes, sus eventos pasan a ellos (`usage_allocations`). */
+    orderKey: text("order_key"),
+    /** Mensaje: salió (o llegó). Llamada: el proveedor respondió bien. */
+    ok: boolean("ok").notNull().default(true),
+
+    // Mensajes. El acuse de Meta puede llegar antes que el registro del envío:
+    // los dos escriben la misma fila, por su wamid.
+    waMessageId: text("wa_message_id"),
+    sender: text("sender").$type<UsageSender>(),
+    /** Mensaje: si Meta lo cobra, según su acuse (nulo: aún no lo informa).
+     *  Google: si esa respuesta se cobra. */
+    billable: boolean("billable"),
+    category: text("category"),
+    /** Meta cobra al entregar, no al enviar. */
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+
+    // OpenAI. `inputTokens` no incluye los que salieron de la caché.
+    model: text("model"),
+    inputTokens: integer("input_tokens"),
+    cachedTokens: integer("cached_tokens"),
+    outputTokens: integer("output_tokens"),
+    images: integer("images"),
+
+    /** Ruta: `false` si ni se llamó a Google porque acababa de fallar. */
+    called: boolean("called").notNull().default(true),
+    /** Ruta: con qué se midió porque Google no respondió. */
+    fallback: text("fallback").$type<"calle" | "linea_recta">(),
+    signal: text("signal").$type<UsageSignal>(),
+  },
+  (t) => [
+    uniqueIndex("usage_events_wa_message_idx").on(t.waMessageId),
+    index("usage_events_at_idx").on(t.at),
+    index("usage_events_order_key_idx").on(t.orderKey),
+    index("usage_events_conversation_idx").on(t.conversationId, t.id),
+  ],
+);
+
+/**
+ * A qué servicios pertenece cada evento y qué parte le toca a cada uno (las
+ * partes de un evento suman 1). Un evento sin filas aquí es gasto sin servicio.
+ */
+export const usageAllocations = pgTable(
+  "usage_allocations",
+  {
+    eventId: integer("event_id")
+      .notNull()
+      .references(() => usageEvents.id, { onDelete: "cascade" }),
+    tripId: integer("trip_id").notNull(),
+    share: doublePrecision("share").notNull(),
+    /** `postsale`: llegó cuando el servicio ya había terminado. */
+    phase: text("phase").notNull().$type<AllocationPhase>(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.tripId] }), index("usage_allocations_trip_idx").on(t.tripId)],
+);
+
+/**
+ * Los precios, en USD (y la tasa a COP). Solo se agregan filas: cada costo usa
+ * el precio vigente cuando ocurrió. El primero de cada clave vale también para
+ * lo anterior. Las claves: `domain/metering.ts`, `priceUnit`.
+ */
+export const usagePrices = pgTable(
+  "usage_prices",
+  {
+    id: serial("id").primaryKey(),
+    key: text("key").notNull(),
+    value: doublePrecision("value").notNull(),
+    effectiveFrom: timestamp("effective_from", { withTimezone: true }).notNull().defaultNow(),
+    userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("usage_prices_key_idx").on(t.key, t.effectiveFrom)],
+);
+
+/** Los totales de cada día de Cali, por hora. No se borran nunca: quedan
+ *  cuando el detalle (`usage_events`) pasa su tiempo de retención. */
+export const usageDaily = pgTable("usage_daily", {
+  day: text("day").primaryKey(),
+  data: jsonb("data").notNull().$type<DayUsage>(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Un pedido que no se recibió porque ninguna moto llegaba al restaurante en
+ *  40 min (#160): la central lo ve en la página de demanda. */
+export const demandRejections = pgTable(
+  "demand_rejections",
+  {
+    id: serial("id").primaryKey(),
+    conversationId: integer("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    restaurantId: integer("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** Minutos en que llegaba la mejor moto. */
+    arrivalMin: real("arrival_min").notNull(),
+    /** En cuántos minutos se le dijo que volviera a escribir. */
+    retryMin: integer("retry_min").notNull(),
+  },
+  (t) => [index("demand_rejections_at_idx").on(t.at)],
 );

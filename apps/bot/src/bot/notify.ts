@@ -5,6 +5,7 @@ import {
   courierRoute,
   courierRouteText,
   db,
+  disconnectOwing,
   getBotConfig,
   getDemandLevel,
   getReturnDebt,
@@ -14,11 +15,13 @@ import {
   markReturnDebtsClaimed,
   markReturnDebtsClosingNotified,
   markReturnDebtsReminded,
+  noteTrips,
   openGroupOf,
   openReturnDebts,
   openReturnDebtsOfTrip,
   openReturnStops,
   openTripCondition,
+  owesDues,
   recordDebtClaim,
   resolveDebtClaimsOfRestaurant,
   returnGroupDebtIds,
@@ -28,12 +31,20 @@ import {
   type ReturnStopView,
 } from "@dispatch/shared/db";
 import {
+  aboardBefore,
+  courierCancelledText,
+  courierRemovedText,
   customerWaitEndsAt,
   debtClaimCourierText,
   debtClaimRestaurantText,
   debtCloseText,
   debtClosingSoonText,
   decideDebtClaim,
+  DUES_CLEARED_TEXT,
+  DUES_DISCONNECTED_TEXT,
+  errandAssignedText,
+  errandCreatedText,
+  errandDeliveredText,
   goingReminderAt,
   groupDebts,
   idlePayText,
@@ -41,7 +52,9 @@ import {
   joinCodes,
   matchRestaurant,
   minutesLeft,
+  normalizeName,
   pickupLateAt,
+  restaurantCancelledText,
   sameRestaurant,
   sameTripReturnText,
   traccarConfigMessage,
@@ -51,7 +64,7 @@ import {
   type PhaseInput,
 } from "@dispatch/shared";
 
-import { debtButton, deliveryButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
+import { debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
 import { confirmedText, courierAssignedText, estimatePickup } from "@/bot/status";
 import { conversationForOutbound } from "@/db/queries/conversation";
@@ -156,23 +169,66 @@ function wazeLink(location: { lat: number; lng: number } | null, address: string
 /** La calle y el apartamento, por separado. */
 const addressParts = (address: string) => address.split(" · ");
 
+/** Una entrega sin punto en el mapa: la central aprobó la dirección escrita.
+ *  No hay enlace de Waze ni GPS en la entrega: se le dice en una línea. */
+export const UNLOCATED_DELIVERY_NOTE = "⚠️ *Dirección sin ubicación en el mapa:* la aprobó la central, no hay enlace de Waze. Si tienes dudas, pregúntanos por aquí.";
+const unlocated = (trip: Trip) => trip.kind !== "errand" && !trip.deliveryLocation;
+
 /** Mensaje 1: solo para ir a recoger. El cobro va aquí porque tiene que saber
  *  antes de salir si necesita base o datáfono. */
-export function pickupTicket(trip: Trip, courierName?: string | null, { sameTrip = null as string | null } = {}) {
+export function pickupTicket(
+  trip: Trip,
+  courierName?: string | null,
+  { sameTrip = null as string | null, returnFirst = null as string | null } = {},
+) {
   const first = firstName(courierName);
   const pickup = trip.pickupAddress ? `${trip.originRestaurantName} · ${trip.pickupAddress}` : trip.originRestaurantName;
   return paragraphs([
     `🛵 *${first ? `${first}, tienes` : "Tienes"} un nuevo pedido ${trip.code}*`,
     `*Recoge en:* ${pickup}`,
+    returnFirst,
     trip.readyAt && trip.readyAt.getTime() > Date.now() ? `*Está listo a las:* ${hour(trip.readyAt)}` : null,
     trip.deliveryZone && `*Va para:* ${trip.deliveryZone}`,
     moneyLine(trip),
     trip.paymentMethod === "datafono" && "*Pide el datáfono en el restaurante.*",
     trip.notes && `*Indicaciones:* ${trip.notes}`,
+    unlocated(trip) && UNLOCATED_DELIVERY_NOTE,
     sameTrip,
     `*Ruta en Waze:* ${wazeLink(trip.pickupLocation ?? null, trip.pickupAddress ?? trip.originRestaurantName)}`,
     "Toca «Recogí» cuando tengas el pedido: ahí te mando a dónde va. Si te llevas el datáfono del restaurante o quedas debiendo la comida, toca ese botón en vez de «Recogí».",
   ]);
+}
+
+/**
+ * La ruta lo devuelve a recoger este pedido con comida de otro cliente encima
+ * (`aboardBefore`). Es una sugerencia, no una orden: se le dice por qué
+ * conviene (mismo restaurante, ya está listo, cuánto se demora el que lleva) y
+ * que, si está por entregar, entregue primero.
+ */
+export function returnFirstText({
+  aboard,
+  restaurant,
+  readyAt,
+  minutes,
+  now = new Date(),
+}: {
+  aboard: { code: string; restaurant: string }[];
+  restaurant: string;
+  readyAt: Date | null;
+  minutes: number | null;
+  now?: Date;
+}): string | null {
+  if (!aboard.length) return null;
+  const codes = aboard.map((a) => a.code).join(" y ");
+  const same = aboard.every((a) => normalizeName(a.restaurant) === normalizeName(restaurant));
+  const where = same ? `es del mismo restaurante donde recogiste ${codes}` : `es en ${restaurant}, cerca de tu ruta`;
+  const ready = !readyAt || readyAt.getTime() <= now.getTime() ? "ya está listo" : `está listo a las ${hour(readyAt)}`;
+  const cost = minutes !== null && minutes >= 0.5 ? `: ${codes} llega unos ${Math.max(1, Math.round(minutes))} min después` : "";
+  return [
+    `💡 *Sugerencia de ruta:* este pedido ${where} y ${ready}.`,
+    `Te conviene devolverte por él y entregar los dos seguidos${cost}.`,
+    `Si ya estás por entregar ${codes}, entrégalo primero y luego vienes.`,
+  ].join(" ");
 }
 
 /** Mensaje 2: lo necesario para entregar, al tocar «Recogí». `byGps`: la
@@ -187,9 +243,34 @@ export function deliveryTicket(trip: Trip, { byGps = false } = {}) {
     moneyLine(trip),
     trip.notes && `*Indicaciones:* ${trip.notes}`,
     // Solo la calle: la torre y el apto («· Torre 4 apto 302») confunden la búsqueda.
-    `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, addressParts(trip.deliveryAddress)[0])}`,
+    unlocated(trip) ? UNLOCATED_DELIVERY_NOTE : `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, addressParts(trip.deliveryAddress)[0])}`,
     byGps && "¿Te llevaste el datáfono o quedaste debiendo la comida? Escríbeme «llevo datáfono» o «quedé debiendo».",
     "Cuando lo entregues, toca «Entregado» o «En portería».",
+  ]);
+}
+
+/** WhatsApp no acepta más de 1.024 caracteres en un mensaje con botones: lo
+ *  que pidió el restaurante se recorta antes que el resto de la ficha. */
+const ERRAND_REQUEST_IN_TICKET = 600;
+
+/**
+ * El encargo, en un solo mensaje con un solo botón (docs/FLUJO-DOMICILIARIO.md,
+ * «Encargos»): qué pidió el restaurante, tal cual, y a dónde llevarlo, que es el
+ * mismo restaurante. Los detalles («es en la de la 25, pide factura») se los
+ * da la central por este chat.
+ */
+export function errandTicket(trip: Trip, courierName?: string | null) {
+  const first = firstName(courierName);
+  const request = trip.notes?.trim() || "Pregúntale a la central por este chat.";
+  const said = request.length > ERRAND_REQUEST_IN_TICKET ? `${request.slice(0, ERRAND_REQUEST_IN_TICKET - 1)}…` : request;
+  const place = trip.deliveryAddress !== trip.originRestaurantName ? `${trip.originRestaurantName} · ${trip.deliveryAddress}` : trip.originRestaurantName;
+  return paragraphs([
+    `🛍️ *${first ? `${first}, tienes` : "Tienes"} un encargo ${trip.code}*`,
+    `*Para:* ${trip.originRestaurantName}`,
+    `*Lo que pidió:* ${said}`,
+    `*Llévalo a:* ${place}`,
+    `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, trip.deliveryAddress)}`,
+    "Cuando lo entregues en el restaurante, toca «Entregado».",
   ]);
 }
 
@@ -221,24 +302,56 @@ export async function sendCourierTicket(
   assignment: Omit<PhaseInput, "status"> & { courierId?: number | null },
 ): Promise<SendResult> {
   const courierId = assignment.courierId ?? null;
+  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) });
   const phase = tripPhase({ ...assignment, status: trip.status });
   if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
   if (!isBeforePickup(phase)) return courierSay(courierId, phone, deliveryTicket(trip), { tripId: trip.id, buttons: deliveryButtons(trip.id, { waiting: phase === "waiting_customer" }) });
   const here = courierId ? await returnsAt(courierId, trip) : [];
-  return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName) }), {
+  const returnFirst = courierId ? await returnFirstFor(courierId, trip) : null;
+  return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName), returnFirst }), {
     tripId: trip.id,
     buttons: pickupButtons(trip.id),
   });
 }
 
+/** La sugerencia de devolverse por este pedido, si su ruta lo pone antes de
+ *  entregar lo que ya lleva. Los minutos son los que calculó el engine. */
+async function returnFirstFor(courierId: number, trip: Trip): Promise<string | null> {
+  const route = await courierRoute(courierId);
+  const aboard = aboardBefore(route, trip.id);
+  if (!aboard.length) return null;
+  const lines = aboard.flatMap((id) => {
+    const line = route.find((s) => s.tipo === "C" && s.pedido === id)?.line;
+    return line && line.tipo !== "B" ? [{ code: line.code, restaurant: line.restaurant }] : [];
+  });
+  const [evaluation] = await db
+    .select({ response: schema.engineEvaluations.response })
+    .from(schema.engineEvaluations)
+    .where(and(eq(schema.engineEvaluations.tripId, trip.id), eq(schema.engineEvaluations.courierId, courierId)))
+    .limit(1);
+  const motos = (evaluation?.response as { motos?: { id?: unknown; retraso_a_bordo_min?: unknown }[] } | null)?.motos ?? [];
+  const delay = motos.find((m) => String(m.id) === String(courierId))?.retraso_a_bordo_min;
+  return returnFirstText({
+    aboard: lines,
+    restaurant: trip.originRestaurantName,
+    readyAt: trip.readyAt,
+    minutes: typeof delay === "number" ? delay : null,
+  });
+}
+
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
  *  mensaje con que pidió ese domicilio. Si se asignó al confirmar
- *  (`atConfirmation`), el aviso es la confirmación con el tiempo; si se
+ *  (`atConfirmation`), el aviso es la confirmación con el tiempo (sin él si ya
+ *  se le dijo antes de confirmar, `timeShown`, #160); si se
  *  asignó después, el restaurante ya tiene su confirmación y solo se le
  *  dice quién va. */
-export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean } = {}) {
+export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean } = {}) {
   const row = await loadTrip(tripId);
   if (!row?.courier || !row.assignment) return;
+  if (row.trip.kind === "errand") {
+    await notifyErrandAssigned(row.trip, row.courier, row.assignment);
+    return;
+  }
   // Simulador: si la moto es simulada y no tiene número, la toma el número de
   // prueba libre que lleva más tiempo esperando.
   const control = row.courier.simulated ? await claimControl(row.courier.id) : null;
@@ -264,13 +377,35 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
     const text = opts.atConfirmation
       ? confirmedText(
           row.trip.code,
-          estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
+          opts.timeShown ? null : estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
+          { unlocated: !row.trip.deliveryLocation },
         )
       : courierAssignedText(row.trip.code, row.courier.name);
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });
   }
+}
+
+/**
+ * Un encargo asignado (lo asigna solo la central): al domiciliario, un solo
+ * mensaje con el botón «Entregado»; al restaurante, siempre, quién va con su
+ * encargo. Nada de regresos ni de lo que la moto ya llevaba: el encargo no
+ * tiene paradas.
+ */
+async function notifyErrandAssigned(trip: Trip, courier: typeof schema.couriers.$inferSelect, assignment: typeof schema.assignments.$inferSelect) {
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment);
+  const restaurant = await restaurantConversation(trip.conversationId);
+  if (restaurant) await say(restaurant.id, restaurant.phone, errandAssignedText(trip.code, courier.name), { replyTo: trip.sourceWaMessageId, tripId: trip.id });
+}
+
+/** La central creó el encargo desde el panel: el chat ya volvió al bot, y se le
+ *  confirma al restaurante con su código. */
+export async function notifyErrandCreated(tripId: number) {
+  const row = await loadTrip(tripId);
+  if (!row || row.trip.kind !== "errand") return;
+  const restaurant = await restaurantConversation(row.trip.conversationId);
+  if (restaurant) await say(restaurant.id, restaurant.phone, errandCreatedText(row.trip.code), { tripId });
 }
 
 /** Tocó «Recogí» (o el GPS lo vio salir con el pedido): mensaje 2, citando el
@@ -319,7 +454,8 @@ export async function remindCouriers(): Promise<number[]> {
     .from(schema.assignments)
     .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
     .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
-    .where(and(eq(schema.trips.status, "en_route"), isNull(schema.assignments.pickedUpAt)));
+    // Un encargo no tiene «Voy en camino» ni recogida que recordar.
+    .where(and(eq(schema.trips.status, "en_route"), eq(schema.trips.kind, "delivery"), isNull(schema.assignments.pickedUpAt)));
 
   const reminded: number[] = [];
   for (const { trip, assignment, courier } of candidates) {
@@ -408,10 +544,43 @@ export async function notifyCustomerNoAnswer(tripId: number) {
     await say(
       restaurant.id,
       restaurant.phone,
-      `⚠️ Pedido ${row.trip.code}: el cliente no contesta${who ? ` (${who})` : ""}. El domiciliario lo espera hasta ${config.customerWaitMinutes} minutos. ¿Puedes contactarlo?`,
+      `⚠️ Pedido ${row.trip.code}: el cliente no contesta${who ? ` (${who})` : ""}. El domiciliario lo espera hasta ${config.customerWaitMinutes} minutos. ¿Puedes contactarlo? Si te dice que ya sale, escríbeme y le aviso al domiciliario.`,
       { replyTo: row.trip.sourceWaMessageId, tripId },
     );
   }
+}
+
+/**
+ * El restaurante habló con su cliente: «ya contestó», «ya baja». A la moto se
+ * le dice, y si lo estaba esperando la espera vuelve a contar desde ahora: sin
+ * esto el tick le mandaba devolver un pedido cuyo cliente ya venía. Devuelve
+ * en qué iba el viaje y quién lo lleva; `undelivered` si la espera ya se había
+ * cumplido (la moto va de regreso y no se le dice nada). `null` sin moto.
+ */
+export async function notifyCustomerComing(tripId: number): Promise<{ courierName: string | null; undelivered: boolean } | null> {
+  const [row, config] = await Promise.all([loadTrip(tripId), getBotConfig()]);
+  if (!row?.courier || !row.assignment) return null;
+  const courierName = row.assignment.courierName ?? row.courier.name;
+  const phase = tripPhase({ ...row.assignment, status: row.trip.status });
+  if (phase === "undelivered") return { courierName, undelivered: true };
+
+  const waiting = phase === "waiting_customer";
+  if (waiting) {
+    // Condicional, igual que `closeCustomerWaits`: si el tick ya cerró la espera, ganó él.
+    const [restarted] = await db
+      .update(schema.assignments)
+      .set({ customerWaitAt: new Date() })
+      .where(and(eq(schema.assignments.tripId, tripId), isNull(schema.assignments.undeliveredAt), isNull(schema.assignments.deliveredAt)))
+      .returning({ tripId: schema.assignments.tripId });
+    if (!restarted) return { courierName, undelivered: true };
+  }
+  await courierSay(
+    row.courier.id,
+    row.courier.phone,
+    `📢 ${row.trip.code}: el restaurante habló con el cliente y ya sale. Espéralo${waiting ? ` (hasta ${config.customerWaitMinutes} minutos más)` : ""} y marca la entrega.`,
+    { replyTo: await lastBotMessageAbout(tripId, row.courier.phone), tripId, buttons: deliveryButtons(tripId, { waiting }) },
+  );
+  return { courierName, undelivered: false };
 }
 
 /** Le quitaron el pedido para dárselo a otra moto. */
@@ -429,6 +598,31 @@ export async function notifyUnassigned(tripId: number, courierId: number) {
 
 /** Lo que el restaurante necesita para avisarle a su cliente: para quién y a
  *  qué apartamento. La agencia nunca le escribe al cliente. */
+/**
+ * La central canceló el viaje (portal, «Cancelar»). A la moto que lo llevaba
+ * siempre se le avisa, citando su ficha; al restaurante, si la central dejó la
+ * casilla marcada, con lo que se cobra si se cobra.
+ */
+export async function notifyCancelled(tripId: number, courierId: number | null, { toRestaurant = true } = {}) {
+  const row = await loadTrip(tripId);
+  if (!row || row.trip.status !== "cancelled") return;
+  const errand = row.trip.kind === "errand";
+  const courier = courierId ? (row.courier?.id === courierId ? row.courier : null) : null;
+  if (courier) {
+    await courierSay(courier.id, courier.phone, courierCancelledText({ code: row.trip.code, errand, pickedUp: !!row.assignment?.pickedUpAt, charged: row.trip.cancelFee }), {
+      replyTo: await lastBotMessageAbout(tripId, courier.phone),
+      tripId,
+    });
+  }
+  const restaurant = toRestaurant ? await restaurantConversation(row.trip.conversationId) : null;
+  if (restaurant) {
+    await say(restaurant.id, restaurant.phone, restaurantCancelledText({ code: row.trip.code, errand, charged: row.trip.cancelFee }), {
+      replyTo: row.trip.sourceWaMessageId,
+      tripId,
+    });
+  }
+}
+
 function gateText(trip: Trip, at: string) {
   const [street, unit] = addressParts(trip.deliveryAddress);
   const who = [trip.customerName, unit ?? street].filter(Boolean).join(", ");
@@ -451,7 +645,7 @@ export async function notifyDelivered(tripId: number) {
   const restaurant = gate || config.notifyRestaurantOnDelivery ? await restaurantConversation(row.trip.conversationId) : null;
   if (restaurant) {
     const at = hour(row.assignment?.deliveredAt ?? new Date());
-    const text = gate ? gateText(row.trip, at) : `📦 Pedido ${row.trip.code} entregado a las ${at} ✅`;
+    const text = row.trip.kind === "errand" ? errandDeliveredText(row.trip.code, at) : gate ? gateText(row.trip, at) : `📦 Pedido ${row.trip.code} entregado a las ${at} ✅`;
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });
   }
 }
@@ -590,6 +784,9 @@ export async function handleRestaurantDebtClaim(
   const [allDebts, demand] = await Promise.all([openReturnDebts(), getDemandLevel()]);
   const debts = allDebts.filter((d) => sameRestaurant(input, d));
   const groups = groupDebts(debts);
+  // Si solo puede ser de un pedido, el reclamo es de ese.
+  const claimed = [...new Set(debts.filter((d) => !input.claim.reason || d.reason === input.claim.reason).map((d) => d.tripId))];
+  if (claimed.length === 1 && claimed[0] !== null) noteTrips([claimed[0]]);
   const courierIds = [...new Set(groups.map((g) => g.courierId))];
   const couriers = courierIds.length
     ? await db.select().from(schema.couriers).where(inArray(schema.couriers.id, courierIds))
@@ -743,6 +940,42 @@ export async function notifyTripUpdated(tripId: number, change: string) {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
   });
+}
+
+/**
+ * La central lo quitó de la flota: se le avisa y cómo pedir volver. Si después
+ * escribe, `intake.ts` le responde como domiciliario quitado y pasa el chat a
+ * la central. Una moto simulada no tiene a quién avisar. Fuera de la ventana de
+ * 24 horas WhatsApp no lo deja salir, y no se insiste.
+ */
+export async function notifyCourierRemoved(courierId: number) {
+  const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
+  if (!courier || courier.active || courier.simulated) return;
+  const conversation = await conversationOf(courier.phone);
+  await say(conversation.id, courier.phone, courierRemovedText(courier.name));
+}
+
+/**
+ * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): al vencer el
+ * plazo, las motos conectadas que deben y no llevan nada quedan desconectadas
+ * con el aviso. Lo corre el tick; devuelve las que se desconectaron.
+ */
+export async function disconnectOwingCouriers(now = new Date()): Promise<number[]> {
+  const disconnected = await disconnectOwing(now);
+  for (const c of disconnected) {
+    const conversation = await conversationOf(c.phone);
+    await say(conversation.id, c.phone, DUES_DISCONNECTED_TEXT);
+  }
+  return disconnected.map((c) => c.id);
+}
+
+/** La central marcó «Pagó» y ya no debe nada: si sigue desconectada, se le dice que puede volver. */
+export async function notifyDuesCleared(courierId: number) {
+  const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
+  if (!courier || !courier.active || courier.simulated || courier.status !== "offline") return;
+  if (await owesDues(courierId)) return;
+  const conversation = await conversationOf(courier.phone);
+  await say(conversation.id, courier.phone, DUES_CLEARED_TEXT);
 }
 
 const WA_WINDOW_MS = 24 * 60 * 60_000;

@@ -1,7 +1,8 @@
-import { and, desc, eq, gt, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
+  advisorQueryLateMessage,
   ALERT_TTL_S,
   CHAT_HELP_COOLDOWN_MIN,
   chatHelpMessage,
@@ -16,6 +17,8 @@ import {
   pushTopic,
   TAKEOVER_REASON,
   tripBlockage,
+  unassignedAlertAt,
+  unassignedMessage,
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
@@ -45,8 +48,9 @@ import {
  * Alertas al celular (docs/INTERVENCION-MANUAL.md, «Alertas al celular»).
  *
  * Solo avisa lo que necesita a la central (bloqueos reales y emergencias), no
- * la operación normal: una moto asignada, un pedido que espera moto o un «Voy
- * en camino» sin tocar se ven en el tablero y no suenan en el celular.
+ * la operación normal: una moto asignada, un pedido que espera moto (mientras
+ * está a tiempo) o un «Voy en camino» sin tocar se ven en el tablero y no
+ * suenan en el celular.
  * Naranja (`attention`) pide atención; rojo (`critical`) es una emergencia o un
  * bloqueo grave en la calle. Con el portal cerrado eso lo vigila
  * el tick del bot (`runPushAlerts`, cada 5 s): cada fuente de abajo dice qué
@@ -137,6 +141,46 @@ const chatHelp: AlertSource<{
   message: (c) => chatHelpMessage({ id: c.id, phone: c.phone, name: c.courierName ?? c.restaurantName ?? c.displayName, reason: c.reason, lastText: c.lastText, at: c.at, courier: c.courierName !== null }),
 };
 
+/**
+ * El bot le preguntó algo a la central (una dirección que el mapa no ubica,
+ * una entrega cerca del borde) y nadie ha respondido: segunda alerta, roja. La
+ * primera es `chat_help`. Si la central ya escribió en el chat, la está
+ * atendiendo y no suena.
+ */
+const advisorQueryLate: AlertSource<{ id: number; phone: string; name: string | null; minutes: number; at: Date }> = {
+  kind: "advisor_query_late",
+  current: async () => {
+    const config = await getBotConfig();
+    const minutes = config.advisorAlertMinutes;
+    const since = sql`(${conversations.draft} -> 'consultaAsesor' ->> 'desde')::timestamptz`;
+    const rows = await db
+      .select({
+        id: conversations.id,
+        phone: conversations.phone,
+        displayName: conversations.displayName,
+        restaurantName: sql<string | null>`(select r.name from restaurants r
+          where r.active and r.phone is not null
+            and right(regexp_replace(r.phone, '\\D', '', 'g'), 10) = right(regexp_replace(conversations.phone, '\\D', '', 'g'), 10)
+          limit 1)`,
+        since: sql<Date>`${since}`,
+      })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.botPaused, true),
+          sql`${conversations.escalationReason} is distinct from ${TAKEOVER_REASON}`,
+          sql`jsonb_typeof(${conversations.draft} -> 'consultaAsesor') = 'object'`,
+          sql`${since} <= now() - make_interval(mins => ${minutes})`,
+          sql`not exists (select 1 from ${messages} m where m.conversation_id = ${conversations.id} and m.role = 'agent' and m.created_at > ${since})`,
+        ),
+      );
+    return rows.map((r) => ({ id: r.id, phone: r.phone, name: r.restaurantName ?? r.displayName, minutes, at: new Date(new Date(r.since).getTime() + minutes * 60_000) }));
+  },
+  ref: (c) => c.id,
+  at: (c) => c.at,
+  message: advisorQueryLateMessage,
+};
+
 const courierEmergency: AlertSource<{ id: number; name: string; at: Date }> = {
   kind: "courier_emergency",
   // La emergencia se marca desde Flota: la moto queda en «Pausado». El estado
@@ -201,7 +245,8 @@ function tripBlockages(kind: TripBlockage["kind"], build: (row: TripAlertRow) =>
           })
           .from(trips)
           .innerJoin(assignments, eq(assignments.tripId, trips.id))
-          .where(inArray(trips.status, ["assigned", "en_route"])),
+          // Un encargo no tiene recogida ni plazos de domicilio: lo sigue la central por su chat.
+          .where(and(inArray(trips.status, ["assigned", "en_route"]), eq(trips.kind, "delivery"))),
       ]);
       const now = Date.now();
       return rows.flatMap((r) => {
@@ -216,6 +261,35 @@ function tripBlockages(kind: TripBlockage["kind"], build: (row: TripAlertRow) =>
     message: build,
   };
 }
+
+/**
+ * Un pedido confirmado sigue sin domiciliario pasada su hora
+ * (`unassignedAlertAt`): sin motos libres, una entrega sin punto que nadie
+ * libre puede tomar, el engine caído o en manual. Antes solo se veía en el
+ * tablero; si nadie lo miraba, el pedido se quedaba quieto.
+ */
+const unassigned: AlertSource<{ id: number; code: string; restaurant: string; deliveryAddress: string; at: Date }> = {
+  kind: "trip_unassigned",
+  current: async () => {
+    const [config, rows] = await Promise.all([
+      getBotConfig(),
+      db
+        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt })
+        .from(trips)
+        .leftJoin(assignments, eq(assignments.tripId, trips.id))
+        // Un encargo lo asigna siempre la central: no es un pedido olvidado.
+        .where(and(eq(trips.status, "pending"), eq(trips.kind, "delivery"), isNull(assignments.tripId))),
+    ]);
+    const now = Date.now();
+    return rows.flatMap((r) => {
+      const at = unassignedAlertAt(r, config.unassignedAlertMinutes);
+      return at.getTime() > now ? [] : [{ id: r.id, code: r.code, restaurant: r.restaurant, deliveryAddress: r.deliveryAddress, at }];
+    });
+  },
+  ref: (t) => t.id,
+  at: (t) => t.at,
+  message: unassignedMessage,
+};
 
 const customerNoAnswer = tripBlockages("customer_no_answer", (t) => customerNoAnswerMessage({ ...t, at: t.blockage.at }));
 const pickupLate = tripBlockages("pickup_late", (t) => pickupLateMessage({ ...t, at: t.blockage.at }));
@@ -330,7 +404,9 @@ const diskFull: AlertSource<{ level: Exclude<DiskLevel, "ok">; disk: DiskUsage; 
 export const ALERT_SOURCES: AlertSource<any>[] = [
   diskFull,
   chatHelp,
+  advisorQueryLate,
   courierEmergency,
+  unassigned,
   customerNoAnswer,
   pickupLate,
   deliveryLate,

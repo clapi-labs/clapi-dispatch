@@ -16,8 +16,10 @@ const isPoint = (p: unknown): p is { lat: number; lng: number } =>
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response("Unauthorized", { status: 401 });
 
-  const { pickup, point } = (await request.json().catch(() => ({}))) as { pickup?: unknown; point?: unknown };
+  const { pickup, point, restaurantId } = (await request.json().catch(() => ({}))) as { pickup?: unknown; point?: unknown; restaurantId?: unknown };
   if (!isPoint(pickup) || !isPoint(point)) return Response.json({ error: "Faltan pickup o point (lat, lng)" }, { status: 400 });
 
-  return Response.json(await quoteByDistance({ lat: pickup.lat, lng: pickup.lng }, { lat: point.lat, lng: point.lng }));
+  // Con el restaurante, también sus reglas de precio.
+  const id = Number.isInteger(restaurantId) ? (restaurantId as number) : null;
+  return Response.json(await quoteByDistance({ lat: pickup.lat, lng: pickup.lng }, { lat: point.lat, lng: point.lng }, { restaurantId: id }));
 }

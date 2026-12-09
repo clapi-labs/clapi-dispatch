@@ -1,16 +1,18 @@
 "use client";
 
-import { Building2, ChevronLeft, ChevronRight, Download, TrendingUp } from "lucide-react";
+import { Building2, Check, ChevronLeft, ChevronRight, Download, TrendingUp, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { parsePesos } from "@/components/ChargeAdjustDialog";
+import { ConfirmDialog, Modal } from "@/components/Modal";
 import { useTrips } from "@/components/TripsProvider";
 import { BRAND } from "@/lib/brand";
-import { formatCOP, initials } from "@/lib/format";
+import { formatCOP, initials, timeOfDay } from "@/lib/format";
 import { buildWeeklyReportPdf, downloadPdf, reportFileName } from "@/lib/pdf";
-import type { Settlement } from "@/lib/types";
-import { addDays, bogotaDate, DAY_NAMES, longDate, shortDate, weekRange, weekStart } from "@/lib/week";
+import type { Settlement, SettlementRow } from "@/lib/types";
+import { addDays, bogotaDate, DAY_NAMES, longDate, shortDate, weekdayIndex, weekRange, weekStart } from "@/lib/week";
 
-const EMPTY: Settlement = { total: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] };
+const EMPTY: Settlement = { total: 0, surchargeTotal: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] };
 
 /** «semana» = el acumulado lunes–domingo; si no, un día `YYYY-MM-DD` de esa semana. */
 type Tab = string;
@@ -23,6 +25,12 @@ export default function ArqueoPage() {
   const [today, setToday] = useState(() => bogotaDate(Date.now()));
   const [week, setWeek] = useState(() => weekStart(bogotaDate(Date.now())));
   const [tab, setTab] = useState<Tab>("semana");
+  // Se sube al marcar o quitar «Pagó»: recarga la semana con el cambio.
+  const [reload, setReload] = useState(0);
+  const [unpaying, setUnpaying] = useState<SettlementRow | null>(null);
+  // Ajustes de la central sobre lo que debe una moto en la semana.
+  const [adding, setAdding] = useState<SettlementRow | null>(null);
+  const [removing, setRemoving] = useState<{ row: SettlementRow; id: number; label: string } | null>(null);
   const deliveredCount = trips.filter((t) => t.status === "delivered").length;
   const range = weekRange(week);
   const isCurrentWeek = week === weekStart(today);
@@ -56,7 +64,18 @@ export default function ArqueoPage() {
     return () => {
       current = false;
     };
-  }, [deliveredCount, week, tab, key]);
+  }, [deliveredCount, week, tab, key, reload]);
+
+  // Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»).
+  async function setPaid(row: SettlementRow, paid: boolean) {
+    const res = await fetch("/api/settlement/paid", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ courierId: row.courierId, semana: week, paid }),
+    }).catch(() => null);
+    if (!res?.ok) setFailed(true);
+    setReload((n) => n + 1);
+  }
 
   function goToWeek(next: string) {
     setWeek(next);
@@ -81,6 +100,11 @@ export default function ArqueoPage() {
   const isWeek = tab === "semana";
   const dayLabel = isWeek ? "" : tab === today ? "hoy" : `el ${longDate(tab).toLowerCase()}`;
   const days = data.days ?? [];
+  // La columna de cuadre sale en la vista de la semana desde que cuenta el cuadre y ya terminó.
+  const dues = isWeek ? data.couriers.filter((r) => r.dues && r.dues.status !== "open") : [];
+  const showDues = dues.length > 0;
+  const unpaid = dues.filter((r) => r.dues?.status !== "paid").length;
+  const cols = showDues ? "md:grid-cols-[1fr_7rem_9rem_11rem_9rem]" : "md:grid-cols-[1fr_7rem_9rem_11rem]";
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 px-4 py-5 lg:px-8 lg:py-7">
@@ -140,6 +164,7 @@ export default function ArqueoPage() {
           <p className="mt-1 text-4xl font-extrabold tracking-tight tabular-nums lg:text-5xl">{formatCOP(data.total)}</p>
           <p className="mt-2 text-sm text-white/80">
             {data.deliveredCount} domicilios entregados · promedio {formatCOP(data.averageFee)}
+            {data.surchargeTotal > 0 && <> · incluye {formatCOP(data.surchargeTotal)} de recargos por datáfono</>}
           </p>
         </section>
         <section className="relative flex flex-col justify-center overflow-hidden rounded-2xl bg-gold p-5 text-clapi-deep shadow-sm lg:p-6">
@@ -149,7 +174,13 @@ export default function ArqueoPage() {
           <p className="flex items-center gap-2 text-sm font-semibold">
             <Building2 size={16} /> Para {BRAND.client.name} ({rate})
           </p>
-          <p className="mt-1 text-3xl font-extrabold tracking-tight tabular-nums lg:text-4xl">{formatCOP(data.agencyShare)}</p>
+          <p className="mt-1 text-3xl font-extrabold tracking-tight tabular-nums lg:text-4xl">{formatCOP(data.agencyShare + (data.adjustmentsTotal ?? 0))}</p>
+          {/* Con ajustes de la central en la semana: el 10 % y los ajustes por separado. */}
+          {data.adjustmentsTotal ? (
+            <p className="mt-1 text-xs font-semibold tabular-nums">
+              {formatCOP(data.agencyShare)} del {rate} · ajustes {signedCOP(data.adjustmentsTotal)}
+            </p>
+          ) : null}
         </section>
       </div>
 
@@ -159,21 +190,28 @@ export default function ArqueoPage() {
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-sm font-semibold">Por día</h2>
           </div>
-          <div className="grid grid-cols-[1fr_3.5rem_6.5rem_6.5rem] gap-3 border-b border-line bg-sunken/60 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3 md:grid-cols-[1fr_7rem_9rem_11rem] md:gap-4">
+          <div className="hidden grid-cols-[1fr_7rem_9rem_11rem] gap-4 border-b border-line bg-sunken/60 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3 md:grid">
             <span>Día</span>
             <span className="text-right">Viajes</span>
             <span className="text-right">Generado</span>
             <span className="text-right">Agencia</span>
           </div>
           {days.map((d, i) => (
-            <button key={d.date} type="button" onClick={() => setTab(d.date)} className={`grid w-full grid-cols-[1fr_3.5rem_6.5rem_6.5rem] gap-3 border-b border-line px-5 py-3 text-left text-sm last:border-0 hover:bg-sunken/60 md:grid-cols-[1fr_7rem_9rem_11rem] md:gap-4 ${d.date === today ? "font-semibold" : ""}`}>
-              <span>
+            <button key={d.date} type="button" onClick={() => setTab(d.date)} className={`flex w-full items-center justify-between gap-3 border-b border-line px-4 py-3 text-left text-sm last:border-0 hover:bg-sunken/60 md:grid md:grid-cols-[1fr_7rem_9rem_11rem] md:gap-4 md:px-5 ${d.date === today ? "font-semibold" : ""}`}>
+              <span className="min-w-0">
                 {DAY_NAMES[i]} <span className="text-ink-3">{shortDate(d.date)}</span>
                 {d.date === today && <span className="ml-2 rounded bg-gold px-1.5 py-0.5 text-[10px] font-bold text-clapi-deep">HOY</span>}
               </span>
-              <span className="text-right tabular-nums">{d.deliveredCount}</span>
-              <span className="text-right tabular-nums">{formatCOP(d.total)}</span>
-              <span className="text-right tabular-nums">{formatCOP(d.agencyShare)}</span>
+              {/* Celular: lo generado y, debajo, los viajes y la parte de la agencia. Escritorio: columnas. */}
+              <span className="shrink-0 text-right md:hidden">
+                <span className="block font-semibold tabular-nums">{formatCOP(d.total)}</span>
+                <span className="block text-xs font-normal text-ink-3 tabular-nums">
+                  {d.deliveredCount} {d.deliveredCount === 1 ? "viaje" : "viajes"} · agencia {formatCOP(d.agencyShare)}
+                </span>
+              </span>
+              <span className="hidden text-right tabular-nums md:block">{d.deliveredCount}</span>
+              <span className="hidden text-right tabular-nums md:block">{formatCOP(d.total)}</span>
+              <span className="hidden text-right tabular-nums md:block">{formatCOP(d.agencyShare)}</span>
             </button>
           ))}
         </section>
@@ -183,22 +221,34 @@ export default function ArqueoPage() {
       <section className={`card overflow-hidden ${loading ? "opacity-60" : ""}`}>
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
           <h2 className="text-sm font-semibold">Por motorizado</h2>
+          {showDues && (
+            <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${unpaid ? "bg-danger-soft text-danger" : "bg-ok-soft text-ok"}`}>
+              {unpaid ? `${unpaid} de ${dues.length} sin cuadrar` : "Todos cuadraron"}
+            </span>
+          )}
         </div>
 
-        <div className="hidden grid-cols-[1fr_7rem_9rem_11rem] gap-4 border-b border-line bg-sunken/60 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3 md:grid">
+        <div className={`hidden gap-4 border-b border-line bg-sunken/60 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3 md:grid ${cols}`}>
           <span>Motorizado</span>
           <span className="text-right">Viajes</span>
           <span className="text-right">Generado</span>
           <span className="text-right">Para la agencia</span>
+          {showDues && <span className="text-right">Cuadre</span>}
         </div>
 
         {data.couriers.map((row) => (
-          <div key={row.courierName} className="border-b border-line px-5 py-4 last:border-0 md:grid md:grid-cols-[1fr_7rem_9rem_11rem] md:items-center md:gap-4">
+          <div key={row.courierName} className={`border-b border-line px-5 py-4 last:border-0 md:grid md:items-center md:gap-4 ${cols}`}>
             <span className="flex items-center gap-3 font-semibold">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-clapi text-xs font-bold text-white">
                 {initials(row.courierName)}
               </span>
-              {row.courierName}
+              <span className="min-w-0 flex-1 truncate">{row.courierName}</span>
+              {/* Celular: el cuadre a la derecha del nombre. */}
+              {showDues && (
+                <span className="md:hidden">
+                  <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
+                </span>
+              )}
             </span>
 
             {/* Celular: tres datos en fila debajo del nombre. Escritorio: columnas. */}
@@ -213,9 +263,32 @@ export default function ArqueoPage() {
               </span>
               <span className="rounded-lg bg-sunken px-2.5 py-1.5 md:bg-transparent md:p-0 md:text-right">
                 <span className="block text-[10px] font-semibold uppercase text-ink-3 md:hidden">Agencia {rate}</span>
-                <span className="font-semibold tabular-nums">{formatCOP(row.agencyShare)}</span>
+                <span className="font-semibold tabular-nums">{formatCOP(row.toPay ?? row.agencyShare)}</span>
+                {row.adjustments?.length ? <span className="block text-[11px] text-ink-3 tabular-nums">{formatCOP(row.agencyShare)} del {rate}</span> : null}
               </span>
             </div>
+            {/* Semana: los ajustes de la central sobre lo que debe, y agregar otro. */}
+            {isWeek && row.courierId > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 md:col-span-full md:mt-0">
+                {row.adjustments?.map((a) => (
+                  <span key={a.id} className="flex items-center gap-1 rounded-lg bg-sunken px-2 py-1 text-xs">
+                    <span className={`font-semibold tabular-nums ${a.amount < 0 ? "text-ok" : "text-danger"}`}>{signedCOP(a.amount)}</span>
+                    <span className="text-ink-2">{a.reason}</span>
+                    <button type="button" onClick={() => setRemoving({ row, id: a.id, label: `${signedCOP(a.amount)} · ${a.reason}` })} aria-label="Quitar ajuste" className="rounded p-0.5 text-ink-3 can-hover:hover:text-danger">
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                <button type="button" onClick={() => setAdding(row)} className="rounded-lg px-2 py-1 text-xs font-semibold text-clapi can-hover:hover:bg-sunken">
+                  + Ajuste
+                </button>
+              </div>
+            )}
+            {showDues && (
+              <span className="hidden justify-end md:flex">
+                <DuesButton row={row} onPaid={() => setPaid(row, true)} onUndo={() => setUnpaying(row)} />
+              </span>
+            )}
           </div>
         ))}
 
@@ -223,6 +296,146 @@ export default function ArqueoPage() {
           <p className="px-5 py-12 text-center text-sm text-ink-3">{isWeek ? "No hubo entregas cerradas esta semana." : `No hubo entregas cerradas ${dayLabel}.`}</p>
         )}
       </section>
+
+      {adding && <AdjustmentDialog row={adding} week={week} onClose={() => setAdding(null)} onSaved={() => setReload((n) => n + 1)} />}
+
+      {removing && (
+        <ConfirmDialog
+          title={`¿Quitar el ajuste de ${removing.row.courierName}?`}
+          points={[removing.label]}
+          confirmLabel="Sí, quitar"
+          onConfirm={async () => {
+            const res = await fetch(`/api/settlement/adjustments/${removing.id}`, { method: "DELETE" }).catch(() => null);
+            if (!res?.ok) setFailed(true);
+            setReload((n) => n + 1);
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+
+      {unpaying && (
+        <ConfirmDialog
+          title={`¿Quitar el pago de ${unpaying.courierName}?`}
+          points={["La semana vuelve a quedar sin cuadrar.", "Si ya venció el plazo, no puede conectarse escribiendo hola."]}
+          confirmLabel="Sí, quitar"
+          onConfirm={() => setPaid(unpaying, false)}
+          onClose={() => setUnpaying(null)}
+        />
+      )}
     </div>
+  );
+}
+
+/** «+2.000» o «−1.000». */
+function signedCOP(n: number) {
+  return `${n < 0 ? "−" : "+"}${formatCOP(Math.abs(n))}`;
+}
+
+/**
+ * «+ Ajuste» (docs/INTERVENCION-MANUAL.md, «Ajustes en las cuentas»): suma o
+ * resta a lo que la moto le debe a la agencia esa semana, con el motivo.
+ */
+function AdjustmentDialog({ row, week, onClose, onSaved }: { row: SettlementRow; week: string; onClose: () => void; onSaved: () => void }) {
+  const [sign, setSign] = useState<1 | -1>(-1);
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    const pesos = parsePesos(value);
+    if (!pesos) return setError("Escribe el valor en pesos.");
+    if (!reason.trim()) return setError("Escribe el motivo.");
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/settlement/adjustments", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ courierId: row.courierId, semana: week, amount: sign * pesos, reason: reason.trim() }),
+    }).catch(() => null);
+    setBusy(false);
+    if (res?.ok) {
+      onSaved();
+      return onClose();
+    }
+    const data = await res?.json().catch(() => ({}));
+    setError(typeof data?.error === "string" ? data.error : "No se pudo guardar. Intenta de nuevo.");
+  }
+
+  const field = "ease-ui h-10 w-full min-w-0 rounded-xl bg-sunken px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/40";
+  return (
+    <Modal label={`Ajuste de ${row.courierName}`} onClose={onClose}>
+      <p className="text-base font-semibold text-ink">Ajuste de {row.courierName}</p>
+      <p className="-mt-2 text-xs text-ink-3">Sobre lo que le debe a la agencia esta semana ({formatCOP(row.toPay ?? row.agencyShare)}).</p>
+      <div className="grid grid-cols-2 gap-1.5">
+        {([
+          [-1, "Debe menos"],
+          [1, "Debe más"],
+        ] as const).map(([s, label]) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={sign === s}
+            onClick={() => setSign(s)}
+            className={`ease-ui h-9 rounded-xl text-sm font-semibold ${sign === s ? "bg-clapi text-white" : "bg-sunken text-ink-2 can-hover:hover:bg-clapi-soft"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <label className="flex flex-col gap-1 text-xs font-semibold text-ink-2">
+        Valor
+        <input value={value} onChange={(e) => setValue(e.target.value)} inputMode="numeric" placeholder="5.000" className={field} autoFocus />
+      </label>
+      <label className="flex flex-col gap-1 text-xs font-semibold text-ink-2">
+        Motivo
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} placeholder="Descuento, bono, corrección…" className={field} />
+      </label>
+      {error && <p className="text-xs font-medium text-danger">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={onClose} className="ease-ui h-10 flex-1 rounded-xl bg-sunken text-sm font-semibold text-ink-2">
+          Volver
+        </button>
+        <button type="button" disabled={busy} onClick={() => void submit()} className="ease-ui h-10 flex-1 rounded-xl bg-clapi text-sm font-semibold text-white disabled:opacity-50">
+          {busy ? "Guardando…" : "Guardar"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/** «mar 9:40 a. m.»: cuándo se marcó «Pagó». */
+function paidLabel(iso: string) {
+  return `${DAY_NAMES[weekdayIndex(bogotaDate(new Date(iso)))].toLowerCase()} ${timeOfDay(iso)}`;
+}
+
+/**
+ * El cuadre de una moto en la semana: «Pagó» para marcarlo (en rojo si ya
+ * venció el plazo) o, ya marcado, cuándo, y al tocarlo se puede quitar. Nada
+ * para los administradores ni las semanas sin terminar.
+ */
+function DuesButton({ row, onPaid, onUndo }: { row: SettlementRow; onPaid: () => void; onUndo: () => void }) {
+  const dues = row.dues;
+  if (!dues || dues.status === "open") return null;
+  if (dues.status === "paid") {
+    return (
+      <button type="button" onClick={onUndo} title="Tocar para quitar el pago" className="flex items-center gap-1 rounded-lg bg-ok-soft px-2.5 py-1.5 text-xs font-semibold text-ok can-hover:hover:brightness-95">
+        <Check size={14} /> Pagó{dues.paidAt ? <span className="font-normal">· {paidLabel(dues.paidAt)}</span> : null}
+      </button>
+    );
+  }
+  const overdue = dues.status === "overdue";
+  return (
+    <span className="flex items-center gap-2">
+      {overdue && <span className="text-xs font-semibold text-danger">Debe</span>}
+      <button
+        type="button"
+        onClick={onPaid}
+        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 6:00 a. m."}
+        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${overdue ? "border-danger bg-danger-soft text-danger can-hover:hover:brightness-95" : "border-line bg-white text-ink-2 can-hover:hover:bg-sunken"}`}
+      >
+        Pagó
+      </button>
+    </span>
   );
 }

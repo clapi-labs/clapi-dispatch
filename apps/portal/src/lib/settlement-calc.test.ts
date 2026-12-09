@@ -7,7 +7,7 @@ const row = (name: string, fee: number, at: string, courierId = 1): DeliveredRow
 
 describe("summarize", () => {
   it("sin viajes: todo en cero", () => {
-    assert.deepEqual(summarize([]), { total: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] });
+    assert.deepEqual(summarize([]), { total: 0, surchargeTotal: 0, deliveredCount: 0, averageFee: 0, agencyRate: 0.1, agencyShare: 0, couriers: [] });
   });
 
   it("agrupa por moto, ordena por lo generado y calcula el 10 %", () => {

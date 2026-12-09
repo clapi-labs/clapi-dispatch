@@ -74,6 +74,8 @@ export type FareExample = {
   destinationZoneId: number;
   /** Cuántos restaurantes de la zona de origen se midieron. */
   restaurants: number;
+  /** Cuáles: para mostrar cuáles tienen una regla de precio a la zona de destino. */
+  restaurantIds: number[];
   /** Mediana de los km de cada restaurante al centro de la zona de destino. */
   km: number;
   kmMin: number;

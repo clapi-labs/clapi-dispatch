@@ -12,8 +12,8 @@ import {
 } from "../domain/demand";
 import { hasSignal } from "../domain/gps";
 import { db } from "./client";
-import { openTripCondition } from "./trip-lifecycle";
-import { assignments, couriers, demandChanges, demandState, settings, trips } from "./schema";
+import { deliveryTripCondition, openTripCondition } from "./trip-lifecycle";
+import { assignments, couriers, demandChanges, demandRejections, demandState, restaurants, settings, trips } from "./schema";
 import { dispatchableCourier } from "./simulator-flag";
 
 /**
@@ -50,11 +50,12 @@ export async function measureDemand(config: DemandConfig, now = new Date()): Pro
       })
       .from(couriers)
       .where(and(eq(couriers.active, true), dispatchableCourier(), inArray(couriers.status, ["available", "busy"]))),
-    db.select({ readyAt: trips.readyAt }).from(trips).where(eq(trips.status, "pending")),
+    // Los encargos no cuentan como demanda: los coordina la central y el engine no los asigna.
+    db.select({ readyAt: trips.readyAt }).from(trips).where(and(eq(trips.status, "pending"), deliveryTripCondition())),
     db
       .select({ n: sql<number>`count(*)::int` })
       .from(trips)
-      .where(and(gt(trips.createdAt, since), ne(trips.status, "cancelled"))),
+      .where(and(gt(trips.createdAt, since), ne(trips.status, "cancelled"), deliveryTripCondition())),
   ]);
 
   // Con GPS cuentan las que lo tienen en vivo, como en el algoritmo. Si
@@ -162,3 +163,26 @@ export async function runDemand(now = new Date()): Promise<{ level: DemandLevel;
   return { level: updated.length ? step.state.level : (await getDemandLevel()), changed, metrics };
 }
 
+
+/** Un pedido que no se recibió porque ninguna moto llegaba en 40 min (#160). */
+export async function recordDemandRejection(values: { conversationId: number | null; restaurantId: number | null; arrivalMin: number; retryMin: number }) {
+  await db.insert(demandRejections).values(values);
+}
+
+/** Los pedidos no recibidos por demanda desde `since`, el más reciente primero, con el nombre del restaurante. */
+export async function listDemandRejections(since: Date, limit = 100) {
+  return db
+    .select({
+      id: demandRejections.id,
+      at: demandRejections.at,
+      arrivalMin: demandRejections.arrivalMin,
+      retryMin: demandRejections.retryMin,
+      conversationId: demandRejections.conversationId,
+      restaurantName: restaurants.name,
+    })
+    .from(demandRejections)
+    .leftJoin(restaurants, eq(restaurants.id, demandRejections.restaurantId))
+    .where(gt(demandRejections.at, since))
+    .orderBy(desc(demandRejections.at))
+    .limit(limit);
+}

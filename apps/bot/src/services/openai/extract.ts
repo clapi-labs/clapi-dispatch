@@ -1,8 +1,11 @@
 import {
   ambiguousAddress,
   buildExtractionPrompt,
+  deliveryLabel,
   DOUBTFUL_FIELDS,
   fixPaymentMethod,
+  looksLikeCancelRequest,
+  looksLikeErrand,
   mergeDebtClaim,
   parseDebtClaim,
   rescuePriceQuestion,
@@ -14,6 +17,7 @@ import {
 } from "@dispatch/shared";
 
 import { env } from "../../env";
+import { callOpenAi } from "./usage";
 import type { DownloadedImage } from "@/services/whatsapp/client";
 
 /** `confirms`: el restaurante aceptó el servicio cotizado (lo dice el modelo;
@@ -21,10 +25,17 @@ import type { DownloadedImage } from "@/services/whatsapp/client";
 /** `query`: el mensaje pregunta algo en vez de pedir (docs/BOT.md, consultas). */
 /** `claim`: el restaurante reclama su plata o su datáfono, o avisa que cierra (#61). */
 /** `intent`: «cotizar» si solo pregunta el precio, «pedir» si pide el servicio (null: ninguno). */
+/** `errand`: pide que le compren o le traigan algo, no llevar su comida a un
+ *  cliente (`byModel` lo vio el modelo, `byText` la red de seguridad en código);
+ *  null si ninguno lo vio. Va a la central. */
+/** `cancel`: pide cancelar un pedido ya creado (igual que `errand`: el modelo o
+ *  la red en código). La cancela la central. */
 export type ExtractionOutcome = {
   fields: Interpretation;
   query: "estado" | "cobertura" | null;
   claim?: DebtClaim | null;
+  errand?: { byModel: boolean; byText: boolean } | null;
+  cancel?: { byModel: boolean; byText: boolean } | null;
   intent: "cotizar" | "pedir" | null;
   confirms: boolean;
   confused: boolean;
@@ -51,8 +62,11 @@ function knownForModel(known: OrderDraft) {
     etapa: known.etapa,
     soloPrecio: known.soloPrecio ?? false,
     origenRestaurante: known.origenRestaurante,
-    entregas: known.entregas.map(({ direccionEntrega, detalleDireccion, esConjunto, telefonoCliente, nombreCliente, valorACobrar, metodoPago, listoEnMinutos, notas, dudas }) => ({
+    entregas: known.entregas.map(({ direccionEntrega, direccionAlterna, barrio, detalleDireccion, esConjunto, telefonoCliente, nombreCliente, valorACobrar, metodoPago, listoEnMinutos, notas, dudas }) => ({
       direccionEntrega,
+      ...(direccionAlterna ? { direccionAlterna } : {}),
+      // Como el bot la nombró en sus mensajes: «el de la comuna 16» habla de esta.
+      comoLaNombro: deliveryLabel({ barrio: barrio ?? null, direccionEntrega }),
       detalleDireccion,
       esConjunto,
       telefonoCliente,
@@ -81,9 +95,13 @@ export function customerPhone(raw: unknown): { phone: string | null; doubtful: b
 
 /** Una entrega tal como la devolvió el modelo, validada campo por campo. */
 export function parseDelivery(raw: Record<string, unknown>): Interpretation["entregas"][number] {
+  // «34.000» en una factura a veces llega como el número 34: nadie cobra
+  // menos de mil pesos, así que va en miles.
   const valor =
     typeof raw.valorACobrar === "number"
-      ? raw.valorACobrar
+      ? raw.valorACobrar > 0 && raw.valorACobrar < 1000
+        ? Math.round(raw.valorACobrar * 1000)
+        : raw.valorACobrar
       : typeof raw.valorACobrar === "string" && /\d/.test(raw.valorACobrar)
         ? Number(raw.valorACobrar.replace(/\D/g, ""))
         : null;
@@ -109,6 +127,7 @@ export function parseDelivery(raw: Record<string, unknown>): Interpretation["ent
     detalleDireccion: door.detalleDireccion,
     esConjunto: door.esConjunto,
     barrio: text(raw.barrio),
+    direccionAlterna: text(raw.direccionAlterna),
     // Solo los nombres conocidos y que tengan un valor: dudar de un null no aporta.
     dudas: doubts.length ? [...new Set(doubts)] : null,
   };
@@ -164,13 +183,8 @@ export async function interpretMessage(
     ],
   });
 
-  const call = () =>
-    fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.openai.apiKey}` },
-      body,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
+  // Cada intento se mide aparte: el que se repite también se puede cobrar.
+  const call = () => callOpenAi({ body, signal: AbortSignal.timeout(TIMEOUT_MS) }, images.length);
 
   try {
     let response: Response;
@@ -207,6 +221,11 @@ export async function interpretMessage(
     }
 
     const claim = mergeDebtClaim(parseModelClaim(raw.reclamo), parseDebtClaim(messageText));
+    // Basta con que uno de los dos lo vea: un encargo tomado como domicilio crea un viaje al revés.
+    const errandByModel = raw.encargo === true;
+    const errandByText = looksLikeErrand(messageText);
+    const cancelByModel = raw.cancelar === true;
+    const cancelByText = looksLikeCancelRequest(messageText);
 
     return {
       fields: {
@@ -217,6 +236,8 @@ export async function interpretMessage(
       },
       query: raw.consulta === "estado" || raw.consulta === "cobertura" ? raw.consulta : null,
       claim,
+      errand: errandByModel || errandByText ? { byModel: errandByModel, byText: errandByText } : null,
+      cancel: cancelByModel || cancelByText ? { byModel: cancelByModel, byText: cancelByText } : null,
       intent: raw.intencion === "cotizar" || raw.intencion === "pedir" ? raw.intencion : rescue.rescued ? "cotizar" : null,
       confirms: raw.confirma === true,
       confused: rescue.confused && !claim,

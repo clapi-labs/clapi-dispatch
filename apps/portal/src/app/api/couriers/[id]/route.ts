@@ -1,7 +1,8 @@
+import { owesDues } from "@dispatch/shared/db";
 import type { CourierStatus } from "@dispatch/shared/db/schema";
 
 import { removeCourier, setCourierAdmin, setCourierEmergency, setCourierPhoto, updateCourierStatus } from "@/db/queries/couriers";
-import { notifyBot } from "@/lib/bot";
+import { callBot, notifyBot } from "@/lib/bot";
 import { readJsonObject } from "@/lib/json";
 import { isValidPhoto } from "@/lib/photo";
 
@@ -13,8 +14,9 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const { id } = await params;
   const body = (await readJsonObject(request)) ?? {};
 
+  // Quitar de la flota: el bot le avisa y le dice cómo pedir volver.
   if (body.active === false) {
-    await removeCourier(Number(id));
+    if (await removeCourier(Number(id))) await callBot("/api/internal/notify", { removedCourier: Number(id) });
     return Response.json({ ok: true });
   }
 
@@ -45,7 +47,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return Response.json({ error: "Estado inválido" }, { status: 400 });
   }
 
-  const { courier, returned } = await updateCourierStatus(Number(id), body.status as CourierStatus);
+  // Conectar a una moto que debe el cuadre semanal: solo si la central lo
+  // confirmó en la advertencia (`waiveDues`).
+  const waiveDues = body.waiveDues === true;
+  if (body.status === "available" && !waiveDues && (await owesDues(Number(id)))) {
+    return Response.json({ error: "Debe el cuadre semanal", owesDues: true }, { status: 409 });
+  }
+
+  const { courier, returned } = await updateCourierStatus(Number(id), body.status as CourierStatus, { waiveDues });
   await notifyBot({ unassigned: returned.map((tripId) => ({ tripId, courierId: Number(id) })) });
   return Response.json(courier);
 }

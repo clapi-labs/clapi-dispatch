@@ -1,4 +1,8 @@
+import type { DuesStatus } from "@dispatch/shared/domain/weekly-dues";
+
 export type TripStatus = "pending" | "assigned" | "en_route" | "delivered" | "cancelled";
+/** `errand`: un encargo (comprarle o traerle algo al restaurante). Lo asigna solo la central. */
+export type TripKind = "delivery" | "errand";
 export type PaymentMethod = "efectivo" | "transferencia" | "datafono";
 export type CourierStatus = "available" | "busy" | "paused" | "offline";
 
@@ -6,6 +10,8 @@ export type Trip = {
   id: number;
   code: string;
   status: TripStatus;
+  /** Sin el dato (datos de ejemplo viejos), un domicilio. */
+  kind?: TripKind;
   originRestaurantName: string;
   pickupAddress: string | null;
   deliveryAddress: string;
@@ -24,6 +30,13 @@ export type Trip = {
   fareTablePrice?: number | null;
   fareAdjustment?: number | null;
   fareZoneName?: string | null;
+  /** La regla restaurante → zona que puso el precio; la tabla y el ajuste
+   *  son lo que habría salido sin ella. */
+  fareRuleName?: string | null;
+  /** Lo que se le dijo al restaurante antes de confirmar (#160): el tope en
+   *  minutos y la hora que da. Nulos si no se le dijo. */
+  promisedPickupMin?: number | null;
+  promisedPickupAt?: string | null;
   createdAt: string;
   updatedAt: string;
   courierName: string | null;
@@ -62,6 +75,17 @@ export type Trip = {
   dispatchNote?: string | null;
   dispatchAt?: string | null;
   pickupLocation?: { lat: number; lng: number } | null;
+  /** Nulo: la entrega no tiene punto en el mapa (la central aprobó la
+   *  dirección escrita). Se asigna igual, sin Waze ni GPS en la entrega. */
+  deliveryLocation?: { lat: number; lng: number } | null;
+  /** La cancelación: cuándo, por qué y lo que se cobró (nulo si no se cobró). */
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
+  cancelFee?: number | null;
+  /** Recargo por datáfono, fijado al entregar; suma a lo generado en Finanzas. */
+  datafonoSurcharge?: number;
+  /** Lo que la central corrigió a mano en lo cobrado («Ajustar valor»). */
+  chargeAdjustments?: { field: "domicilio" | "recargo" | "cobro_cancelacion"; before: number; after: number; reason: string; userName: string | null; createdAt: string }[];
 };
 
 export type Courier = {
@@ -95,6 +119,8 @@ export type Courier = {
   simulator?: { role: "simulated" | "test" | "real"; partner: string | null } | null;
   /** Pendientes de regreso abiertos, por motivo (Pendientes). */
   returnDebts?: { datafono: number; plata: number } | null;
+  /** Debe un cuadre semanal vencido: al conectarla desde Flota, la central lo confirma. */
+  owesDues?: boolean;
   /** Su ruta en orden, con los regresos al restaurante como paradas (`B`). */
   route?: { kind: "R" | "C" | "W" | "V" | "B"; text: string }[];
 };
@@ -148,6 +174,10 @@ export type CourierProfile = {
   emergencyContactPhone: string | null;
   /** Lo que se configura en la app de su celular para reportar el GPS. */
   gpsDeviceId?: string | null;
+  /** Cuándo autorizó el uso de datos y ubicación GPS (Ley 1581). */
+  gpsConsentAt?: string | null;
+  /** Cuándo completó la activación inicial por WhatsApp con señal GPS verificada. */
+  onboardingCompletedAt?: string | null;
 };
 
 export type SettlementRow = {
@@ -158,17 +188,32 @@ export type SettlementRow = {
   earned: number;
   /** El porcentaje de la agencia sobre lo que generó. */
   agencyShare: number;
+  /** Solo en la vista de la semana: los ajustes de la central sobre lo que
+   *  debe (positivo suma, negativo resta) y lo que debe con ellos. */
+  adjustments?: CourierAdjustment[];
+  toPay?: number;
+  /** Cuadre semanal (solo en la vista de la semana, desde que cuenta el cuadre y
+   *  sin los administradores): `open` la semana no ha terminado, `pending` en
+   *  plazo, `overdue` vencido, `paid` la central marcó «Pagó» (`paidAt`). */
+  dues?: { status: DuesStatus; paidAt: string | null };
 };
 
 /** El cierre del día: solo los domicilios. El valor del pedido es del
  *  restaurante y no entra. */
+export type CourierAdjustment = { id: number; amount: number; reason: string; userName: string | null; createdAt: string };
+
 export type Settlement = {
+  /** Lo generado: domicilios más recargos por datáfono. */
   total: number;
+  /** De ese total, lo que es recargo por datáfono. */
+  surchargeTotal: number;
   deliveredCount: number;
   averageFee: number;
   /** 0.1 = 10 %. */
   agencyRate: number;
   agencyShare: number;
+  /** Solo en la vista de la semana: la suma de los ajustes de todas las motos. */
+  adjustmentsTotal?: number;
   couriers: SettlementRow[];
   /** Solo si se pidió una semana (`?semana=` o `?dia=`): lunes y domingo, `YYYY-MM-DD`. */
   week?: { start: string; end: string };

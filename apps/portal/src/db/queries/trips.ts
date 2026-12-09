@@ -1,6 +1,6 @@
 import { desc, eq, gte, or, sql } from "drizzle-orm";
 
-import { courierRoutesFor, db, getBotConfig, getEngineConfig, openTripCondition, routeKm, schema } from "@dispatch/shared/db";
+import { courierRoutesFor, db, getBotConfig, getEngineConfig, openTripCondition, routeKm, schema, tripChargeHistory } from "@dispatch/shared/db";
 import { isTripOpen, phaseAlertAt, tripBlockage, type DeliveryPlace } from "@dispatch/shared";
 
 export type TripRow = typeof schema.trips.$inferSelect;
@@ -101,7 +101,13 @@ export async function listTrips(): Promise<TripWithAssignment[]> {
   const next = new Map<number, number | undefined>();
   for (const [courierId, stops] of routes) next.set(courierId, stops[0]?.tipo === "B" ? undefined : stops[0]?.pedido);
 
-  const blockageOf = (r: (typeof rows)[number]) => (r.assignedAt ? tripBlockage({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config) : null);
+  // Lo que la central corrigió a mano en lo cobrado (Ajustar valor), para mostrar el rastro.
+  const history = await tripChargeHistory(rows.filter((r) => r.trip.status === "delivered" || r.trip.status === "cancelled").map((r) => r.trip.id));
+  const adjustmentsOf = (tripId: number) => history.filter((h) => h.tripId === tripId).map(({ tripId: _, ...h }) => h);
+
+  // Un encargo no tiene plazos de domicilio (recoger, entregar): no se pone en rojo ni avisa.
+  const watched = (r: (typeof rows)[number]) => r.assignedAt !== null && r.trip.kind === "delivery";
+  const blockageOf = (r: (typeof rows)[number]) => (watched(r) ? tripBlockage({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config) : null);
 
   return rows.map((r) => ({
     ...r.trip,
@@ -125,10 +131,11 @@ export async function listTrips(): Promise<TripWithAssignment[]> {
     deliveryPlace: r.deliveryPlace,
     returnStartedAt: r.returnStartedAt,
     finishedAt: r.finishedAt,
-    alertAt: r.assignedAt ? phaseAlertAt({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config, { notNext: next.get(r.courierId ?? 0) !== r.trip.id }) : null,
+    alertAt: watched(r) ? phaseAlertAt({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config, { notNext: next.get(r.courierId ?? 0) !== r.trip.id }) : null,
     dispatchNote: mode === "auto" && r.trip.status === "pending" ? r.engineReason : null,
     dispatchAt: mode === "auto" && r.trip.status === "pending" ? r.engineDispatchAt : null,
     blockageKind: blockageOf(r)?.kind ?? null,
     blockageAt: blockageOf(r)?.at ?? null,
+    chargeAdjustments: adjustmentsOf(r.trip.id),
   }));
 }

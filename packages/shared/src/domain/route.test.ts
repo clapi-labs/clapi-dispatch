@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  aboardBefore,
   idlePayText,
   orderRoute,
   routeText,
@@ -143,5 +144,18 @@ describe("mensajes de los regresos", () => {
 
   it("«Aprovecha: pasa por X a pagar» con la moto libre", () => {
     assert.equal(idlePayText("Donde Lucho", "A-07 y A-08"), "💵 Aprovecha: pasa por Donde Lucho a pagar (A-07 y A-08). Cuando lo hagas, toca «Ya pagué».");
+  });
+});
+
+describe("aboardBefore: se devuelve a recoger con comida encima", () => {
+  it("lo recogido (solo queda su entrega) que va después de la recogida nueva", () => {
+    const route = [{ tipo: "R" as const, pedido: 2 }, { tipo: "C" as const, pedido: 1 }, { tipo: "C" as const, pedido: 2 }];
+    assert.deepEqual(aboardBefore(route, 2), [1]);
+  });
+
+  it("si entrega primero, o si lo otro tampoco lo ha recogido, nada", () => {
+    assert.deepEqual(aboardBefore([{ tipo: "C", pedido: 1 }, { tipo: "R", pedido: 2 }, { tipo: "C", pedido: 2 }], 2), []);
+    assert.deepEqual(aboardBefore([{ tipo: "R", pedido: 2 }, { tipo: "R", pedido: 1 }, { tipo: "C", pedido: 1 }, { tipo: "C", pedido: 2 }], 2), []);
+    assert.deepEqual(aboardBefore([{ tipo: "C", pedido: 1 }], 2), []);
   });
 });

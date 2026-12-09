@@ -70,6 +70,11 @@ input { font: inherit; width: 100%; border: 1px solid var(--line); border-radius
 select { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); color: var(--fg); }
 .money { display: flex; align-items: center; gap: 6px; }
 .money input { text-align: right; font-family: var(--font-mono); }
+.hours { display: flex; align-items: center; gap: 8px; }
+.hours input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+.hours span { color: var(--muted); font-size: 13px; }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 14px; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 0; flex: none; }
 .fare { width: 100%; max-width: 100%; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 12px; margin: 4px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--panel); color: var(--fg); font-size: 13px; }
 .fare dt { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .fare dd { margin: 0; min-width: 0; text-align: right; font-family: var(--font-mono); white-space: normal; overflow-wrap: anywhere; }
@@ -202,6 +207,11 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
           <label class="label" for="zAdj">Ajuste de precio</label>
           <div class="money"><span>$</span><input id="zAdj" type="text" inputmode="text" placeholder="0" autocomplete="off"></div>
           <p class="status">Se suma al precio de la tabla por km cuando la entrega queda en esta zona; con un menos adelante («-1.000») se resta. Aplica desde la siguiente cotización.</p>
+          <label class="label" for="zOpen">Horario de la zona</label>
+          <div class="hours"><input id="zOpen" type="time" aria-label="Desde"><span>a</span><input id="zClose" type="time" aria-label="Hasta"></div>
+          <p class="status">Vacío: la zona sigue el horario general. Con horario, a esta zona solo se toman entregas a esas horas, dentro del horario de cada restaurante; fuera de ellas el bot le dice al restaurante a qué horas llegamos. Puede pasar la medianoche (de 6:00 p. m. a 1:00 a. m.).</p>
+          <label class="check"><input id="zUnits" type="checkbox"> Solo unidades (conjuntos y edificios)</label>
+          <p class="status">Marcada, a una entrega en esta zona el bot siempre le pide torre y apartamento, aunque el mensaje no diga que es un conjunto. Si el restaurante dice que es una casa, no insiste.</p>
           <p class="status" id="vertexInfo"></p>
           <ul class="howto">
             <li>Arrastra una esquina para moverla.</li>
@@ -400,6 +410,8 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
       const li = el("li", { className: "zone", tabIndex: 0 },
         el("span", { className: "dot zone" }), el("span", { className: "name", textContent: z.name }),
         ...(z.fareAdjustment ? [el("span", { className: "tag adj", title: "Ajuste de precio", textContent: signed(z.fareAdjustment) })] : []),
+        ...(z.opensAt && z.closesAt ? [el("span", { className: "tag", title: "Horario de la zona", textContent: `${z.opensAt}–${z.closesAt}` })] : []),
+        ...(z.onlyUnits ? [el("span", { className: "tag", title: "Solo unidades: pide torre y apto", textContent: "🏢" })] : []),
         el("span", { className: "tag", textContent: `${z.ring.length} esq.` }));
       li.setAttribute("aria-current", ed && ed.zoneId === z.id ? "true" : "false");
       li.onclick = () => editZone(z.id);
@@ -473,6 +485,8 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
     $("formKind").append(el("span", { className: "dot zone" }), ed.zoneId ? "Editar zona" : ed.drawing ? "Nueva zona, a mano" : "Nueva zona, desde un barrio");
     $("zName").value = opts.name;
     $("zAdj").value = opts.fareAdjustment ? formatAdj(String(opts.fareAdjustment)) : "";
+    $("zOpen").value = opts.opensAt ?? ""; $("zClose").value = opts.closesAt ?? "";
+    $("zUnits").checked = !!opts.onlyUnits;
     $("formStatus").textContent = ""; $("formStatus").className = "status";
     resetDelete();
     undoBtn.hidden = false; removeBtn.hidden = false; mapSaveBtn.hidden = false;
@@ -491,7 +505,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
   function editZone(id) {
     const z = zones.find((x) => x.id === id); if (!z) return;
     resetAll();
-    openEditor({ zoneId: z.id, name: z.name, barrioCode: z.barrioCode ?? null, fareAdjustment: z.fareAdjustment ?? 0, ring: z.ring.map((p) => [...p]), drawing: false });
+    openEditor({ zoneId: z.id, name: z.name, barrioCode: z.barrioCode ?? null, fareAdjustment: z.fareAdjustment ?? 0, opensAt: z.opensAt ?? null, closesAt: z.closesAt ?? null, onlyUnits: !!z.onlyUnits, ring: z.ring.map((p) => [...p]), drawing: false });
   }
 
   /** Guarda el borde de ahora para poder deshacer el próximo cambio. */
@@ -632,7 +646,10 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
     if (ed.ring.length > MAX_VERTICES) { status(`Máximo ${MAX_VERTICES} esquinas.`, true); return; }
     const fareAdjustment = parseAdj($("zAdj").value);
     if (fareAdjustment === null) { status("El ajuste debe ser un número de pesos, de -200.000 a 200.000.", true); $("zAdj").focus(); return; }
-    const body = { name, barrioCode: ed.barrioCode, fareAdjustment, ring: ed.ring.map(([lat, lng]) => ({ lat: +lat.toFixed(6), lng: +lng.toFixed(6) })) };
+    const opensAt = $("zOpen").value || null, closesAt = $("zClose").value || null;
+    if (!opensAt !== !closesAt) { status("El horario necesita las dos horas (desde y hasta), o ninguna.", true); $(opensAt ? "zClose" : "zOpen").focus(); return; }
+    if (opensAt && opensAt === closesAt) { status("La hora de inicio y la de cierre no pueden ser la misma.", true); $("zClose").focus(); return; }
+    const body = { name, barrioCode: ed.barrioCode, fareAdjustment, opensAt, closesAt, onlyUnits: $("zUnits").checked, ring: ed.ring.map(([lat, lng]) => ({ lat: +lat.toFixed(6), lng: +lng.toFixed(6) })) };
     $("saveBtn").disabled = true; mapSaveBtn.disabled = true; status("Guardando…");
     try {
       if (ed.zoneId) await api("/api/zonas/" + ed.zoneId, { method: "PUT", body: JSON.stringify(body) });
@@ -645,6 +662,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
   $("saveBtn").onclick = save;
   mapSaveBtn.onclick = save;
   $("zName").addEventListener("input", () => { if (ed) ed.dirty = true; });
+  for (const id of ["zOpen", "zClose", "zUnits"]) $(id).addEventListener("input", () => { if (ed) ed.dirty = true; });
   $("zName").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
   $("zAdj").addEventListener("input", () => { $("zAdj").value = formatAdj($("zAdj").value); if (ed) ed.dirty = true; });
   $("zAdj").addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
@@ -734,6 +752,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
     if (address) v.append(el("small", { textContent: address + (r.neighborhood ? " · " + r.neighborhood : "") }));
     v.append(el("span", { className: "mono", textContent: `${r.point.lat.toFixed(5)}, ${r.point.lng.toFixed(5)}` }));
     box.append(v);
+    if (r.hours) box.append(el("p", { className: "status" + (r.hours.openNow ? "" : " err"), style: "margin-top:8px", textContent: `Horario de «${r.hours.zone}»: de ${r.hours.opensAt} a ${r.hours.closesAt}. ${r.hours.openNow ? "Ahora sí se toma." : "A esta hora el bot no lo toma y le dice al restaurante el horario."}` }));
     if ($("testRest").value) box.append(quoteBox(r));
   }
   /** La cotización real desde el restaurante: la misma cuenta del bot. */
@@ -749,6 +768,7 @@ select { font: inherit; width: 100%; border: 1px solid var(--line); border-radiu
       ...row("Distancia", kmText(q.km)),
       ...row("Tabla por km", pesos(q.table)),
       ...row(q.zone ? `Ajuste de «${q.zone.name}»` : "Ajuste de zona", q.zone ? signed(q.adjustment) : "sin zona"),
+      ...(q.rule ? row(`Regla ${q.rule.name}`, "manda") : []),
       ...row("Total", pesos(q.total), "total"));
     box.append(dl);
     if (r.kind === "cerca") box.append(el("p", { className: "status", textContent: "Cerca del borde: el bot le pregunta a la central antes de aceptar este precio." }));
