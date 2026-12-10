@@ -219,6 +219,8 @@ function badgeFor(href: string, pending: number, needsHelp: number, addresses = 
   return 0;
 }
 
+export const ADDRESS_REVIEWS_EVENT = "address-reviews-changed";
+
 /** Cuántas direcciones esperan a la central: se pregunta cada minuto y al cambiar de sección. */
 function useAddressReviews(pathname: string) {
   const [count, setCount] = useState(0);
@@ -231,9 +233,12 @@ function useAddressReviews(pathname: string) {
         .catch(() => {});
     void load();
     const timer = setInterval(load, 60_000);
+    // «Direcciones» avisa cuando la central resuelve una.
+    window.addEventListener(ADDRESS_REVIEWS_EVENT, load);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      window.removeEventListener(ADDRESS_REVIEWS_EVENT, load);
     };
   }, [pathname]);
   return count;

@@ -75,6 +75,8 @@ export function AddressMap({ markers, chosen, onChoose }: { markers: AddressMark
     }
     if (markers.length === 1) m.setView([markers[0].lat, markers[0].lng], 17);
     else if (markers.length > 1) m.fitBounds(markers.map((p) => [p.lat, p.lng]), { padding: [40, 40], maxZoom: 18 });
+    // Sin ningún punto: Cali entera, para buscar el lugar.
+    else m.setView(CALI, 13);
   }, [ready, markers]);
 
   useEffect(() => {
@@ -86,7 +88,7 @@ export function AddressMap({ markers, chosen, onChoose }: { markers: AddressMark
   }, [ready, chosen]);
 
   return (
-    <div className="relative h-full min-h-72 overflow-hidden rounded-2xl border border-line">
+    <div className="relative isolate h-full min-h-72 overflow-hidden rounded-2xl border border-line">
       <style>{LEAFLET_CSS}</style>
       <div ref={mapEl} className="absolute inset-0" />
       {error && <p className="absolute inset-x-0 top-0 bg-danger-soft px-3 py-2 text-xs text-danger">No cargó el mapa: {error}</p>}

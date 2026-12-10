@@ -4,6 +4,7 @@ import { Check, MapPin, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 
 import { AddressMap, type AddressMarker, type MapPoint } from "@/components/AddressMap";
+import { ADDRESS_REVIEWS_EVENT } from "@/components/AppShell";
 import { ConfirmDialog } from "@/components/Modal";
 import { elapsedLabel, timeOfDay } from "@/lib/format";
 import { useLive } from "@/lib/live";
@@ -94,6 +95,7 @@ export default function DireccionesPage() {
     }
     flash(body.action === "point" ? `«${selected.text}» quedó con su punto` : `«${selected.text}» quedó como no válida`);
     setSelectedId(null);
+    window.dispatchEvent(new Event(ADDRESS_REVIEWS_EVENT));
     await refresh();
   }
 
