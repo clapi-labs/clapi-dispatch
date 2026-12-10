@@ -169,6 +169,7 @@ export default function DireccionesPage() {
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#6d28d9] align-middle" />El punto que tiene</span>
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#059669] align-middle" />Donde paró a entregar</span>
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#8b869c] align-middle" />Punto del pedido</span>
+              <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#2563eb] align-middle" />Dirección parecida</span>
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#d97706] align-middle" />El que elegiste</span>
             </p>
             <p className="text-xs text-ink-2">Toca un punto o el lugar exacto en el mapa para elegirlo.</p>
