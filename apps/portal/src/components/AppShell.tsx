@@ -16,15 +16,16 @@ import { getPushStatus, type PushStatus } from "@/lib/push";
 /** `desktopOnly`: no va en la barra del celular. */
 type NavItem = { href: string; label: string; short: string; icon: LucideIcon; desktopOnly?: boolean };
 
+// De lo que más se usa en el día a lo que se toca de vez en cuando (configuración al final).
 const NAV: NavItem[] = [
   { href: "/viajes", label: "Viajes", short: "Viajes", icon: LayoutGrid },
   { href: "/conversaciones", label: "Conversaciones", short: "Chats", icon: MessagesSquare },
   { href: "/flota", label: "Flota", short: "Flota", icon: Users },
   { href: "/pendientes", label: "Pendientes", short: "Pendientes", icon: Undo2 },
-  { href: "/arqueo", label: "Finanzas", short: "Finanzas", icon: Wallet },
-  { href: "/tarifas", label: "Tarifas", short: "Tarifas", icon: Tags },
-  { href: "/restaurantes", label: "Restaurantes", short: "Restaurantes", icon: Store },
   { href: "/direcciones", label: "Direcciones", short: "Direcciones", icon: MapPin },
+  { href: "/arqueo", label: "Finanzas", short: "Finanzas", icon: Wallet },
+  { href: "/restaurantes", label: "Restaurantes", short: "Restaurantes", icon: Store },
+  { href: "/tarifas", label: "Tarifas", short: "Tarifas", icon: Tags },
   // El mapa de zonas de servicio: se dibuja con el mouse o con el dedo.
   { href: "/zonas", label: "Zonas", short: "Zonas", icon: MapPinned },
 ];
