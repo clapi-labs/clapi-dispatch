@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { LEAFLET_CSS, loadLeaflet, OSM_TILES, type Leaflet } from "@/lib/leaflet";
 
 export type MapPoint = { lat: number; lng: number };
-export type AddressMarker = MapPoint & { kind: "current" | "stop" | "trip"; label: string };
+export type AddressMarker = MapPoint & { kind: "current" | "stop" | "trip" | "match"; label: string };
 
 const COLOR: Record<AddressMarker["kind"] | "chosen", string> = {
   current: "#6d28d9",
   stop: "#059669",
   trip: "#8b869c",
+  match: "#2563eb",
   chosen: "#d97706",
 };
 const CALI: [number, number] = [3.4372, -76.5225];
@@ -24,7 +25,8 @@ function dot(L: Leaflet, color: string, size: number) {
 /**
  * El mapa de una dirección en revisión: el punto que tiene (morado), dónde
  * paró el domiciliario en cada entrega (verde) y el punto de cada pedido
- * (gris). Tocar un punto o cualquier lugar del mapa lo elige (amarillo).
+ * (gris), y las direcciones parecidas para unirla (azul). Tocar un punto o
+ * cualquier lugar del mapa lo elige (amarillo).
  */
 export function AddressMap({ markers, chosen, onChoose }: { markers: AddressMarker[]; chosen: MapPoint | null; onChoose: (p: MapPoint) => void }) {
   const mapEl = useRef<HTMLDivElement>(null);

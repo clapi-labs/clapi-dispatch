@@ -1,4 +1,4 @@
-import { expireGooglePoints, purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
+import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
 import { disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
@@ -167,6 +167,8 @@ export async function POST(request: Request) {
     try {
       const expired = await expireGooglePoints();
       if (expired) console.log(`[tick] directorio: ${expired} puntos de Google de más de 30 días borrados`);
+      const lookups = await purgeOldAddressLookups();
+      if (lookups) console.log(`[tick] directorio: ${lookups} consultas de más de 180 días borradas`);
     } catch (error) {
       console.error("[tick] no se pudieron vencer los puntos de Google:", error);
     }

@@ -14,6 +14,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 import type { Interpretation, OrderDraft, PaymentMethod } from "../domain/extraction";
@@ -255,6 +256,9 @@ export const addresses = pgTable(
     reviewSince: timestamp("review_since", { withTimezone: true }),
     /** La central dijo que no es una dirección válida: no se busca en Google y se le pide corregirla al restaurante. */
     invalidAt: timestamp("invalid_at", { withTimezone: true }),
+    /** La central dijo que es la misma que otra («Unidad Reserva Campestre» y
+     *  «Reserva Campestre Pance»): se usa el punto de esa, y los pedidos quedan con ella. */
+    aliasOf: integer("alias_of").references((): AnyPgColumn => addresses.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -262,8 +266,29 @@ export const addresses = pgTable(
     uniqueIndex("addresses_municipality_key_idx").on(t.municipality, t.key),
     index("addresses_located_at_idx").on(t.locatedAt),
     index("addresses_review_idx").on(t.review),
+    // Buscar direcciones parecidas (trigramas, pg_trgm): «reserva campestre» encuentra «reserva campestre pance».
+    index("addresses_key_trgm_idx").using("gin", t.key.op("gin_trgm_ops")),
   ],
 );
+
+/**
+ * Cada vez que el bot ubica una entrega escrita, de dónde salió el punto: del
+ * directorio, de Google, de Places, o no se ubicó (pasó a la central) o el
+ * mapa no respondió. Es lo que muestra «Direcciones», «Cómo va aprendiendo».
+ * Se borra a los 180 días.
+ */
+export const addressLookups = pgTable(
+  "address_lookups",
+  {
+    id: serial("id").primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    outcome: text("outcome").notNull().$type<AddressLookupOutcome>(),
+    addressId: integer("address_id").references(() => addresses.id, { onDelete: "set null" }),
+  },
+  (t) => [index("address_lookups_at_idx").on(t.at)],
+);
+
+export type AddressLookupOutcome = "directory" | "google" | "places" | "not_found" | "failed";
 
 /**
  * - `not_found`: ni Google ni Places la ubicaron y pasó a la central.

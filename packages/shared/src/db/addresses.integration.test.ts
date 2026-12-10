@@ -6,6 +6,12 @@ import { eq } from "drizzle-orm";
 import {
   addressesForReview,
   addressId,
+  addressLearning,
+  mergeAddress,
+  purgeOldAddressLookups,
+  recordAddressLookup,
+  resolvedAddress,
+  searchAddresses,
   addressReviewCount,
   expireGooglePoints,
   findAddress,
@@ -16,7 +22,7 @@ import {
   type DirectoryKey,
 } from "./addresses";
 import { db } from "./client";
-import { addresses, addressObservations } from "./schema";
+import { addresses, addressLookups, addressObservations, trips } from "./schema";
 import { closeTestDatabase, createAssignment, createCourier, createTrip, integrationSkip, resetDatabase } from "./test-db";
 
 /** El directorio de direcciones contra Postgres de verdad. */
@@ -209,5 +215,95 @@ describe("la central revisa (Postgres)", { skip: integrationSkip }, () => {
     const [row] = await db.select().from(addresses);
     assert.equal(row.review, "not_found");
     assert.equal(row.reviewSince?.getTime(), NOW.getTime());
+  });
+});
+
+const NAME: DirectoryKey = { kind: "name", key: "reserva campestre", municipality: "cali", text: "Unidad Reserva Campestre" };
+const NAME_PANCE: DirectoryKey = { kind: "name", key: "reserva campestre pance", municipality: "cali", text: "Reserva Campestre Pance" };
+
+describe("alias: la misma dirección escrita de otra forma (Postgres)", { skip: integrationSkip }, () => {
+  it("unirla deja la otra como alias: usa su punto, y sus pedidos y paradas pasan a la otra", async () => {
+    const target = await rememberAddress(NAME, { location: A, source: "central" }, NOW);
+    const alias = await addressId(NAME_PANCE);
+    await markForReview(alias, "not_found", NOW);
+    const trip = await createTrip({ addressId: alias });
+    await db.insert(addressObservations).values({ addressId: alias, location: B, outcome: "review" });
+
+    assert.equal(await mergeAddress(alias, target, NOW), true);
+    assert.equal((await findAddress(NAME_PANCE, NOW))?.id, target, "escrita como el alias, sale con el punto de la otra");
+    assert.deepEqual((await findAddress(NAME_PANCE, NOW))?.location, A);
+    assert.equal(await addressId(NAME_PANCE), target, "los pedidos nuevos quedan con la otra");
+    const [movedTrip] = await db.select().from(trips).where(eq(trips.id, trip.id));
+    assert.equal(movedTrip.addressId, target);
+    assert.equal((await db.select().from(addressObservations))[0].addressId, target);
+    assert.equal(await addressReviewCount(), 0, "sale de la revisión");
+  });
+
+  it("lo que ubica Google escrito como el alias va a la otra, sin pisar un punto que manda más", async () => {
+    const target = await addressId(NAME);
+    const alias = await addressId(NAME_PANCE);
+    await mergeAddress(alias, target, NOW);
+    assert.equal(await rememberAddress(NAME_PANCE, { location: B, source: "google" }, NOW), target);
+    assert.deepEqual((await resolvedAddress(NAME))?.location, B);
+    await rememberAddress(NAME, { location: A, source: "central" }, NOW);
+    await rememberAddress(NAME_PANCE, { location: B, source: "google" }, NOW);
+    assert.deepEqual((await resolvedAddress(NAME))?.location, A);
+  });
+
+  it("no hay cadenas: unir a un alias es unir a su dirección, y los alias de la que se une se mueven", async () => {
+    const a = await addressId(KEY);
+    const b = await addressId(NAME);
+    const c = await addressId(NAME_PANCE);
+    await mergeAddress(c, b, NOW);
+    await mergeAddress(b, a, NOW);
+    const rows = await db.select().from(addresses);
+    assert.equal(rows.find((r) => r.id === c)?.aliasOf, a);
+    assert.equal(rows.find((r) => r.id === b)?.aliasOf, a);
+    assert.equal(await mergeAddress(a, c, NOW), false, "una dirección no se une a sí misma");
+  });
+
+  it("las parecidas se encuentran por su clave, sin tildes ni «unidad»; no salen la misma, los alias ni las no válidas", async () => {
+    const target = await rememberAddress(NAME, { location: A, source: "google" }, NOW);
+    const self = await addressId(NAME_PANCE);
+    const other = await addressId({ kind: "name", key: "bosques lili", municipality: "cali", text: "Bosques del Lili" });
+    const found = await searchAddresses("Unidad Reserva Campestre Pance", { excludeId: self, now: NOW });
+    assert.deepEqual(found.map((m) => m.id), [target]);
+    assert.ok(found[0].similarity > 0.3);
+    assert.deepEqual((await searchAddresses("Urbanización Résérva Campestre", { now: NOW })).map((m) => m.id)[0], target);
+    assert.ok(!(await searchAddresses("reserva campestre", { now: NOW })).some((m) => m.id === other));
+    await resolveAddressReview(target, { action: "invalid" }, NOW);
+    assert.deepEqual(await searchAddresses("reserva campestre", { excludeId: self, now: NOW }), []);
+  });
+});
+
+describe("cómo va aprendiendo (Postgres)", { skip: integrationSkip }, () => {
+  it("por semana: de dónde salió cada punto y cuántas confirmaron las entregas", async () => {
+    const lastWeek = new Date(NOW.getTime() - 7 * DAY);
+    for (const outcome of ["directory", "directory", "google", "places", "not_found"] as const) await recordAddressLookup(outcome, null, NOW);
+    await recordAddressLookup("google", null, lastWeek);
+    const id = await rememberAddress(KEY, { location: A, source: "delivery" }, NOW);
+    await db.insert(addressObservations).values([
+      { addressId: id, location: A, outcome: "confirmed", at: NOW },
+      { addressId: id, location: B, outcome: "review", at: NOW },
+    ]);
+
+    const learning = await addressLearning(8, NOW);
+    assert.equal(learning.weeks.length, 2);
+    const [thisWeek, before] = learning.weeks;
+    assert.deepEqual(
+      { ...thisWeek, week: undefined },
+      { week: undefined, lookups: 5, directory: 2, google: 1, places: 1, central: 1, failed: 0, confirmed: 1, mismatched: 1 },
+    );
+    assert.equal(before.lookups, 1);
+    assert.ok(thisWeek.week > before.week);
+    assert.equal(learning.confirmedAddresses, 1);
+    assert.equal(learning.knownAddresses, 1);
+  });
+
+  it("las consultas de más de 180 días se borran", async () => {
+    await recordAddressLookup("google", null, new Date(NOW.getTime() - 181 * DAY));
+    await recordAddressLookup("google", null, NOW);
+    assert.equal(await purgeOldAddressLookups(NOW), 1);
+    assert.equal((await db.select().from(addressLookups)).length, 1);
   });
 });

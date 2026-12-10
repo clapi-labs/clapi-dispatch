@@ -94,7 +94,7 @@ import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
-import { flagAddress, invalidAddress, knownAddress, rememberGeocode } from "@/bot/address-directory";
+import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
@@ -1300,6 +1300,8 @@ async function respond(ctx: Context) {
     // Cerca del restaurante primero: un nombre («Unidad Santa Clara») puede ser de varios lugares.
     const geocoded: GeocodeOutcome = known ?? (mapDown ? { kind: "failed" } : await geocodeAddress(d.direccionEntrega!, { near: pickupLocation }));
     if (!known) await rememberGeocode(d.direccionEntrega!, geocoded);
+    // Lo que no se ubicó se cuenta abajo, solo si de verdad pasa a la central.
+    if ((!mapDown || known) && geocoded.kind !== "not_found") await noteLookup(geocoded, { fromDirectory: !!known });
     if (geocoded.kind !== "found") {
       // Ya se le llevó a esa misma dirección: su punto, o el precio que dio la central. No se vuelve a preguntar.
       const remembered = restaurant && d.direccionEntrega !== PIN_ADDRESS ? await knownDelivery(restaurant.id, d.direccionEntrega!) : null;
@@ -1310,7 +1312,10 @@ async function respond(ctx: Context) {
         continue;
       }
       mapDown ||= geocoded.kind === "failed" || geocoded.kind === "disabled";
-      if (geocoded.kind === "not_found") await flagAddress(d.direccionEntrega!, "not_found");
+      if (geocoded.kind === "not_found") {
+        await flagAddress(d.direccionEntrega!, "not_found");
+        await noteLookup(geocoded);
+      }
       Object.assign(d, { direccionUbicada: null, ubicacionEntrega: null, validadaPorAsesor: false, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
       notFound.push(d);
       continue;

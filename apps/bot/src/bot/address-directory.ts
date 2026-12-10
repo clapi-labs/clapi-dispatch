@@ -1,5 +1,5 @@
 import { canonicalAddress, haversineKm } from "@dispatch/shared";
-import { addressByKey, addressId, findAddress, markForReview, rememberAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
+import { addressId, findAddress, markForReview, recordAddressLookup, rememberAddress, resolvedAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
 
 import { env } from "@/env";
 import { addressForMap, isGenericPlaceOnly, requestedMunicipality, type GeocodeOutcome, type LatLng } from "@/services/google/geocode";
@@ -90,7 +90,7 @@ export async function invalidAddress(address: string): Promise<boolean> {
   const key = directoryKey(address);
   if (!key) return false;
   try {
-    return !!(await addressByKey(key))?.invalidAt;
+    return !!(await resolvedAddress(key))?.invalidAt;
   } catch (error) {
     console.error("[direcciones] no se pudo consultar el directorio:", error);
     return false;
@@ -105,5 +105,24 @@ export async function flagAddress(address: string, reason: AddressReview): Promi
     await markForReview(await addressId(key), reason);
   } catch (error) {
     console.error("[direcciones] no se pudo marcar para revisión:", error);
+  }
+}
+
+/** De dónde salió el punto de una entrega escrita, para «Cómo va aprendiendo». */
+export async function noteLookup(outcome: GeocodeOutcome, { fromDirectory = false } = {}): Promise<void> {
+  if (env.geocodeSimulated) return;
+  const kind = fromDirectory
+    ? "directory"
+    : outcome.kind === "found"
+      ? outcome.fromPlaces
+        ? "places"
+        : "google"
+      : outcome.kind === "not_found"
+        ? "not_found"
+        : "failed";
+  try {
+    await recordAddressLookup(kind);
+  } catch (error) {
+    console.error("[direcciones] no se pudo anotar la consulta:", error);
   }
 }
