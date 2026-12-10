@@ -1052,6 +1052,75 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
   });
 
+  describe("directorio de direcciones", () => {
+    it("la misma dirección escrita de otra forma sale del directorio: no se le vuelve a preguntar a Google, y cae en el mismo punto", async () => {
+      await registered();
+      geocodes.set("Carrera 5 # 38-50", { kind: "found", location: FAR, neighborhood: "San Fernando" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
+
+      await c.say("otro", understood([complete({ direccionEntrega: "cra 5 no. 38 - 50", nombreCliente: "Otra Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"], "la segunda vez no consulta a Google");
+      const trips = await allTrips();
+      assert.equal(trips.length, 2);
+      assert.deepEqual(trips[1].deliveryLocation, FAR);
+      assert.equal(trips[1].deliveryZone, "San Fernando");
+      assert.ok(trips[0].addressId);
+      assert.equal(trips[1].addressId, trips[0].addressId, "los dos viajes son de la misma dirección");
+    });
+
+    it("sirve a otro restaurante: se guarda el punto, no el precio", async () => {
+      await registered();
+      await createRestaurant({ name: "Otro", phone: "573009998877", knownPickupAddress: "Calle 9 # 9-9", knownPickupLocation: PICKUP });
+      const other = chat("573009998877");
+      await other.say("pedido", understood([complete({ direccionEntrega: "Calle 16 Sur # 84A-31" })]));
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Cl 16 # 84A-31 sur" })]));
+      assert.deepEqual(geocodeCalls, ["Calle 16 Sur # 84A-31"]);
+      assert.match(c.reply, /Serían/);
+    });
+
+    it("el pin del restaurante con la dirección escrita queda como suyo: Google no lo cambia después", async () => {
+      await registered();
+      const c = chat();
+      await c.pin(FAR.lat, FAR.lng, "Carrera 7 # 10-20");
+      await c.say("Marta, 3001234567", understood([complete({ direccionEntrega: "Carrera 7 # 10-20" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.source, "pin");
+      assert.deepEqual(row.location, FAR);
+
+      geocodeCalls.length = 0;
+      await c.say("otro", understood([complete({ direccionEntrega: "Cra 7 # 10-20", nombreCliente: "Otra Persona" })]));
+      assert.deepEqual(geocodeCalls, [], "sale del directorio con el punto del pin");
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual((await allTrips()).at(-1)?.deliveryLocation, FAR);
+    });
+
+    it("un punto de Google de más de 30 días ya no sirve: se vuelve a consultar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await db.update(schema.addresses).set({ locatedAt: new Date(Date.now() - 31 * 24 * 60 * 60_000) });
+      geocodeCalls.length = 0;
+      await createRestaurant({ name: "Otro", phone: "573009998877", knownPickupAddress: "Calle 9 # 9-9", knownPickupLocation: PICKUP });
+      const other = chat("573009998877");
+      await other.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
+    });
+
+    it("un lugar adivinado entre varios con el mismo nombre (❓) no se guarda", async () => {
+      await registered();
+      geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Unidad Santa Clara" })]));
+      assert.equal((await db.select().from(schema.addresses)).length, 0);
+    });
+  });
+
   describe("pines de WhatsApp (pruebas del 2/12)", () => {
     it("el precio de un pin dice «la ubicación que enviaste», no «Ubicación enviada por WhatsApp»", async () => {
       await registered();

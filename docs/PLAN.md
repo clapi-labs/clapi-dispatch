@@ -55,11 +55,20 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 
 - **Mes de prueba:** al cerrarlo, volumen real, costo real por servicio y la lista de mejoras.
 - **Verificar costos:** qué categoría cobra Meta por cada mensaje en WhatsApp Manager, la factura de Hetzner, y si aplica IVA a Meta, OpenAI y Google.
-- **Medir el GPS en la calle:** el error de las llegadas en conjuntos y zonas densas, para ajustar `gpsArrivalMeters` y `gpsDwellSeconds`, y si con la moto quieta Traccar reporta cada 10 s o cada 60 s.
+- **Medir el GPS en la calle:** el error de las llegadas en conjuntos y zonas densas, para ajustar `gpsArrivalMeters` (50 m desde el 10/12; antes 100) y `gpsDwellSeconds`, y si con la moto quieta Traccar reporta cada 10 s o cada 60 s.
 - **Comparar el engine con la central:** por pedido, a quién eligió el engine y cuántas veces la central lo corrigió (`engine_evaluations`). Es la base para pasar a `auto`.
 - **Apagar el simulador de staging** cuando los restaurantes terminen de probar.
 - **Ícono de la app de Meta** (opcional): se sube a mano en Configuración › Básica.
 - **Pasar las cuentas a sus dueños** (#41): GitHub, Meta, OpenAI, Google y Hetzner.
+
+### Direcciones
+
+El directorio de direcciones ya está hecho ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Sigue, en este orden:
+
+- **Cada entrega confirma su dirección con el GPS.** Al marcar «Entregado» se toma la última parada del domiciliario: duró al menos 60 s, terminó a lo más 10 minutos antes de marcar y quedó a menos de 300 m del punto. A 50 m o menos, la dirección queda confirmada con ese punto (nuestro, no vence; con varias entregas, la mediana). Entre 50 y 300 m va a la revisión de la central. Una parada lejana sola no cambia una dirección ya confirmada.
+- **La central revisa las direcciones con problemas:** sección «Direcciones» en el portal con contador. Entran las que pasaron a la central, las que Places adivinó (❓), las que Google ubica en dos lugares y las que no coinciden con la entrega. La central confirma o mueve el punto, la une a otra (alias) o la marca inválida; lo que decide queda en el directorio.
+- **Los conjuntos por su nombre:** alias que creó la central, y sugerencias de nombres parecidos (solo sugerencias, nunca solas).
+- **Se ve si aprende:** en Consumo, por semana, qué parte salió del directorio, cuántas se confirmaron con entregas, cuántas consultas a Google y Places, y cuántas pasaron a la central.
 
 ## 5. Mejoras sin fecha
 
