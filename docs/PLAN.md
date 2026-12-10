@@ -65,7 +65,6 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 
 El directorio, la confirmación con las entregas, la revisión de la central, los alias y «Cómo va aprendiendo» están hechos ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Falta:
 
-- **Aviso de privacidad de los domiciliarios:** ahora se guarda el punto donde paró a entregar cada pedido (como ubicación de esa dirección, no su recorrido). Antes de pasarlo a producción, decidir si se actualiza «Tu ubicación» en `/tratamiento-de-datos` y su versión (`GPS_CONSENT_VERSION`).
 - **Places en Costos:** sus consultas se ven en «Direcciones», pero Costos no las cobra (se cobra aparte de Geocoding).
 
 ## 5. Mejoras sin fecha
