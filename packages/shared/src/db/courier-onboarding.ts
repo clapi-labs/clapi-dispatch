@@ -6,7 +6,7 @@ import { db } from "./client";
 import { courierProfiles, settings } from "./schema";
 
 /** Versión del aviso de privacidad y uso de ubicación (Ley 1581 de 2012). */
-export const GPS_CONSENT_VERSION = "2026-11-v1";
+export const GPS_CONSENT_VERSION = "2026-12-v2";
 
 /** Clave en `settings` donde se guarda la referencia al video de activación de domiciliarios. */
 export const ONBOARDING_VIDEO_SETTING_KEY = "courier_onboarding_video";

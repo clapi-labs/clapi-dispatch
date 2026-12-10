@@ -95,7 +95,7 @@ export function consentPromptText(courierName: string, policyUrl = privacyPolicy
     "Antes de activar tu cuenta, necesitamos tu autorización para el tratamiento de datos (Ley 1581 de 2012):",
     "• Usamos tu nombre, teléfono y datos de ficha para coordinar los servicios.",
     "• Usamos tu ubicación GPS únicamente mientras tienes la app encendida en turno, para asignarte el pedido más cercano y confirmar llegadas.",
-    "• Solo guardamos tu última posición y se borra automáticamente a las 24 horas. Al terminar tu turno apagas la app.",
+    "• No guardamos tu recorrido: solo tu última posición, que se borra automáticamente a las 24 horas. De cada entrega guardamos el punto donde entregaste, como ubicación de esa dirección. Al terminar tu turno apagas la app.",
     "• Puedes consultar, actualizar o revocar esta autorización escribiendo a la administración.",
     "",
     "¿Autorizas el uso de tus datos y ubicación para activar tu cuenta?",
