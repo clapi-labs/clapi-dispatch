@@ -63,12 +63,11 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 
 ### Direcciones
 
-El directorio de direcciones ya está hecho ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Sigue, en este orden:
+Ya están el directorio, la confirmación con las entregas y la revisión de la central ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Sigue:
 
-- **Cada entrega confirma su dirección con el GPS.** Al marcar «Entregado» se toma la última parada del domiciliario: duró al menos 60 s, terminó a lo más 10 minutos antes de marcar y quedó a menos de 300 m del punto. A 50 m o menos, la dirección queda confirmada con ese punto (nuestro, no vence; con varias entregas, la mediana). Entre 50 y 300 m va a la revisión de la central. Una parada lejana sola no cambia una dirección ya confirmada.
-- **La central revisa las direcciones con problemas:** sección «Direcciones» en el portal con contador. Entran las que pasaron a la central, las que Places adivinó (❓), las que Google ubica en dos lugares y las que no coinciden con la entrega. La central confirma o mueve el punto, la une a otra (alias) o la marca inválida; lo que decide queda en el directorio.
-- **Los conjuntos por su nombre:** alias que creó la central, y sugerencias de nombres parecidos (solo sugerencias, nunca solas).
+- **Los conjuntos por su nombre:** desde «Direcciones», unir una dirección a otra (alias), y sugerencias de nombres parecidos (solo sugerencias, nunca solas).
 - **Se ve si aprende:** en Consumo, por semana, qué parte salió del directorio, cuántas se confirmaron con entregas, cuántas consultas a Google y Places, y cuántas pasaron a la central.
+- **Aviso de privacidad de los domiciliarios:** ahora se guarda el punto donde paró a entregar cada pedido (como ubicación de esa dirección, no su recorrido). Antes de pasarlo a producción, decidir si se actualiza «Tu ubicación» en `/tratamiento-de-datos` y su versión (`GPS_CONSENT_VERSION`).
 
 ## 5. Mejoras sin fecha
 

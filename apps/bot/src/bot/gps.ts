@@ -52,7 +52,7 @@ export async function recordPosition(courierId: number, position: Point, at: Dat
       .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
       .where(and(eq(schema.assignments.courierId, courierId), openTripCondition())),
   ]);
-  for (const { trip, assignment } of rows) await checkTrip(trip, assignment, position, at, config);
+  for (const { trip, assignment } of rows) await checkTrip(trip, assignment, position, at, config, moving);
 }
 
 type Trip = typeof schema.trips.$inferSelect;
@@ -66,7 +66,7 @@ function update(tripId: number, values: Partial<typeof schema.assignments.$infer
     .returning({ tripId: schema.assignments.tripId });
 }
 
-async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, config: BotConfig) {
+async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, config: BotConfig, moving: boolean | null = null) {
   // Un encargo no tiene recogida que marcar: termina con «Entregado».
   if (trip.kind === "errand") return;
   const phase = tripPhase({ ...a, status: trip.status });
@@ -97,6 +97,10 @@ async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, c
     return;
   }
 
+  // Yendo a la entrega: dónde se queda quieto. La última parada antes de
+  // «Entregado» es la puerta real, y con ella aprende el directorio de direcciones.
+  if (phase === "carrying" || phase === "at_delivery") await trackStop(trip.id, a, position, at, moving);
+
   if ((phase === "carrying" || phase === "at_delivery") && trip.deliveryLocation) {
     const distance = meters(position, trip.deliveryLocation);
     if (distance <= arrived) {
@@ -108,4 +112,20 @@ async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, c
     }
     return;
   }
+}
+
+/** Dos reportes a menos de esto son el mismo lugar (el GPS quieto también se mueve unos metros). */
+const STOP_RADIUS_M = 25;
+
+/**
+ * La parada actual camino a la entrega: si el reporte está quieto y cerca de
+ * la anterior, la alarga; si está quieto en otro lugar, empieza otra. Un
+ * reporte en movimiento no la toca: la siguiente parada la reemplaza. Sin el
+ * dato de movimiento (Traccar viejo), cuenta como quieto si no se alejó.
+ */
+async function trackStop(tripId: number, a: Assignment, position: Point, at: Date, moving: boolean | null) {
+  if (moving === true) return;
+  const same = a.deliveryStop && a.deliveryStopLast && meters(position, a.deliveryStop) <= STOP_RADIUS_M;
+  if (same) await update(tripId, { deliveryStopLast: at });
+  else await update(tripId, { deliveryStop: position, deliveryStopSince: at, deliveryStopLast: at });
 }

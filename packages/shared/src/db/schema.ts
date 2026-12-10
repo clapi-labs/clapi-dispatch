@@ -250,10 +250,51 @@ export const addresses = pgTable(
     byName: boolean("by_name").notNull().default(false),
     uses: integer("uses").notNull().default(0),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** Por qué espera a la central en «Direcciones» (nulo: no espera). */
+    review: text("review").$type<AddressReview>(),
+    reviewSince: timestamp("review_since", { withTimezone: true }),
+    /** La central dijo que no es una dirección válida: no se busca en Google y se le pide corregirla al restaurante. */
+    invalidAt: timestamp("invalid_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("addresses_municipality_key_idx").on(t.municipality, t.key), index("addresses_located_at_idx").on(t.locatedAt)],
+  (t) => [
+    uniqueIndex("addresses_municipality_key_idx").on(t.municipality, t.key),
+    index("addresses_located_at_idx").on(t.locatedAt),
+    index("addresses_review_idx").on(t.review),
+  ],
+);
+
+/**
+ * - `not_found`: ni Google ni Places la ubicaron y pasó a la central.
+ * - `guessed`: había varios lugares con ese nombre y se tomó el más cercano (❓).
+ * - `mismatch`: el domiciliario entregó a más de 50 m del punto guardado.
+ * - `no_point`: se entregó una dirección sin punto (la central dio solo el precio).
+ */
+export type AddressReview = "not_found" | "guessed" | "mismatch" | "no_point";
+
+/**
+ * Dónde paró el domiciliario a entregar cada pedido de una dirección
+ * (docs/DIRECCIONES-Y-ZONAS.md, «Las entregas confirman el punto»): es el punto
+ * real de la puerta. `confirmed`, a 50 m o menos del punto guardado; `review`,
+ * entre 50 y 300 m (lo decide la central); `ignored`, más lejos (entregó en
+ * otro lado o marcó tarde).
+ */
+export const addressObservations = pgTable(
+  "address_observations",
+  {
+    id: serial("id").primaryKey(),
+    addressId: integer("address_id")
+      .notNull()
+      .references(() => addresses.id, { onDelete: "cascade" }),
+    tripId: integer("trip_id").references(() => trips.id, { onDelete: "set null" }),
+    location: jsonb("location").notNull().$type<{ lat: number; lng: number }>(),
+    /** A cuántos metros del punto que tenía la dirección; nulo si no tenía. */
+    distanceM: real("distance_m"),
+    outcome: text("outcome").notNull().$type<"confirmed" | "review" | "ignored">(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("address_observations_address_idx").on(t.addressId)],
 );
 
 export type Address = typeof addresses.$inferSelect;
@@ -578,6 +619,12 @@ export const assignments = pgTable(
     /** Cuándo se le recordó que ya está listo (una sola vez por asignación). */
     pickupReminderAt: timestamp("pickup_reminder_at", { withTimezone: true }),
     /** Cuándo el GPS lo vio llegar a la entrega, y salir sin haberla marcado. */
+    /** La última parada del domiciliario yendo a la entrega (quieto en el
+     *  mismo lugar, `deliveryStopSince` a `deliveryStopLast`): al entregar,
+     *  es la puerta real (docs/DIRECCIONES-Y-ZONAS.md). */
+    deliveryStop: jsonb("delivery_stop").$type<{ lat: number; lng: number }>(),
+    deliveryStopSince: timestamp("delivery_stop_since", { withTimezone: true }),
+    deliveryStopLast: timestamp("delivery_stop_last", { withTimezone: true }),
     atDeliveryAt: timestamp("at_delivery_at", { withTimezone: true }),
     leftDeliveryAt: timestamp("left_delivery_at", { withTimezone: true }),
     /** Cuándo avisó que el cliente no contesta: empieza la espera. */

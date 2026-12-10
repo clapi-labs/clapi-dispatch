@@ -1112,12 +1112,43 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
     });
 
+    it("lo que no se ubica pasa a la central y queda en «Direcciones» para que le ponga el punto", async () => {
+      await registered();
+      geocodes.set("Carrera 83B # 14A-121", { kind: "not_found" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121" })]));
+      await assertEscalated(c, /Carrera 83B # 14A-121/, "kept");
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.review, "not_found");
+      assert.equal(row.key, "KR 83B # 14A-121");
+    });
+
+    it("una dirección que la central marcó no válida no se busca en el mapa: se le pide corregirla al restaurante", async () => {
+      await registered();
+      await db.insert(schema.addresses).values({ municipality: "cali", key: "KR 83B # 14A-121", kind: "street", text: "Carrera 83B # 14A-121", invalidAt: new Date() });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "cra 83b # 14a-121" })]));
+      assert.deepEqual(geocodeCalls, []);
+      assert.match(c.reply, /La central no encontró «cra 83b # 14a-121/);
+      await assertNotEscalated(c);
+    });
+
+    it("un lugar adivinado (❓) queda en «Direcciones» para que la central lo confirme", async () => {
+      await registered();
+      geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Unidad Santa Clara" })]));
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.review, "guessed");
+      assert.equal(row.location, null, "el punto adivinado no se guarda");
+    });
+
     it("un lugar adivinado entre varios con el mismo nombre (❓) no se guarda", async () => {
       await registered();
       geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });
       const c = chat();
       await c.say("pedido", understood([complete({ direccionEntrega: "Unidad Santa Clara" })]));
-      assert.equal((await db.select().from(schema.addresses)).length, 0);
+      assert.equal((await db.select().from(schema.addresses))[0]?.location ?? null, null);
     });
   });
 

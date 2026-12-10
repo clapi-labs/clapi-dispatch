@@ -94,7 +94,7 @@ import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
-import { knownAddress, rememberGeocode } from "@/bot/address-directory";
+import { flagAddress, invalidAddress, knownAddress, rememberGeocode } from "@/bot/address-directory";
 import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
@@ -1271,6 +1271,12 @@ async function respond(ctx: Context) {
   if (leftOut.length) {
     await say(conversation.id, message.phone, `Dejo por fuera ${leftOut.map((a) => `«${a}»`).join(" y ")}: la central no la encontró. Si sí va, mándame la dirección corregida o la ubicación 🙏`);
   }
+  // La central la marcó inválida en «Direcciones»: es como si ya hubiera dicho que no la encuentra.
+  for (const d of deliveries) {
+    if (d.direccionEntrega && d.direccionEntrega !== d.direccionUbicada && !d.validadaPorAsesor && (await invalidAddress(d.direccionEntrega))) {
+      d.direccionRechazada = d.direccionEntrega;
+    }
+  }
   // La central ya dijo que no encuentra esa dirección y no ha cambiado: no se le pregunta otra vez.
   const stillRejected = deliveries.filter((d) => d.direccionRechazada && d.direccionRechazada === d.direccionEntrega);
   if (stillRejected.length) {
@@ -1304,6 +1310,7 @@ async function respond(ctx: Context) {
         continue;
       }
       mapDown ||= geocoded.kind === "failed" || geocoded.kind === "disabled";
+      if (geocoded.kind === "not_found") await flagAddress(d.direccionEntrega!, "not_found");
       Object.assign(d, { direccionUbicada: null, ubicacionEntrega: null, validadaPorAsesor: false, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
       notFound.push(d);
       continue;
@@ -1316,7 +1323,10 @@ async function respond(ctx: Context) {
     d.ubicadaPorNombre = !!geocoded.byName;
     d.lugarEnMapa = geocoded.place ?? null;
     // Entre varios lugares con ese nombre se tomó el más cercano: que el restaurante lo confirme.
-    if (geocoded.guessed) d.dudas = [...new Set([...(d.dudas ?? []), "direccionEntrega" as const])];
+    if (geocoded.guessed) {
+      d.dudas = [...new Set([...(d.dudas ?? []), "direccionEntrega" as const])];
+      await flagAddress(d.direccionEntrega!, "guessed");
+    }
     if (geocoded.neighborhood) d.barrio = geocoded.neighborhood;
     d.direccionUbicada = d.direccionEntrega;
     d.validadaPorAsesor = false;
