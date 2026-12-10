@@ -515,13 +515,13 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.ok(outbox.some((m) => /Guardé tu dirección de recogida/.test(m.text)));
     });
 
-    it("un audio o un sticker: se le dice que solo se leen textos y ubicaciones, sin tocar el pedido", async () => {
+    it("un audio o un sticker: se le dice que no se escuchan audios ni se abren archivos, sin tocar el pedido", async () => {
       await registered();
       const c = chat();
       await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
       const before = await c.draft();
       await c.raw((head) => ({ ...head, kind: "unsupported", type: "audio" }));
-      assert.match(c.reply, /leo mensajes de texto y ubicaciones/);
+      assert.match(c.reply, /no puedo escuchar audios ni abrir archivos/);
       assert.deepEqual(await c.draft(), before);
       await assertNotEscalated(c);
     });

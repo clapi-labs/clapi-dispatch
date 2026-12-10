@@ -83,7 +83,6 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 **Portal**
 - Registro de quién hizo cada acción manual (asignar, pasar a otra moto, cancelar, marcar entrega).
 - Aviso si la central escribe un precio raro al responder una consulta (por ejemplo $200).
-- PDF y documentos en los chats (hoy solo imágenes); enviar imágenes y PDF desde el portal.
 - Fotos de restaurantes y domiciliarios en la lista de chats y en Viajes; porcentaje de la agencia editable (hoy fijo en `AGENCY_RATE`, 10 %); servicios por método de pago en Finanzas.
 - Desactivar un usuario del portal desde la pantalla (hoy solo en la base, [SEGURIDAD](SEGURIDAD.md)).
 - Buscador y «cargar más» en Conversaciones; buscar por restaurante en Viajes.

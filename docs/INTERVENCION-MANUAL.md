@@ -28,7 +28,7 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 | Quitar la emergencia | Vuelve a estar libre, o en viaje si todavía lleva algo |
 | Desconectar | Deja de recibir pedidos; lo que no ha recogido se asigna de nuevo |
 | Quitar de la flota | Ya no recibe servicios; si escribe, su chat pasa a la central ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Conectar y terminar el turno») |
-| Tomar el chat / devolverlo al bot | William le escribe directamente |
+| Tomar el chat / devolverlo al bot | William le escribe directamente; también le manda fotos y documentos (📎) o notas de voz (🎤), como en WhatsApp ([OPERACION.md](OPERACION.md), «Fotos de los chats») |
 | Llamar | Abre la llamada desde el celular (`tel:`) |
 
 **Pedido**

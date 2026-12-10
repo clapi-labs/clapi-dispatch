@@ -128,6 +128,8 @@ export const messages = pgTable(
     mediaBytes: integer("media_bytes"),
     mediaWidth: integer("media_width"),
     mediaHeight: integer("media_height"),
+    /** El nombre del archivo de un documento («cotizacion.pdf»), para mostrarlo y descargarlo así. */
+    mediaName: text("media_name"),
     /** `stored`: el archivo está en disco. `expired`: la limpieza lo borró (la
      *  fila queda para que el chat muestre que hubo una imagen). */
     mediaStatus: text("media_status").$type<MediaStatus>(),

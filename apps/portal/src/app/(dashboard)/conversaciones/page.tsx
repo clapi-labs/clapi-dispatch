@@ -20,6 +20,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { flushSync } from "react-dom";
 
 import { AdvisorQueryPanel } from "@/components/AdvisorQueryPanel";
+import { AttachButton, DocumentCard, VoiceNote, VoiceRecorder, type Upload } from "@/components/ChatAttachments";
 import { ChatContactActions } from "@/components/ChatContactActions";
 import { ErrandPanel } from "@/components/ErrandPanel";
 import { ForwardDialog } from "@/components/ForwardDialog";
@@ -31,7 +32,7 @@ import { copyText } from "@/lib/clipboard";
 import { useSwipePanes } from "@/lib/use-swipe-panes";
 import { useBusiness } from "@/lib/business";
 import { formatPhone, initials, samePhone } from "@/lib/format";
-import { captionOf, mediaUrl, placeholderText } from "@/lib/media";
+import { captionOf, mediaKind, mediaUrl, placeholderText } from "@/lib/media";
 import type { ChatMessage, ConversationKind, ConversationSummary } from "@/lib/types";
 import { useLive } from "@/lib/live";
 import { touches, type Change } from "@/lib/live-event";
@@ -259,7 +260,11 @@ const Bubble = memo(function Bubble({
         )}
         {/* La hora al lado del texto, como en WhatsApp: una copia invisible le guarda el
             sitio al final de la última línea; si no cabe, salta sola a una línea nueva. */}
-        {message.media && (
+        {message.media?.status === "stored" && mediaKind(message.media) === "audio" ? (
+          <VoiceNote messageId={message.id} mine={mine} />
+        ) : message.media?.status === "stored" && mediaKind(message.media) === "document" ? (
+          <DocumentCard messageId={message.id} media={message.media} />
+        ) : message.media && (
           <ChatImage
             message={message}
             onOpen={() => {
@@ -350,6 +355,28 @@ function Composer({
 }) {
   const [draftText, setDraftText] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
+
+  // Una foto, un documento o una nota de voz: va directo, sin la cola de los textos.
+  const upload: Upload = useCallback(
+    async (file, { kind, caption, name }) => {
+      setSendError(null);
+      const form = new FormData();
+      form.set("file", file, kind === "audio" ? `${name}.${file.type.includes("mp4") ? "m4a" : file.type.includes("ogg") ? "ogg" : "webm"}` : name);
+      if (kind) form.set("kind", kind);
+      if (caption?.trim()) form.set("caption", caption.trim());
+      const res = await fetch(`/api/conversations/${conversationId}/archivo`, { method: "POST", body: form }).catch(() => null);
+      if (res?.ok) {
+        onSent();
+        return null;
+      }
+      const data = (await res?.json().catch(() => ({}))) as { error?: string; reason?: string } | undefined;
+      const text = data?.reason === "too_big" || data?.reason === "bad_type" ? (data.error ?? "No se pudo enviar.") : sendErrorText(data?.reason);
+      setSendError(text);
+      return text;
+    },
+    [conversationId, onSent],
+  );
   const queue = useRef(
     createSendQueue(async (text) => {
       const res = await fetch(`/api/conversations/${conversationId}`, { method: "POST", body: JSON.stringify({ action: "send", text }) });
@@ -398,6 +425,8 @@ function Composer({
         </button>
       )}
       <div className="flex items-end gap-2">
+        {!recording && <AttachButton upload={upload} />}
+        {!recording && (
         <textarea
           ref={inputRef}
           value={draftText}
@@ -409,14 +438,15 @@ function Composer({
           placeholder="Escribe como la central…"
           className="max-h-32 min-h-10 flex-1 resize-none rounded-xl bg-sunken px-3.5 py-2.5 text-sm leading-5 outline-none focus:ring-2 focus:ring-clapi/30"
         />
-        <button
-          type="submit"
-          disabled={!draftText.trim()}
-          aria-label="Enviar"
-          className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi text-white disabled:opacity-40"
-        >
-          <SendHorizontal size={16} />
-        </button>
+        )}
+        {/* Como en WhatsApp: con la caja vacía, el micrófono; con texto, enviar. */}
+        {draftText.trim() && !recording ? (
+          <button type="submit" aria-label="Enviar" className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi text-white">
+            <SendHorizontal size={16} />
+          </button>
+        ) : (
+          <VoiceRecorder upload={upload} onState={setRecording} />
+        )}
       </div>
     </form>
   );

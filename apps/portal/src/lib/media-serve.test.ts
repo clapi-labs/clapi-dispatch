@@ -41,7 +41,7 @@ describe("serveMedia", () => {
     const res = await serveMedia(stored({ mediaStatus: "expired" }), dir);
     assert.equal(res.status, 404);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await res.json(), { error: "Imagen no disponible" });
+    assert.deepEqual(await res.json(), { error: "Archivo no disponible" });
   });
 
   it("el archivo que desapareció entre tanto también es un 404, no un 500", async () => {

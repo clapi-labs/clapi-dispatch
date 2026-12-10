@@ -173,7 +173,7 @@ describe("purgeMedia (carpeta temporal)", () => {
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "media-test-"));
-    config = { dir, retentionDays: 30, maxBytes: 3 * MB, maxDiskPercent: 75 };
+    config = { dir, retentionDays: 30, audioRetentionDays: 7, maxBytes: 3 * MB, maxDiskPercent: 75 };
   });
   afterEach(async () => {
     await fs.rm(dir, { recursive: true, force: true });

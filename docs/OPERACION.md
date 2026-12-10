@@ -339,11 +339,16 @@ Las fotos que mandan restaurantes y motorizados se ven en Conversaciones (miniat
 2. Queda en `/data/media/AAAA-MM-DD/<uuid>.webp`, una carpeta por día. En `messages` solo se guarda la referencia (`media_path`, `media_mime`, `media_bytes`, `media_width`, `media_height`, `media_status`): nunca los bytes, así que `pg_dump` y los backups no crecen con las fotos.
 3. El portal las sirve en `GET /api/media/<id del mensaje>`, solo con sesión, desde el mismo volumen montado en solo lectura.
 
+**Audios y documentos.** El bot no los interpreta (al restaurante le responde que no escucha audios ni abre archivos), pero los guarda en la misma carpeta para la central: el audio se pasa a M4A con ffmpeg (viene en la imagen del bot) para que suene en cualquier navegador, y el documento (PDF, Word, Excel, PowerPoint, texto; hasta 20 MB) queda tal cual, con su nombre en `media_name`. En el chat del portal el audio se escucha con su onda y el documento se descarga (`?descargar`).
+
+**Lo que manda la central desde el chat.** El 📎 manda una foto (JPG o PNG, 5 MB) o un documento (20 MB), con pie opcional; el 🎤 graba una nota de voz en el navegador. El portal lo pasa al bot (`POST /api/internal/send-media`), que convierte la nota de voz a OGG/Opus (el formato de las notas de voz de WhatsApp), lo sube a Meta, lo manda y lo deja en el hilo. Igual que un texto: el chat queda intervenido, y solo llega a quien escribió en las últimas 24 horas.
+
 **Limpieza automática (doble candado).** Corre en el tick del bot, cada hora (el primer tick tras arrancar también la corre). Borra el archivo y deja la fila marcada `expired`; el chat muestra «Imagen expirada (eliminada tras 30 días)» o «Imagen eliminada para liberar espacio», nunca una imagen rota.
 
 | Variable (`.env` del servidor) | Por defecto | Qué hace |
 |---|---|---|
-| `MEDIA_RETENTION_DAYS` | `30` | Pasado este plazo, la foto se borra. |
+| `MEDIA_RETENTION_DAYS` | `30` | Pasado este plazo, la foto o el documento se borra. |
+| `MEDIA_AUDIO_RETENTION_DAYS` | `7` | Los audios se borran antes: son lo que más se acumula. |
 | `MEDIA_MAX_MB` | `3072` | Si la carpeta pasa de este tamaño, se borran las más viejas hasta bajar. |
 | `MEDIA_MAX_DISK_PERCENT` | `75` | Si el disco del servidor pasa de este porcentaje, igual: se borran las más viejas hasta bajar. |
 | `MEDIA_CONCURRENCY` | `2` | Cuántas fotos se procesan a la vez (1–8). |

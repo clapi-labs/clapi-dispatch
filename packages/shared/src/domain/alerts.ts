@@ -1,5 +1,6 @@
 import { ERRAND_REASON_PREFIX, isErrandReason } from "./errand";
 import { isRemovedCourierReason, REMOVED_COURIER_REASON_PREFIX } from "./fleet-removal";
+import { isNewRestaurantReason } from "./new-restaurant";
 import type { ReturnDebtReason } from "./return-debts";
 
 /**
@@ -100,10 +101,26 @@ export function chatHelpMessage(chat: {
   const errand = !chat.courier && isErrandReason(chat.reason);
   // Un domiciliario que la central quitó de la flota escribió: pide volver.
   const removed = !chat.courier && isRemovedCourierReason(chat.reason);
+  // Un número que no está registrado escribió: un restaurante nuevo que la central registra.
+  const fresh = !chat.courier && isNewRestaurantReason(chat.reason);
   return {
     severity,
-    title: errand ? `🛍️ Encargo · ${who}` : removed ? `🛵 Quiere volver a la flota · ${who}` : `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
-    body: clip(errand ? why.slice(ERRAND_REASON_PREFIX.length).trim() : removed ? why.slice(REMOVED_COURIER_REASON_PREFIX.length).trim() : why),
+    title: errand
+      ? `🛍️ Encargo · ${who}`
+      : removed
+        ? `🛵 Quiere volver a la flota · ${who}`
+        : fresh
+          ? `🆕 Restaurante nuevo · ${who}`
+          : `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
+    body: clip(
+      errand
+        ? why.slice(ERRAND_REASON_PREFIX.length).trim()
+        : removed
+          ? why.slice(REMOVED_COURIER_REASON_PREFIX.length).trim()
+          : fresh
+            ? `Escribió: «${chat.lastText?.trim() || "hola"}». Regístralo en Restaurantes y devuélvele el chat al bot.`
+            : why,
+    ),
     // El mismo enlace que usa el portal para abrir un chat por su número.
     url: `/conversaciones#tel=${digits(chat.phone)}`,
     tag: `chat-${chat.id}`,
