@@ -1,4 +1,4 @@
-import { purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
+import { expireGooglePoints, purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
 import { disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
@@ -162,6 +162,13 @@ export async function POST(request: Request) {
       }
     } catch (error) {
       console.error("[tick] no se pudo aplicar la retención:", error);
+    }
+    // Las coordenadas de Google del directorio de direcciones vencen a los 30 días (sus condiciones).
+    try {
+      const expired = await expireGooglePoints();
+      if (expired) console.log(`[tick] directorio: ${expired} puntos de Google de más de 30 días borrados`);
+    } catch (error) {
+      console.error("[tick] no se pudieron vencer los puntos de Google:", error);
     }
   }
 

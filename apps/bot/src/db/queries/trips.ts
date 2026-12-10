@@ -3,6 +3,8 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { db, nextTripCode, noteTripCreated, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
 import { fullAddress, requiresCashReturn, tripPhase, type DeliveryDraft, type FareSplit, type TripPhase } from "@dispatch/shared";
 
+import { tripAddressId } from "@/bot/address-directory";
+
 /** La recogida de un restaurante registrado, con su detalle ("Local 12") si lo tiene. */
 function restaurantPickup(restaurant: Restaurant | null) {
   if (!restaurant?.knownPickupAddress) return null;
@@ -33,6 +35,7 @@ export async function createTrip(
   promised: { minutes: number; from: Date; estimatedMin?: number | null } | null = null,
 ) {
   const readyAt = readyAtOf(draft);
+  const addressId = await tripAddressId(draft.direccionEntrega ?? "", draft.ubicadaConPin ? (draft.ubicacionEntrega ?? null) : null);
 
   const [trip] = await db
     .insert(schema.trips)
@@ -47,6 +50,7 @@ export async function createTrip(
       pickupLocation: restaurant?.knownPickupLocation ?? pickup?.location ?? null,
       deliveryAddress: fullAddress(draft),
       deliveryLocation: draft.ubicacionEntrega ?? null,
+      addressId,
       // Lo primero que ve el motorizado de a dónde va, antes de recoger.
       deliveryZone: draft.barrio ?? null,
       customerPhone: draft.telefonoCliente,

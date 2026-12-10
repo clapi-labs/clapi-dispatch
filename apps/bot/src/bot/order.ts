@@ -94,6 +94,7 @@ import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
+import { knownAddress, rememberGeocode } from "@/bot/address-directory";
 import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
@@ -605,7 +606,7 @@ function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">
   const target = last && (!last.ubicacionEntrega || (retry && barePin)) ? last : emptyDelivery();
   if (target !== last) next.entregas.push(target);
   const address = pin.label ?? target.direccionEntrega ?? pinAddress(pin);
-  Object.assign(target, { direccionEntrega: address, direccionUbicada: address, ubicacionEntrega: { lat: pin.lat, lng: pin.lng }, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
+  Object.assign(target, { direccionEntrega: address, direccionUbicada: address, ubicacionEntrega: { lat: pin.lat, lng: pin.lng }, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false, ubicadaConPin: true });
   return next;
 }
 
@@ -626,7 +627,7 @@ function placePin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">
     return placePin(draft, pin);
   }
   target.direccionEntrega ??= pinAddress(pin);
-  Object.assign(target, { direccionUbicada: target.direccionEntrega, ubicacionEntrega: { lat: pin.lat, lng: pin.lng }, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
+  Object.assign(target, { direccionUbicada: target.direccionEntrega, ubicacionEntrega: { lat: pin.lat, lng: pin.lng }, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false, ubicadaConPin: true });
 }
 
 /** El restaurante dice quién es a propósito («soy de…», «habla…», «pedido de…»). */
@@ -1288,14 +1289,17 @@ async function respond(ctx: Context) {
   for (const d of deliveries) {
     const unchanged = d.direccionEntrega === d.direccionUbicada;
     if (unchanged && (d.ubicacionEntrega || d.validadaPorAsesor)) continue;
+    // Primero el directorio: una dirección ya ubicada, escrita de cualquier forma, no se le vuelve a preguntar a Google.
+    const known: GeocodeOutcome | null = mapDown ? null : await knownAddress(d.direccionEntrega!, pickupLocation);
     // Cerca del restaurante primero: un nombre («Unidad Santa Clara») puede ser de varios lugares.
-    const geocoded: GeocodeOutcome = mapDown ? { kind: "failed" } : await geocodeAddress(d.direccionEntrega!, { near: pickupLocation });
+    const geocoded: GeocodeOutcome = known ?? (mapDown ? { kind: "failed" } : await geocodeAddress(d.direccionEntrega!, { near: pickupLocation }));
+    if (!known) await rememberGeocode(d.direccionEntrega!, geocoded);
     if (geocoded.kind !== "found") {
       // Ya se le llevó a esa misma dirección: su punto, o el precio que dio la central. No se vuelve a preguntar.
       const remembered = restaurant && d.direccionEntrega !== PIN_ADDRESS ? await knownDelivery(restaurant.id, d.direccionEntrega!) : null;
       if (remembered?.location || (remembered && remembered.fee > 0)) {
         Object.assign(d, { direccionUbicada: d.direccionEntrega, lugarEnMapa: null, ubicadaPorNombre: false });
-        if (remembered.location) Object.assign(d, { ubicacionEntrega: remembered.location, validadaPorAsesor: false, cotizacion: null });
+        if (remembered.location) Object.assign(d, { ubicacionEntrega: remembered.location, validadaPorAsesor: false, cotizacion: null, ubicadaConPin: false });
         else Object.assign(d, { ubicacionEntrega: null, validadaPorAsesor: true, cotizacion: { precio: remembered.fee, km: null } });
         continue;
       }
@@ -1307,6 +1311,7 @@ async function respond(ctx: Context) {
     // Un enlace de Maps no le dice nada al domiciliario ni al restaurante: queda el nombre del lugar.
     if (mapsLinkIn(d.direccionEntrega)) d.direccionEntrega = geocoded.place ?? MAPS_LINK_ADDRESS;
     d.ubicacionEntrega = geocoded.location;
+    d.ubicadaConPin = false;
     d.unidadEnMapa = !!geocoded.unit;
     d.ubicadaPorNombre = !!geocoded.byName;
     d.lugarEnMapa = geocoded.place ?? null;

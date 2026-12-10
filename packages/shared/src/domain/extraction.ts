@@ -73,6 +73,9 @@ export type DeliveryDraft = DeliveryFields & {
   ubicacionEntrega?: { lat: number; lng: number } | null;
   /** La dirección que se geocodificó; si cambia, se vuelve a ubicar y cotizar. */
   direccionUbicada?: string | null;
+  /** El punto es el pin que mandó el restaurante, no el de Google ni el del
+   *  directorio: al confirmar se guarda en el directorio como suyo. */
+  ubicadaConPin?: boolean;
   /** `km` null = el precio lo dio el asesor, sin distancia medida. `fuente`:
    *  de dónde salieron los km (`calle` = OSRM; `linea_recta` = línea recta ×
    *  1,3). Vacía en los borradores de antes de este dato. `desglose`: de dónde

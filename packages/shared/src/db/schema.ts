@@ -212,6 +212,52 @@ export type TripKind = "delivery" | "errand";
  *  y vuelve a empezar. Ver `trip-code.ts`. */
 export const tripCodeSeq = pgSequence("trip_code_seq", { startWith: 0, minValue: 0, maxValue: 2599, cycle: true });
 
+/**
+ * El directorio de direcciones (docs/DIRECCIONES-Y-ZONAS.md, «Directorio de
+ * direcciones»): cada dirección escrita de cualquier forma tiene una sola fila
+ * por su clave (`canonicalAddress`) y municipio, con el punto que se le
+ * conoce. Se consulta antes que Google; sirve a todos los restaurantes porque
+ * guarda el punto, no el precio.
+ *
+ * `source` dice de dónde salió el punto. El de Google (o Places) solo se puede
+ * guardar 30 días (`locatedAt`): luego se borra la coordenada y la fila queda.
+ * El pin del restaurante, el de la central y el de las entregas son nuestros y
+ * no vencen.
+ */
+export type AddressSource = "google" | "pin" | "delivery" | "central";
+
+export const addresses = pgTable(
+  "addresses",
+  {
+    id: serial("id").primaryKey(),
+    /** `cali`, o el municipio que nombra (`jamundi`, `yumbo`…). */
+    municipality: text("municipality").notNull(),
+    key: text("key").notNull(),
+    kind: text("kind").notNull().$type<"street" | "name">(),
+    /** Como se escribió la primera vez, para mostrarla. */
+    text: text("text").notNull(),
+    location: jsonb("location").$type<{ lat: number; lng: number }>(),
+    source: text("source").$type<AddressSource>(),
+    /** Cuándo se ubicó con ese `source`: el de Google vence a los 30 días. */
+    locatedAt: timestamp("located_at", { withTimezone: true }),
+    /** El lugar de Google («Conjunto Residencial Santa Clara, Cra 9 #8-76»). */
+    place: text("place"),
+    /** El barrio, para nombrar la entrega. */
+    neighborhood: text("neighborhood"),
+    /** Google dijo que el punto es de unidades: se piden torre y apto. */
+    unit: boolean("unit").notNull().default(false),
+    /** Se ubicó por un nombre, sin vía ni placa. */
+    byName: boolean("by_name").notNull().default(false),
+    uses: integer("uses").notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("addresses_municipality_key_idx").on(t.municipality, t.key), index("addresses_located_at_idx").on(t.locatedAt)],
+);
+
+export type Address = typeof addresses.$inferSelect;
+
 export const trips = pgTable(
   "trips",
   {
@@ -240,6 +286,8 @@ export const trips = pgTable(
     pickupLocation: jsonb("pickup_location").$type<{ lat: number; lng: number }>(),
     deliveryAddress: text("delivery_address").notNull(),
     deliveryLocation: jsonb("delivery_location").$type<{ lat: number; lng: number }>(),
+    /** La fila del directorio de la entrega, si su dirección se pudo leer. */
+    addressId: integer("address_id").references(() => addresses.id, { onDelete: "set null" }),
 
     /** Del cliente final. Opcionales: cada agencia decide qué datos exige
      *  (`settings.bot_config`); si el restaurante los da, se guardan. */

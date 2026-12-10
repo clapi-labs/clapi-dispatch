@@ -12,6 +12,7 @@ export * from "./domain/cancel-request";
 export * from "./domain/trip-cancel";
 export * from "./domain/fleet-removal";
 export * from "./domain/new-restaurant";
+export * from "./domain/address-key";
 export * from "./domain/road-distance";
 export * from "./domain/phase";
 export * from "./domain/route";
