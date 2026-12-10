@@ -31,6 +31,8 @@ export type GeocodeOutcome =
       /** Había varios lugares con ese nombre y se tomó el más cercano al
        *  restaurante: el restaurante lo confirma (❓). */
       guessed?: boolean;
+      /** Lo encontró Places, no Geocoding (se cobra aparte). */
+      fromPlaces?: boolean;
     }
   | { kind: "not_found" }
   | { kind: "failed" }
@@ -519,7 +521,7 @@ async function placesStep(address: string, near: LatLng | null, places: PlacesRe
   const response = await places(address, near);
   if (response.kind !== "response") return null;
   const outcome = interpretPlaces(response.data, address, near);
-  return outcome.kind === "found" ? outcome : null;
+  return outcome.kind === "found" ? { ...outcome, fromPlaces: true } : null;
 }
 
 /** Un solo intento: si Google no responde, quien llama decide (hoy: pasa el

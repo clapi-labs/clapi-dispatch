@@ -1143,6 +1143,38 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(row.location, null, "el punto adivinado no se guarda");
     });
 
+    it("escrita como un alias que unió la central, sale con el punto de la otra sin preguntarle a Google", async () => {
+      await registered();
+      const [target] = await db
+        .insert(schema.addresses)
+        .values({ municipality: "cali", key: "reserva campestre", kind: "name", text: "Unidad Reserva Campestre", location: NEAR, source: "central", locatedAt: new Date() })
+        .returning();
+      await db.insert(schema.addresses).values({ municipality: "cali", key: "reserva campestre pance", kind: "name", text: "Reserva Campestre Pance", aliasOf: target.id });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Conjunto Reserva Campestre Pance", detalleDireccion: "Torre 2 apto 301" })]));
+      assert.deepEqual(geocodeCalls, []);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [trip] = await allTrips();
+      assert.deepEqual(trip.deliveryLocation, NEAR);
+      assert.equal(trip.addressId, target.id);
+    });
+
+    it("cada entrega ubicada anota de dónde salió el punto: directorio, Google, Places o la central", async () => {
+      await registered();
+      geocodes.set("Clínica Farallones", { kind: "found", location: FAR, byName: true, fromPlaces: true, place: "Clínica Farallones" });
+      geocodes.set("Carrera 83B # 14A-121", { kind: "not_found" });
+      const c = chat();
+      await c.say("uno", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("dos", understood([complete({ direccionEntrega: "cra 5 # 38-50", nombreCliente: "Otra Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("tres", understood([complete({ direccionEntrega: "Clínica Farallones", nombreCliente: "Tercera Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("cuatro", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121", nombreCliente: "Cuarta Persona" })]));
+      const outcomes = (await db.select().from(schema.addressLookups).orderBy(schema.addressLookups.id)).map((l) => l.outcome);
+      assert.deepEqual(outcomes, ["google", "directory", "places", "not_found"]);
+    });
+
     it("un lugar adivinado entre varios con el mismo nombre (❓) no se guarda", async () => {
       await registered();
       geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });

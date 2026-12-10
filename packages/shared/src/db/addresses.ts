@@ -1,9 +1,9 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 
-import type { AddressKey } from "../domain/address-key";
+import { canonicalAddress, type AddressKey } from "../domain/address-key";
 import { haversineKm } from "../domain/dispatch/haversine";
 import { db } from "./client";
-import { addresses, addressObservations, assignments, couriers, restaurants, trips, type Address, type AddressReview, type AddressSource } from "./schema";
+import { addressLookups, addresses, addressObservations, assignments, couriers, restaurants, trips, type Address, type AddressLookupOutcome, type AddressReview, type AddressSource } from "./schema";
 
 /**
  * El directorio de direcciones (docs/DIRECCIONES-Y-ZONAS.md, «Directorio de
@@ -49,9 +49,21 @@ export async function addressByKey(key: DirectoryKey): Promise<Address | null> {
   return row ?? null;
 }
 
-/** La fila de esa dirección con un punto que vale, y la cuenta como usada. */
+/** La fila que vale de una dirección: si la central la unió a otra, esa otra. */
+async function resolveAlias(row: Address | null): Promise<Address | null> {
+  if (!row?.aliasOf) return row;
+  const [target] = await db.select().from(addresses).where(eq(addresses.id, row.aliasOf));
+  return target ?? row;
+}
+
+/** La fila de esa dirección siguiendo su alias, tenga punto o no. */
+export async function resolvedAddress(key: DirectoryKey): Promise<Address | null> {
+  return resolveAlias(await addressByKey(key));
+}
+
+/** La fila de esa dirección con un punto que vale (la de su alias, si tiene), y la cuenta como usada. */
 export async function findAddress(key: DirectoryKey, now = new Date()): Promise<Address | null> {
-  const row = await addressByKey(key);
+  const row = await resolvedAddress(key);
   if (!row || row.invalidAt || !usablePoint(row, now)) return null;
   await db
     .update(addresses)
@@ -76,6 +88,16 @@ export async function rememberAddress(key: DirectoryKey, point: DirectoryPoint, 
     byName: point.byName ?? false,
     updatedAt: now,
   };
+  // Unida a otra por la central: el punto es de esa otra.
+  const existing = await addressByKey(key);
+  if (existing?.aliasOf) {
+    const target = await resolveAlias(existing);
+    await db
+      .update(addresses)
+      .set(values)
+      .where(and(eq(addresses.id, target!.id), sql`${rankOf(addresses.source)} <= ${RANK[point.source]}`));
+    return target!.id;
+  }
   const [row] = await db
     .insert(addresses)
     .values({ municipality: key.municipality, key: key.key, kind: key.kind, text: key.text, ...values })
@@ -88,7 +110,7 @@ export async function rememberAddress(key: DirectoryKey, point: DirectoryPoint, 
   return row?.id ?? (await addressId(key));
 }
 
-/** El id de la fila de esa dirección, creándola sin punto si no existe. */
+/** El id de la fila de esa dirección (la de su alias, si tiene), creándola sin punto si no existe. */
 export async function addressId(key: DirectoryKey): Promise<number> {
   const [created] = await db
     .insert(addresses)
@@ -96,11 +118,7 @@ export async function addressId(key: DirectoryKey): Promise<number> {
     .onConflictDoNothing()
     .returning({ id: addresses.id });
   if (created) return created.id;
-  const [row] = await db
-    .select({ id: addresses.id })
-    .from(addresses)
-    .where(and(eq(addresses.municipality, key.municipality), eq(addresses.key, key.key)));
-  return row.id;
+  return (await resolvedAddress(key))!.id;
 }
 
 /**
@@ -213,7 +231,7 @@ export async function addressesForReview(now = new Date(), limit = 100): Promise
   const rows = await db
     .select()
     .from(addresses)
-    .where(and(isNotNull(addresses.review), isNull(addresses.invalidAt)))
+    .where(and(isNotNull(addresses.review), isNull(addresses.invalidAt), isNull(addresses.aliasOf)))
     .orderBy(addresses.reviewSince)
     .limit(limit);
   if (!rows.length) return [];
@@ -289,4 +307,151 @@ export async function resolveAddressReview(
     .where(eq(addresses.id, id))
     .returning({ id: addresses.id });
   return rows.length > 0;
+}
+
+// ── Alias: la misma dirección escrita de otra forma ──
+
+export type AddressMatch = Pick<Address, "id" | "text" | "municipality" | "kind" | "neighborhood" | "place" | "uses" | "source"> & {
+  location: { lat: number; lng: number } | null;
+  similarity: number;
+};
+
+/**
+ * Direcciones parecidas a lo escrito, para unirlas (índice de trigramas sobre
+ * la clave): «unidad reserva campestre pance» encuentra «reserva campestre».
+ * Solo sugerencias: unir dos direcciones lo decide la central.
+ */
+export async function searchAddresses(query: string, { excludeId = null, limit = 8, now = new Date() }: { excludeId?: number | null; limit?: number; now?: Date } = {}): Promise<AddressMatch[]> {
+  const q = canonicalAddress(query)?.key ?? query.trim().toLowerCase();
+  if (q.length < 3) return [];
+  const similarity = sql<number>`similarity(${addresses.key}, ${q})`;
+  const rows = await db
+    .select({ row: addresses, similarity })
+    .from(addresses)
+    .where(
+      and(
+        isNull(addresses.aliasOf),
+        isNull(addresses.invalidAt),
+        excludeId ? ne(addresses.id, excludeId) : undefined,
+        or(sql`${addresses.key} % ${q}`, sql`${addresses.key} ilike ${`%${q.replace(/[%_\\]/g, "")}%`}`),
+      ),
+    )
+    .orderBy(desc(similarity), desc(addresses.uses))
+    .limit(limit);
+  return rows.map(({ row, similarity }) => ({
+    id: row.id,
+    text: row.text,
+    municipality: row.municipality,
+    kind: row.kind,
+    neighborhood: row.neighborhood,
+    place: row.place,
+    uses: row.uses,
+    source: row.source,
+    location: usablePoint(row, now) ? row.location : null,
+    similarity: Number(similarity),
+  }));
+}
+
+/**
+ * La central dice que `id` es la misma dirección que `targetId`: `id` queda
+ * como alias (se escribe así, pero el punto es el de la otra), sale de la
+ * revisión, y sus pedidos, paradas y alias pasan a la otra. `false` si alguna
+ * no existe o son la misma.
+ */
+export async function mergeAddress(id: number, targetId: number, now = new Date()): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [target] = await tx.select().from(addresses).where(eq(addresses.id, targetId));
+    const finalId = target?.aliasOf ?? target?.id;
+    if (!finalId || finalId === id) return false;
+    const moved = await tx
+      .update(addresses)
+      .set({ aliasOf: finalId, review: null, reviewSince: null, location: null, source: null, locatedAt: null, updatedAt: now })
+      .where(eq(addresses.id, id))
+      .returning({ id: addresses.id });
+    if (!moved.length) return false;
+    await tx.update(addresses).set({ aliasOf: finalId, updatedAt: now }).where(eq(addresses.aliasOf, id));
+    await tx.update(trips).set({ addressId: finalId }).where(eq(trips.addressId, id));
+    await tx.update(addressObservations).set({ addressId: finalId }).where(eq(addressObservations.addressId, id));
+    return true;
+  });
+}
+
+// ── Cómo va aprendiendo ──
+
+/** De dónde salió el punto de una entrega escrita. Si falla, el pedido sigue igual. */
+export async function recordAddressLookup(outcome: AddressLookupOutcome, addressId: number | null = null, at = new Date()): Promise<void> {
+  await db.insert(addressLookups).values({ outcome, addressId, at });
+}
+
+const LOOKUP_RETENTION_DAYS = 180;
+
+/** Borra las consultas de más de 180 días: para la tendencia bastan los últimos meses. */
+export async function purgeOldAddressLookups(now = new Date()): Promise<number> {
+  const rows = await db
+    .delete(addressLookups)
+    .where(lt(addressLookups.at, new Date(now.getTime() - LOOKUP_RETENTION_DAYS * 24 * 60 * 60_000)))
+    .returning({ id: addressLookups.id });
+  return rows.length;
+}
+
+export type AddressLearningWeek = {
+  /** El lunes de la semana (AAAA-MM-DD, hora de Cali). */
+  week: string;
+  lookups: number;
+  directory: number;
+  google: number;
+  places: number;
+  central: number;
+  failed: number;
+  confirmed: number;
+  mismatched: number;
+};
+
+export type AddressLearning = { weeks: AddressLearningWeek[]; confirmedAddresses: number; knownAddresses: number; pending: number };
+
+/** Por semana (la más reciente primero): cuántas entregas salieron del directorio, de Google, de Places o pasaron a la central, y cuántas confirmaron las entregas. */
+export async function addressLearning(weeks = 8, now = new Date()): Promise<AddressLearning> {
+  const since = new Date(now.getTime() - weeks * 7 * 24 * 60 * 60_000);
+  const week = (column: unknown) => sql<string>`to_char(date_trunc('week', ${column} at time zone 'America/Bogota'), 'YYYY-MM-DD')`;
+  const [lookupRows, observationRows, [totals], pending] = await Promise.all([
+    db
+      .select({ week: week(addressLookups.at), outcome: addressLookups.outcome, n: count() })
+      .from(addressLookups)
+      .where(gte(addressLookups.at, since))
+      .groupBy(sql`1`, addressLookups.outcome),
+    db
+      .select({ week: week(addressObservations.at), outcome: addressObservations.outcome, n: count() })
+      .from(addressObservations)
+      .where(gte(addressObservations.at, since))
+      .groupBy(sql`1`, addressObservations.outcome),
+    db
+      .select({
+        confirmed: sql<number>`count(*) filter (where ${addresses.source} in ('delivery', 'central', 'pin'))`.mapWith(Number),
+        known: sql<number>`count(*) filter (where ${addresses.location} is not null and ${addresses.aliasOf} is null)`.mapWith(Number),
+      })
+      .from(addresses),
+    addressReviewCount(),
+  ]);
+  const byWeek = new Map<string, AddressLearningWeek>();
+  const get = (w: string) => {
+    let row = byWeek.get(w);
+    if (!row) byWeek.set(w, (row = { week: w, lookups: 0, directory: 0, google: 0, places: 0, central: 0, failed: 0, confirmed: 0, mismatched: 0 }));
+    return row;
+  };
+  for (const r of lookupRows) {
+    const row = get(r.week);
+    row.lookups += r.n;
+    if (r.outcome === "not_found") row.central += r.n;
+    else row[r.outcome] += r.n;
+  }
+  for (const r of observationRows) {
+    if (r.outcome === "confirmed") get(r.week).confirmed += r.n;
+    if (r.outcome === "review") get(r.week).mismatched += r.n;
+  }
+  return {
+    weeks: [...byWeek.values()].sort((a, b) => b.week.localeCompare(a.week)),
+    confirmedAddresses: totals?.confirmed ?? 0,
+    knownAddresses: totals?.known ?? 0,
+    pending,
+  };
 }

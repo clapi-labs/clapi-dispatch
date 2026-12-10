@@ -63,11 +63,10 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 
 ### Direcciones
 
-Ya están el directorio, la confirmación con las entregas y la revisión de la central ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Sigue:
+El directorio, la confirmación con las entregas, la revisión de la central, los alias y «Cómo va aprendiendo» están hechos ([DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Directorio de direcciones»). Falta:
 
-- **Los conjuntos por su nombre:** desde «Direcciones», unir una dirección a otra (alias), y sugerencias de nombres parecidos (solo sugerencias, nunca solas).
-- **Se ve si aprende:** en Consumo, por semana, qué parte salió del directorio, cuántas se confirmaron con entregas, cuántas consultas a Google y Places, y cuántas pasaron a la central.
 - **Aviso de privacidad de los domiciliarios:** ahora se guarda el punto donde paró a entregar cada pedido (como ubicación de esa dirección, no su recorrido). Antes de pasarlo a producción, decidir si se actualiza «Tu ubicación» en `/tratamiento-de-datos` y su versión (`GPS_CONSENT_VERSION`).
+- **Places en Costos:** sus consultas se ven en «Direcciones», pero Costos no las cobra (se cobra aparte de Geocoding).
 
 ## 5. Mejoras sin fecha
 

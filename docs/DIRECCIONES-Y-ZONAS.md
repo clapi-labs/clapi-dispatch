@@ -71,6 +71,12 @@ En el portal, **Direcciones** (con la cantidad en el menú) muestra las que espe
 
 Cada una trae su mapa: el punto que tiene (morado), dónde paró el domiciliario en cada entrega (verde) y el punto de cada pedido (gris). La central toca uno de esos puntos o el lugar exacto del mapa y lo guarda, o la marca **no válida**. El punto que guarda la central manda sobre todo y no vence; la dirección sale de la revisión y no le vuelve a llegar.
 
+**¿Es la misma que otra?** Debajo del mapa salen las direcciones parecidas (en azul en el mapa) y un buscador. Se buscan por su clave con trigramas (`pg_trgm`, índice GIN sobre `addresses.key`, `searchAddresses`): «Unidad Reserva Campestre Pance» encuentra «Reserva Campestre», sin importar tildes ni «unidad», «conjunto». Son solo sugerencias: con «Es la misma», la central la deja como **alias** de la otra (`addresses.alias_of`, `mergeAddress`). Escrita así, sale con el punto de la otra; sus pedidos, sus paradas y sus propios alias pasan a la otra, y lo que Google ubique escrito como el alias se guarda en la otra (sin pisar un punto que mande más). No hay cadenas: unir a un alias es unir a su dirección.
+
+### Cómo va aprendiendo
+
+Cada entrega escrita que el bot ubica anota de dónde salió el punto (`address_lookups`, se borra a los 180 días): del directorio, de Google, de Places, o si pasó a la central o el mapa no respondió. Al final de **Direcciones**, por semana: cuántas se ubicaron, cuántas salieron del directorio (y qué porcentaje), cuántas de Google y de Places, cuántas pasaron a la central y cuántas confirmaron las entregas; arriba, cuántas direcciones tienen punto y cuántas están confirmadas. Si el directorio aprende, su porcentaje sube y el de la central baja semana a semana. Las consultas a Places no estaban en ningún conteo: ahora se ven aquí.
+
 
 - **Las pruebas:** `address-key.test.ts` (la clave, con las direcciones reales de `apps/bot/direcciones/casos.json`), `addresses.integration.test.ts` (la tabla) y `order.test.ts`, «directorio de direcciones» (el pedido).
 

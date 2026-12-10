@@ -302,6 +302,13 @@
       "when": 1796919975540,
       "tag": "0042_direcciones_aprenden",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796922555793,
+      "tag": "0043_alias_y_aprendizaje",
+      "breakpoints": true
     }
   ]
 }
