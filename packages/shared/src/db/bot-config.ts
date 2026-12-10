@@ -82,7 +82,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   datafonoAlertMinutes: DEFAULT_DATAFONO_ALERT_MINUTES,
   closingDebtMinutes: DEFAULT_CLOSING_DEBT_MINUTES,
   customerWaitMinutes: 10,
-  gpsArrivalMeters: 100,
+  gpsArrivalMeters: 50,
   gpsDwellSeconds: 60,
   gpsDepartureMeters: 200,
 };
