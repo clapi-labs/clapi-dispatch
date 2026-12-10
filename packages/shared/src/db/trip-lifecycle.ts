@@ -14,6 +14,7 @@ import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import { CANCEL_REQUEST_REASON_PREFIX } from "../domain/cancel-request";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
 import { CANCEL_REASONS } from "../domain/trip-cancel";
+import { learnFromDelivery } from "./addresses";
 import { db } from "./client";
 import { getFinanceConfig } from "./finance";
 import { assignments, conversations, courierRoutes, couriers, engineEvaluations, returnDebts, trips } from "./schema";
@@ -326,5 +327,7 @@ export async function deliverTrip(tripId: number, { place }: { place: DeliveryPl
     .returning({ courierId: assignments.courierId });
 
   if (assignment?.courierId) await releaseCourier(assignment.courierId);
+  // Donde paró a entregar enseña el punto de la dirección. Si falla, la entrega igual quedó.
+  await learnFromDelivery(tripId, now).catch((error) => console.error("[direcciones] no se pudo aprender de la entrega:", error));
   return true;
 }

@@ -43,7 +43,35 @@ Cada dirección que se ubica queda en la tabla `addresses`, una fila por direcci
 - **Los puntos de Google vencen a los 30 días** ([condiciones de Google](https://developers.google.com/maps/documentation/geocoding/policies): sus coordenadas se guardan máximo 30 días seguidos). Después ya no se usan, y el tick, una vez por hora, les borra la coordenada, el lugar y el barrio (`expireGooglePoints`); la fila queda, con la dirección y cuántas veces se usó. Si se vuelve a pedir, se consulta a Google otra vez. Los puntos nuestros (el pin del restaurante, el de la central y el de las entregas) no vencen.
 - **El pin del restaurante** se guarda al confirmar el pedido, solo si la dirección escrita tiene vía y placa: un pin con un nombre suelto puede ser de cualquier parte del lugar.
 - **No se guarda** un lugar adivinado entre varios con el mismo nombre (el ❓ que confirma el restaurante), ni nada con la ubicación simulada.
-- **Cada viaje** queda enlazado a su fila (`trips.address_id`), también cuando la central dio solo el precio: es la base para confirmar los puntos con las entregas y para la revisión de la central ([PLAN](PLAN.md), «Direcciones»).
+- **Cada viaje** queda enlazado a su fila (`trips.address_id`), también cuando la central dio solo el precio.
+- **Una dirección que la central marcó no válida** no se busca en Google: el bot le responde al restaurante «La central no encontró…» y le pide corregirla o mandar la ubicación, sin volver a preguntarle a la central.
+
+### Las entregas confirman el punto
+
+Yendo a la entrega, cada reporte quieto del GPS alarga la parada en que está el domiciliario (a 25 m o menos de la anterior) o empieza otra; uno en movimiento no la toca (`trackStop` en `apps/bot/src/bot/gps.ts`). Así, en la asignación queda solo **la última parada**: un semáforo o un trancón quedan reemplazados por la portería.
+
+Al marcar «Entregado» (`learnFromDelivery` en `packages/shared/src/db/addresses.ts`), esa parada vale si duró al menos 60 s y terminó a lo más 10 minutos antes; se compara con el punto de la dirección:
+
+| Distancia | Qué pasa |
+|---|---|
+| 50 m o menos | La confirma: el punto pasa a ser el de las entregas (la mediana de todas las que la confirmaron), nuestro y sin vencimiento. Lo que marcó la central no se mueve. |
+| De 50 a 300 m | No la cambia: va a la central como «No coincide». Una parada sola no mueve un punto. |
+| Más de 300 m | No se usa: entregó en otro lado o marcó tarde. |
+
+Una dirección sin punto (la central dio solo el precio) va a la central como «Sin punto», con la parada como propuesta. Cada parada queda en `address_observations` con su distancia y lo que se hizo con ella. Las motos simuladas no enseñan nada.
+
+### La central revisa
+
+En el portal, **Direcciones** (con la cantidad en el menú) muestra las que esperan a la central, las más viejas primero:
+
+- **No se ubicó:** ni Google ni Places la encontraron y pasó a la central.
+- **Adivinada:** había varios lugares con ese nombre y se tomó el más cercano (❓); el punto adivinado no se guarda.
+- **No coincide:** el domiciliario entregó a más de 50 m del punto.
+- **Sin punto:** se entregó sin punto.
+
+Cada una trae su mapa: el punto que tiene (morado), dónde paró el domiciliario en cada entrega (verde) y el punto de cada pedido (gris). La central toca uno de esos puntos o el lugar exacto del mapa y lo guarda, o la marca **no válida**. El punto que guarda la central manda sobre todo y no vence; la dirección sale de la revisión y no le vuelve a llegar.
+
+
 - **Las pruebas:** `address-key.test.ts` (la clave, con las direcciones reales de `apps/bot/direcciones/casos.json`), `addresses.integration.test.ts` (la tabla) y `order.test.ts`, «directorio de direcciones» (el pedido).
 
 ## Precisión de las direcciones

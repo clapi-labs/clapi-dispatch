@@ -1,5 +1,5 @@
 import { canonicalAddress, haversineKm } from "@dispatch/shared";
-import { addressId, findAddress, rememberAddress, type DirectoryKey } from "@dispatch/shared/db";
+import { addressByKey, addressId, findAddress, markForReview, rememberAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
 
 import { env } from "@/env";
 import { addressForMap, isGenericPlaceOnly, requestedMunicipality, type GeocodeOutcome, type LatLng } from "@/services/google/geocode";
@@ -82,5 +82,28 @@ export async function tripAddressId(address: string, pin: LatLng | null): Promis
   } catch (error) {
     console.error("[direcciones] no se pudo enlazar la dirección del viaje:", error);
     return null;
+  }
+}
+
+/** La central ya dijo que esa dirección no es válida («Direcciones»): no se busca en Google. */
+export async function invalidAddress(address: string): Promise<boolean> {
+  const key = directoryKey(address);
+  if (!key) return false;
+  try {
+    return !!(await addressByKey(key))?.invalidAt;
+  } catch (error) {
+    console.error("[direcciones] no se pudo consultar el directorio:", error);
+    return false;
+  }
+}
+
+/** La deja en «Direcciones» para que la central la ubique. */
+export async function flagAddress(address: string, reason: AddressReview): Promise<void> {
+  const key = directoryKey(address);
+  if (!key || env.geocodeSimulated) return;
+  try {
+    await markForReview(await addressId(key), reason);
+  } catch (error) {
+    console.error("[direcciones] no se pudo marcar para revisión:", error);
   }
 }

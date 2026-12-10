@@ -68,6 +68,10 @@ Código: `packages/shared/src/db/finance.ts`, el recargo en `deliverTrip` (`pack
 
 **Registro.** Todavía no se guarda quién hizo cada acción manual ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
+### Direcciones por revisar
+
+En **Direcciones** quedan las que no se ubicaron, las que el bot adivinó (❓), las que no coinciden con donde paró el domiciliario y las que se entregaron sin punto. Para cada una: tocar el punto correcto (o el lugar exacto en el mapa) y guardarlo, o marcarla como no válida. Lo que se decide ahí ya no vuelve: el bot la ubica solo la próxima vez, o le pide al restaurante corregirla. Detalle en [DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «La central revisa».
+
 ## Ejemplo
 
 Camilo se accidenta llevando un pedido que ya recogió y tiene otro asignado.

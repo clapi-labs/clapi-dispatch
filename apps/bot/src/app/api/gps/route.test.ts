@@ -537,6 +537,34 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         assert.equal(a.leftDeliveryAt, null);
       });
 
+      it("yendo a la entrega, donde se queda quieto queda como su parada, con desde y hasta cuándo", async () => {
+        const w = await world();
+        await withDevice(w);
+        const trip = await carrying(w);
+        await report(DELIVERY, 40, 0, { speed: 0 });
+        await report(DELIVERY, 45, 60, { speed: 0 });
+        await report(DELIVERY, 42, 90, { speed: 0 });
+        const a = await getAssignment(trip.id);
+        assert.ok(a.deliveryStop && Math.abs(a.deliveryStop.lat - north(DELIVERY, 40).lat) < 1e-6, "el lugar es el del primer reporte quieto");
+        assert.equal(a.deliveryStopSince?.getTime(), Math.floor(at(0) / 1000) * 1000);
+        assert.equal(a.deliveryStopLast?.getTime(), Math.floor(at(90) / 1000) * 1000);
+      });
+
+      it("en movimiento no la toca; la siguiente parada la reemplaza", async () => {
+        const w = await world();
+        await withDevice(w);
+        const trip = await carrying(w);
+        await report(DELIVERY, 600, 0, { speed: 0 });
+        await report(DELIVERY, 600, 60, { speed: 0 });
+        await report(DELIVERY, 300, 90, { speed: 8 });
+        let a = await getAssignment(trip.id);
+        assert.equal(a.deliveryStopLast?.getTime(), Math.floor(at(60) / 1000) * 1000, "el semáforo o el trancón quedan como estaban");
+        await report(DELIVERY, 10, 150, { speed: 0 });
+        a = await getAssignment(trip.id);
+        assert.ok(a.deliveryStop && Math.abs(a.deliveryStop.lat - north(DELIVERY, 10).lat) < 1e-6, "la portería reemplaza la parada anterior");
+        assert.equal(a.deliveryStopSince?.getTime(), Math.floor(at(150) / 1000) * 1000);
+      });
+
       it("antes de recoger, estar cerca de la entrega no cuenta", async () => {
         const w = await world();
         await withDevice(w);

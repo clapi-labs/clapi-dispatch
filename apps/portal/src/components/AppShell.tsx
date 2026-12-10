@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Bell, BellOff, BellRing, Bot, ChartColumn, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPinned, MessagesSquare, Store, Tags, Timer, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Activity, Bell, BellOff, BellRing, Bot, ChartColumn, CirclePause, CirclePlay, FlaskConical, LayoutGrid, LogOut, MapPin, MapPinned, MessagesSquare, Store, Tags, Timer, Undo2, Users, Wallet, type LucideIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -24,6 +24,7 @@ const NAV: NavItem[] = [
   { href: "/arqueo", label: "Finanzas", short: "Finanzas", icon: Wallet },
   { href: "/tarifas", label: "Tarifas", short: "Tarifas", icon: Tags },
   { href: "/restaurantes", label: "Restaurantes", short: "Restaurantes", icon: Store },
+  { href: "/direcciones", label: "Direcciones", short: "Direcciones", icon: MapPin },
   // El mapa de zonas de servicio: se dibuja con el mouse o con el dedo.
   { href: "/zonas", label: "Zonas", short: "Zonas", icon: MapPinned },
 ];
@@ -211,10 +212,36 @@ function ClientMenu({ variant }: { variant: "rail" | "header" }) {
 }
 
 /** La burbuja amarilla de una sección: cuántas cosas esperan a alguien. */
-function badgeFor(href: string, pending: number, needsHelp: number) {
+function badgeFor(href: string, pending: number, needsHelp: number, addresses = 0) {
   if (href === "/viajes") return pending;
   if (href === "/conversaciones") return needsHelp;
+  if (href === "/direcciones") return addresses;
   return 0;
+}
+
+export const ADDRESS_REVIEWS_EVENT = "address-reviews-changed";
+
+/** Cuántas direcciones esperan a la central: se pregunta cada minuto y al cambiar de sección. */
+function useAddressReviews(pathname: string) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      fetch("/api/direcciones?count=1", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => !cancelled && d && setCount(Number(d.count) || 0))
+        .catch(() => {});
+    void load();
+    const timer = setInterval(load, 60_000);
+    // «Direcciones» avisa cuando la central resuelve una.
+    window.addEventListener(ADDRESS_REVIEWS_EVENT, load);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener(ADDRESS_REVIEWS_EVENT, load);
+    };
+  }, [pathname]);
+  return count;
 }
 
 /**
@@ -295,6 +322,7 @@ export function AppShell({
   ];
   const { trips, needsHelp } = useTrips();
   const pending = trips.filter((t) => t.status === "pending").length;
+  const addressReviews = useAddressReviews(pathname);
 
   return (
     <div className="flex h-full">
@@ -308,7 +336,7 @@ export function AppShell({
         <nav className="no-scrollbar -mx-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1">
           {nav.map(({ href, label, icon: Icon }) => {
             const active = pathname?.startsWith(href);
-            const badge = badgeFor(href, pending, needsHelp);
+            const badge = badgeFor(href, pending, needsHelp, addressReviews);
             return (
               <Link
                 key={href}
@@ -359,7 +387,7 @@ export function AppShell({
         <nav className="no-scrollbar fixed inset-x-0 bottom-0 z-40 flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain bg-clapi-deep/95 pb-[env(safe-area-inset-bottom)] text-white backdrop-blur lg:hidden">
           {nav.filter((item) => !item.desktopOnly).map(({ href, short, icon: Icon }) => {
             const active = pathname?.startsWith(href);
-            const badge = badgeFor(href, pending, needsHelp);
+            const badge = badgeFor(href, pending, needsHelp, addressReviews);
             return (
               <Link
                 key={href}
