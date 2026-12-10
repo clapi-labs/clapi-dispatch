@@ -17,4 +17,4 @@ export function isNewRestaurantReason(reason: string | null | undefined): boolea
 
 /** La bienvenida: le dice que la central ya sabe y que en un momento le escriben. */
 export const NEW_RESTAURANT_WELCOME =
-  "Hola, bienvenido a Express Cali 🛵 Este número todavía no está registrado como restaurante. Ya le avisé a la central y en un momento te escribe un asesor para registrarte 🙏";
+  "Hola, bienvenido a Express Cali 🛵 Este número todavía no está registrado como restaurante. Ya le avisé a la central y en un momento te escribe un asesor para atenderte mejor 🙏";
