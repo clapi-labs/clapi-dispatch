@@ -66,9 +66,9 @@ export function routeKm(from: GeoPoint, to: GeoPoint): number {
 }
 
 let osrm: RoadRouter | null = null;
-/** Solo OSRM propio ($0), con respaldo a línea recta. Para lo masivo (tabla de
- *  ejemplos de Tarifas): nunca llama a Google. Uno por proceso: así recuerda
- *  si OSRM está caído entre cotizaciones. */
+/** Solo OSRM propio ($0), con respaldo a línea recta. Para lo masivo: nunca
+ *  llama a Google. Uno por proceso: así recuerda si OSRM está caído entre
+ *  cotizaciones. */
 export function osrmRouter(): RoadRouter {
   osrm ??= createRoadRouter({ url: process.env.OSRM_URL ?? "" });
   return osrm;
@@ -107,8 +107,8 @@ export async function deliveryDistance(from: GeoPoint, to: GeoPoint, config?: Ro
  * «Precio del domicilio»): la tabla por km de Tarifas más el ajuste fijo de
  * la zona de servicio donde queda la entrega, o el precio de una regla
  * restaurante → zona, que manda sobre los dos. La tabla, las zonas y el interruptor de km por calle se leen en cada cotización, así que un
- * cambio aplica desde la siguiente. Es lo mismo que usan la tabla de ejemplos
- * de Tarifas y «Probar un punto» de Zonas. Fuera de las zonas de servicio o
+ * cambio aplica desde la siguiente. Es lo mismo que usa «Probar un punto» de
+ * Zonas. Fuera de las zonas de servicio o
  * del mapa de calles no hay precio (`routable: false`).
  *
  * `restaurantId`: el restaurante que pide. Si una regla de precio lo lleva a

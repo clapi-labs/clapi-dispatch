@@ -135,6 +135,7 @@ const threadColumns = {
   mediaBytes: schema.messages.mediaBytes,
   mediaWidth: schema.messages.mediaWidth,
   mediaHeight: schema.messages.mediaHeight,
+  mediaName: schema.messages.mediaName,
   mediaExpiredReason: schema.messages.mediaExpiredReason,
 };
 
@@ -151,6 +152,7 @@ type ThreadRow = {
   mediaBytes: number | null;
   mediaWidth: number | null;
   mediaHeight: number | null;
+  mediaName: string | null;
   mediaExpiredReason: typeof schema.messages.$inferSelect.mediaExpiredReason;
 };
 
@@ -162,7 +164,7 @@ type ThreadRow = {
  */
 async function decorate(conversationId: number, rows: ThreadRow[]): Promise<ChatMessage[]> {
   if (rows.length === 0) return [];
-  const { retentionDays } = mediaConfig();
+  const { retentionDays, audioRetentionDays } = mediaConfig();
   const byWaId = new Map(rows.filter((m) => m.waMessageId).map((m) => [m.waMessageId!, { id: m.id, role: m.role, text: m.text }]));
   const missing = [...new Set(rows.map((m) => m.replyTo ?? m.incomingReplyTo).filter((q): q is string => !!q && !byWaId.has(q)))];
   const sources = rows.filter((m) => m.role === "restaurant" && m.waMessageId).map((m) => m.waMessageId!);
@@ -199,7 +201,7 @@ async function decorate(conversationId: number, rows: ThreadRow[]): Promise<Chat
       createdAt: m.createdAt.toISOString(),
       quote: quote ?? null,
       tripCodes: own,
-      media: mediaOf(m, retentionDays),
+      media: mediaOf(m, m.mediaMime?.startsWith("audio/") ? audioRetentionDays : retentionDays),
     };
   });
 }

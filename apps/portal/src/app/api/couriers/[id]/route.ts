@@ -1,7 +1,7 @@
 import { owesDues } from "@dispatch/shared/db";
 import type { CourierStatus } from "@dispatch/shared/db/schema";
 
-import { removeCourier, setCourierAdmin, setCourierEmergency, setCourierPhoto, updateCourierStatus } from "@/db/queries/couriers";
+import { removeCourier, setCourierAdmin, setCourierEmergency, setCourierPhoto, updateCourierContact, updateCourierStatus } from "@/db/queries/couriers";
 import { callBot, notifyBot } from "@/lib/bot";
 import { readJsonObject } from "@/lib/json";
 import { isValidPhoto } from "@/lib/photo";
@@ -18,6 +18,17 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (body.active === false) {
     if (await removeCourier(Number(id))) await callBot("/api/internal/notify", { removedCourier: Number(id) });
     return Response.json({ ok: true });
+  }
+
+  // Nombre y número desde «Editar» en Flota.
+  if ("name" in body || "phone" in body) {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const phone = typeof body.phone === "string" ? body.phone.replace(/\D/g, "") : "";
+    if (!name) return Response.json({ error: "Falta el nombre" }, { status: 400 });
+    if (phone.length < 10) return Response.json({ error: "El número está incompleto" }, { status: 400 });
+    const courier = await updateCourierContact(Number(id), { name: name.slice(0, 80), phone });
+    if (courier === "taken") return Response.json({ error: "Ese número ya es de otro motorizado" }, { status: 409 });
+    return courier ? Response.json(courier) : Response.json({ error: "No existe" }, { status: 404 });
   }
 
   if ("photo" in body) {

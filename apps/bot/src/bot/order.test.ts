@@ -163,11 +163,11 @@ before(async () => {
 // ---------------------------------------------------------------------------
 
 const PHONE = "573001112233";
-/** 3 p. m. en Cali (UTC−5): dentro del horario de 10:00 a 23:30. */
+/** 15:00 en Cali (UTC−5): dentro del horario de 10:00 a 23:30. */
 const OPEN_AT = Date.parse("2026-11-10T20:00:00Z");
-/** 3 a. m. en Cali: fuera de horario. */
+/** 03:00 en Cali: fuera de horario. */
 const CLOSED_AT = Date.parse("2026-11-11T08:00:00Z");
-/** 7 a. m. en Cali: ya es de mañana, pero todavía no abren (10:00). */
+/** 07:00 en Cali: ya es de mañana, pero todavía no abren (10:00). */
 const MORNING_AT = Date.parse("2026-11-11T12:00:00Z");
 
 const delivery = (over: Partial<Fields> = {}): Fields => ({
@@ -515,13 +515,13 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.ok(outbox.some((m) => /Guardé tu dirección de recogida/.test(m.text)));
     });
 
-    it("un audio o un sticker: se le dice que solo se leen textos y ubicaciones, sin tocar el pedido", async () => {
+    it("un audio o un sticker: se le dice que no se escuchan audios ni se abren archivos, sin tocar el pedido", async () => {
       await registered();
       const c = chat();
       await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
       const before = await c.draft();
       await c.raw((head) => ({ ...head, kind: "unsupported", type: "audio" }));
-      assert.match(c.reply, /leo mensajes de texto y ubicaciones/);
+      assert.match(c.reply, /no puedo escuchar audios ni abrir archivos/);
       assert.deepEqual(await c.draft(), before);
       await assertNotEscalated(c);
     });
@@ -1049,6 +1049,138 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 1 # 2-34, Unidad Las Nubes" })]));
       await assertEscalated(c, /Carrera 1 # 2-34, Unidad Las Nubes/, "kept");
+    });
+  });
+
+  describe("directorio de direcciones", () => {
+    it("la misma dirección escrita de otra forma sale del directorio: no se le vuelve a preguntar a Google, y cae en el mismo punto", async () => {
+      await registered();
+      geocodes.set("Carrera 5 # 38-50", { kind: "found", location: FAR, neighborhood: "San Fernando" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
+
+      await c.say("otro", understood([complete({ direccionEntrega: "cra 5 no. 38 - 50", nombreCliente: "Otra Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"], "la segunda vez no consulta a Google");
+      const trips = await allTrips();
+      assert.equal(trips.length, 2);
+      assert.deepEqual(trips[1].deliveryLocation, FAR);
+      assert.equal(trips[1].deliveryZone, "San Fernando");
+      assert.ok(trips[0].addressId);
+      assert.equal(trips[1].addressId, trips[0].addressId, "los dos viajes son de la misma dirección");
+    });
+
+    it("sirve a otro restaurante: se guarda el punto, no el precio", async () => {
+      await registered();
+      await createRestaurant({ name: "Otro", phone: "573009998877", knownPickupAddress: "Calle 9 # 9-9", knownPickupLocation: PICKUP });
+      const other = chat("573009998877");
+      await other.say("pedido", understood([complete({ direccionEntrega: "Calle 16 Sur # 84A-31" })]));
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Cl 16 # 84A-31 sur" })]));
+      assert.deepEqual(geocodeCalls, ["Calle 16 Sur # 84A-31"]);
+      assert.match(c.reply, /Serían/);
+    });
+
+    it("el pin del restaurante con la dirección escrita queda como suyo: Google no lo cambia después", async () => {
+      await registered();
+      const c = chat();
+      await c.pin(FAR.lat, FAR.lng, "Carrera 7 # 10-20");
+      await c.say("Marta, 3001234567", understood([complete({ direccionEntrega: "Carrera 7 # 10-20" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.source, "pin");
+      assert.deepEqual(row.location, FAR);
+
+      geocodeCalls.length = 0;
+      await c.say("otro", understood([complete({ direccionEntrega: "Cra 7 # 10-20", nombreCliente: "Otra Persona" })]));
+      assert.deepEqual(geocodeCalls, [], "sale del directorio con el punto del pin");
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.deepEqual((await allTrips()).at(-1)?.deliveryLocation, FAR);
+    });
+
+    it("un punto de Google de más de 30 días ya no sirve: se vuelve a consultar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await db.update(schema.addresses).set({ locatedAt: new Date(Date.now() - 31 * 24 * 60 * 60_000) });
+      geocodeCalls.length = 0;
+      await createRestaurant({ name: "Otro", phone: "573009998877", knownPickupAddress: "Calle 9 # 9-9", knownPickupLocation: PICKUP });
+      const other = chat("573009998877");
+      await other.say("pedido", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
+    });
+
+    it("lo que no se ubica pasa a la central y queda en «Direcciones» para que le ponga el punto", async () => {
+      await registered();
+      geocodes.set("Carrera 83B # 14A-121", { kind: "not_found" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121" })]));
+      await assertEscalated(c, /Carrera 83B # 14A-121/, "kept");
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.review, "not_found");
+      assert.equal(row.key, "KR 83B # 14A-121");
+    });
+
+    it("una dirección que la central marcó no válida no se busca en el mapa: se le pide corregirla al restaurante", async () => {
+      await registered();
+      await db.insert(schema.addresses).values({ municipality: "cali", key: "KR 83B # 14A-121", kind: "street", text: "Carrera 83B # 14A-121", invalidAt: new Date() });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "cra 83b # 14a-121" })]));
+      assert.deepEqual(geocodeCalls, []);
+      assert.match(c.reply, /La central no encontró «cra 83b # 14a-121/);
+      await assertNotEscalated(c);
+    });
+
+    it("un lugar adivinado (❓) queda en «Direcciones» para que la central lo confirme", async () => {
+      await registered();
+      geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Unidad Santa Clara" })]));
+      const [row] = await db.select().from(schema.addresses);
+      assert.equal(row.review, "guessed");
+      assert.equal(row.location, null, "el punto adivinado no se guarda");
+    });
+
+    it("escrita como un alias que unió la central, sale con el punto de la otra sin preguntarle a Google", async () => {
+      await registered();
+      const [target] = await db
+        .insert(schema.addresses)
+        .values({ municipality: "cali", key: "reserva campestre", kind: "name", text: "Unidad Reserva Campestre", location: NEAR, source: "central", locatedAt: new Date() })
+        .returning();
+      await db.insert(schema.addresses).values({ municipality: "cali", key: "reserva campestre pance", kind: "name", text: "Reserva Campestre Pance", aliasOf: target.id });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Conjunto Reserva Campestre Pance", detalleDireccion: "Torre 2 apto 301" })]));
+      assert.deepEqual(geocodeCalls, []);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [trip] = await allTrips();
+      assert.deepEqual(trip.deliveryLocation, NEAR);
+      assert.equal(trip.addressId, target.id);
+    });
+
+    it("cada entrega ubicada anota de dónde salió el punto: directorio, Google, Places o la central", async () => {
+      await registered();
+      geocodes.set("Clínica Farallones", { kind: "found", location: FAR, byName: true, fromPlaces: true, place: "Clínica Farallones" });
+      geocodes.set("Carrera 83B # 14A-121", { kind: "not_found" });
+      const c = chat();
+      await c.say("uno", understood([complete({ direccionEntrega: "Carrera 5 # 38-50" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("dos", understood([complete({ direccionEntrega: "cra 5 # 38-50", nombreCliente: "Otra Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("tres", understood([complete({ direccionEntrega: "Clínica Farallones", nombreCliente: "Tercera Persona" })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      await c.say("cuatro", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121", nombreCliente: "Cuarta Persona" })]));
+      const outcomes = (await db.select().from(schema.addressLookups).orderBy(schema.addressLookups.id)).map((l) => l.outcome);
+      assert.deepEqual(outcomes, ["google", "directory", "places", "not_found"]);
+    });
+
+    it("un lugar adivinado entre varios con el mismo nombre (❓) no se guarda", async () => {
+      await registered();
+      geocodes.set("Unidad Santa Clara", { kind: "found", location: NEAR, byName: true, guessed: true, place: "Conjunto Santa Clara" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Unidad Santa Clara" })]));
+      assert.equal((await db.select().from(schema.addresses))[0]?.location ?? null, null);
     });
   });
 
@@ -1640,7 +1772,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         { lat: 3.47, lng: -76.55 },
       ];
       const INSIDE = { lat: 3.45, lng: -76.53 };
-      /** Las 3:00 p. m. en Cali, como el reloj de estas pruebas. */
+      /** Las 15:00 en Cali, como el reloj de estas pruebas. */
       const at = (h: number, m: number) => new Date(Date.UTC(2026, 10, 10, h + 5, m));
 
       it("la zona está cerrada a esa hora: le dice el horario, no la toma y no escala", async () => {
@@ -1650,7 +1782,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         await assertNotEscalated(c);
-        assert.equal(c.reply, "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 6:00 a. m. a 2:00 p. m.");
+        assert.equal(c.reply, "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 06:00 a 14:00.");
         assert.equal(await c.draft(), null);
         assert.equal((await allTrips()).length, 0);
       });
@@ -1663,7 +1795,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
         assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
         await c.press(order.CONFIRM_BUTTON_ID, { at: at(15, 10) });
-        assert.match(c.reply, /A Pance llegamos de 6:00 a\. m\. a 3:05 p\. m\./);
+        assert.match(c.reply, /A Pance llegamos de 06:00 a 15:05\./);
         assert.equal((await allTrips()).length, 0);
       });
 
@@ -1674,7 +1806,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         geocodes.set("Calle 10 # 5-20", { kind: "found", location: INSIDE, neighborhood: "Pance" });
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: at(15, 0) });
-        assert.match(c.reply, /A Cali llegamos de 6:00 a\. m\. a 2:00 p\. m\./);
+        assert.match(c.reply, /A Cali llegamos de 06:00 a 14:00\./);
       });
     });
 
@@ -1934,7 +2066,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.ok(await c.draft());
         await c.say("pedido", understood([complete()]), { at: new Date(CLOSED_AT) });
         assert.match(c.reply, /A esta hora ya no recibimos servicios/);
-        assert.match(c.reply, /Te esperamos mañana desde las 10:00 a\. m\./, "de madrugada se espera para el día siguiente");
+        assert.match(c.reply, /Te esperamos mañana desde las 10:00\./, "de madrugada se espera para el día siguiente");
         await assertNotEscalated(c);
         const row = await c.conversation();
         assert.equal(row.draft, null, "se descarta lo que estaba a medio armar");
@@ -1947,7 +2079,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("pedido", understood([complete()]), { at: new Date(MORNING_AT) });
-        assert.match(c.reply, /Te esperamos hoy desde las 10:00 a\. m\./);
+        assert.match(c.reply, /Te esperamos hoy desde las 10:00\./);
         await assertNotEscalated(c);
       });
 

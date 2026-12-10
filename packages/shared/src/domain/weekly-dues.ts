@@ -3,7 +3,7 @@ import { addDays, bogotaDate, dayStart, weekStart } from "./week";
 /**
  * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): cada moto le
  * paga a la agencia su parte de lo que generó de lunes a domingo, y tiene hasta
- * el miércoles siguiente a las 6:00 a. m. (hora de Colombia) para hacerlo. Pasado
+ * el miércoles siguiente a las 06:00 (hora de Colombia) para hacerlo. Pasado
  * ese plazo sin que la central marque «Pagó», no puede conectarse. La consulta y
  * el registro están en `db/weekly-dues.ts`.
  */
@@ -12,7 +12,7 @@ import { addDays, bogotaDate, dayStart, weekStart } from "./week";
 const DEADLINE_DAYS_AFTER_MONDAY = 9;
 const DEADLINE_HOUR = 6;
 
-/** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 6:00 a. m. de Colombia. */
+/** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 06:00 de Colombia. */
 export function duesDeadline(ymd: string): Date {
   return new Date(dayStart(addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY)).getTime() + DEADLINE_HOUR * 3600_000);
 }
@@ -43,11 +43,11 @@ export function duesStatus(week: string, paid: boolean, now: Date): DuesStatus {
 
 /** Lo que recibe la moto que debe un cuadre al escribir «hola». General a propósito: el detalle lo da la central. */
 export const DUES_BLOCKED_TEXT =
-  "⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.";
+  "⚠️ No puedes conectarte todavía: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.";
 
 /** Lo que recibe la moto conectada que se desconecta sola al vencer el plazo (sin pedidos encima). */
 export const DUES_DISCONNECTED_TEXT =
-  "⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *hola*.";
+  "⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.";
 
 /** Lo que recibe cuando la central marca que pagó y ya no debe nada. */
-export const DUES_CLEARED_TEXT = "✅ Quedaste al día con el cuadre. Escribe *hola* para conectarte.";
+export const DUES_CLEARED_TEXT = "✅ Quedaste al día con el cuadre. Prende Traccar Client y escribe *activo* para conectarte.";

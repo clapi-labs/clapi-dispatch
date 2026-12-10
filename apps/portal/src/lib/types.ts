@@ -60,6 +60,8 @@ export type Trip = {
   /** Avisó que el cliente no contesta, y cuándo pasó a devolver el pedido. */
   customerWaitAt?: string | null;
   undeliveredAt?: string | null;
+  /** Cuándo dijo el restaurante que estaría listo el pedido. */
+  readyAt?: string | null;
   /** Cuándo el bot le recordó que ya estaba listo. */
   pickupReminderAt?: string | null;
   deliveryPlace?: "customer" | "gate" | null;
@@ -118,7 +120,7 @@ export type Courier = {
    *  con quién va ahora. */
   simulator?: { role: "simulated" | "test" | "real"; partner: string | null } | null;
   /** Pendientes de regreso abiertos, por motivo (Pendientes). */
-  returnDebts?: { datafono: number; plata: number } | null;
+  returnDebts?: { datafono: number; plata: number; pedido: number } | null;
   /** Debe un cuadre semanal vencido: al conectarla desde Flota, la central lo confirma. */
   owesDues?: boolean;
   /** Su ruta en orden, con los regresos al restaurante como paradas (`B`). */
@@ -132,7 +134,8 @@ export type ReturnDebt = {
   courierName: string;
   restaurantId: number | null;
   restaurantName: string;
-  reason: "datafono" | "plata";
+  /** `pedido`: devolver un pedido cancelado que ya había recogido. */
+  reason: "datafono" | "plata" | "pedido";
   tripId: number | null;
   tripCode: string | null;
   createdAt: string;
@@ -167,11 +170,6 @@ export type ReturnDebtsData = {
 };
 
 export type CourierProfile = {
-  vehiclePlate: string | null;
-  vehicleType: string | null;
-  documentId: string | null;
-  emergencyContactName: string | null;
-  emergencyContactPhone: string | null;
   /** Lo que se configura en la app de su celular para reportar el GPS. */
   gpsDeviceId?: string | null;
   /** Cuándo autorizó el uso de datos y ubicación GPS (Ley 1581). */
@@ -285,10 +283,12 @@ export type ChatMedia =
       width: number | null;
       height: number | null;
       bytes: number;
+      /** El nombre de un documento («cotizacion.pdf»). */
+      name?: string | null;
       /** Solo el modo demo: una imagen incrustada en lugar de pedirla al servidor. */
       src?: string;
     }
-  | { status: "expired"; reason: "ttl" | "space" | null; retentionDays: number };
+  | { status: "expired"; reason: "ttl" | "space" | null; retentionDays: number; mime?: string | null };
 
 export type ChatMessage = {
   id: number;

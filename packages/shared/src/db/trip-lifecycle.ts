@@ -14,9 +14,10 @@ import { and, eq, inArray, isNull, like, sql } from "drizzle-orm";
 import { CANCEL_REQUEST_REASON_PREFIX } from "../domain/cancel-request";
 import type { DeliveryPlace, RouteStop } from "../domain/phase";
 import { CANCEL_REASONS } from "../domain/trip-cancel";
+import { learnFromDelivery } from "./addresses";
 import { db } from "./client";
 import { getFinanceConfig } from "./finance";
-import { assignments, conversations, courierRoutes, couriers, engineEvaluations, trips } from "./schema";
+import { assignments, conversations, courierRoutes, couriers, engineEvaluations, returnDebts, trips } from "./schema";
 import { assignableByHand, dispatchableCourier } from "./simulator-flag";
 
 /** Para una consulta con `trips`: lo que el motorizado todavía tiene encima.
@@ -178,6 +179,8 @@ export type CancelledTrip = {
   pickedUp: boolean;
   /** Lo que se cobra del domicilio; nulo si no se cobra. */
   charged: number | null;
+  /** El pendiente para devolver el pedido al restaurante (lo llevaba recogido). */
+  returnDebtId: number | null;
 };
 
 /**
@@ -189,6 +192,11 @@ export type CancelledTrip = {
  * chat vuelve al bot. `null` si ya no estaba abierto (otro lo entregó o lo
  * canceló antes). Con `onlyBeforePickup` (lo usa el bot cuando el restaurante
  * pide cancelar), también `null` si la moto ya lo recogió.
+ *
+ * Con el pedido ya recogido, la moto tiene que devolverlo: queda un pendiente
+ * de regreso «pedido», y el «quedé debiendo» de ese pedido se cierra, porque
+ * la comida vuelve al restaurante (docs/FLUJO-DOMICILIARIO.md, «Pendientes de
+ * regreso»). Un datáfono de ese pedido sigue abierto y se devuelve con él.
  */
 export async function cancelTrip(
   tripId: number,
@@ -214,7 +222,14 @@ export async function cancelTrip(
           : undefined,
       ),
     )
-    .returning({ code: trips.code, kind: trips.kind, cancelFee: trips.cancelFee, conversationId: trips.conversationId });
+    .returning({
+      code: trips.code,
+      kind: trips.kind,
+      cancelFee: trips.cancelFee,
+      conversationId: trips.conversationId,
+      restaurantId: trips.restaurantId,
+      restaurantName: trips.originRestaurantName,
+    });
   if (!trip) return null;
 
   await db.delete(engineEvaluations).where(eq(engineEvaluations.tripId, tripId));
@@ -246,7 +261,22 @@ export async function cancelTrip(
       );
   }
 
-  return { code: trip.code, kind: trip.kind, courierId, pickedUp, charged: trip.cancelFee };
+  let returnDebtId: number | null = null;
+  if (courierId && pickedUp && trip.kind === "delivery") {
+    await db
+      .update(returnDebts)
+      .set({ resolvedAt: now, resolvedBy: "central" })
+      .where(and(eq(returnDebts.tripId, tripId), eq(returnDebts.reason, "plata"), isNull(returnDebts.resolvedAt)));
+    // Directo y no con `declareReturnDebt`: eso cerraría los reclamos del restaurante.
+    const [debt] = await db
+      .insert(returnDebts)
+      .values({ courierId, reason: "pedido", restaurantName: trip.restaurantName, restaurantId: trip.restaurantId, tripId, declaredBy: "central" })
+      .onConflictDoNothing()
+      .returning({ id: returnDebts.id });
+    returnDebtId = debt?.id ?? null;
+  }
+
+  return { code: trip.code, kind: trip.kind, courierId, pickedUp, charged: trip.cancelFee, returnDebtId };
 }
 
 /** Queda libre, salvo que todavía lleve algo o esté en emergencia. */
@@ -297,5 +327,7 @@ export async function deliverTrip(tripId: number, { place }: { place: DeliveryPl
     .returning({ courierId: assignments.courierId });
 
   if (assignment?.courierId) await releaseCourier(assignment.courierId);
+  // Donde paró a entregar enseña el punto de la dirección. Si falla, la entrega igual quedó.
+  await learnFromDelivery(tripId, now).catch((error) => console.error("[direcciones] no se pudo aprender de la entrega:", error));
   return true;
 }

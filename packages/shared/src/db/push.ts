@@ -22,7 +22,7 @@ import {
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
-import { datafonoLateAt, matchRestaurant } from "../domain/return-debts";
+import { datafonoLateAt, matchRestaurant, type ReturnDebtReason } from "../domain/return-debts";
 import { formatClock, isOpen, lastOpening } from "../domain/service-hours";
 import { diskAlertLevel, diskAlertMessage, type DiskLevel, type DiskUsage } from "../domain/system-health";
 import { getBotConfig } from "./bot-config";
@@ -129,8 +129,9 @@ const chatHelp: AlertSource<{
             and right(regexp_replace(r.phone, '\\D', '', 'g'), 10) = right(regexp_replace(conversations.phone, '\\D', '', 'g'), 10)
           limit 1)`,
         reason: conversations.escalationReason,
+        // Lo último que escribió esa persona (no lo que le contestó el bot).
         lastText: sql<string | null>`(select m.text from messages m
-          where m.conversation_id = conversations.id and m.role <> 'agent'
+          where m.conversation_id = conversations.id and m.role = 'restaurant'
           order by m.id desc limit 1)`,
         at: conversations.lastMessageAt,
       })
@@ -316,7 +317,7 @@ const datafonoLate: AlertSource<{ id: number; courierName: string; restaurant: s
 const debtClaim: AlertSource<{
   id: number;
   restaurant: string;
-  reason: "datafono" | "plata" | null;
+  reason: ReturnDebtReason | null;
   closing: boolean;
   why: string;
   at: Date;

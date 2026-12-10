@@ -106,9 +106,9 @@ describe("getThread con fotos (Postgres)", { skip: integrationSkip }, () => {
 
     const thread = await getThread(chat.id);
 
-    assert.deepEqual(thread[0].media, { status: "stored", mime: "image/webp", width: 1200, height: 800, bytes: 16 });
+    assert.deepEqual(thread[0].media, { status: "stored", mime: "image/webp", width: 1200, height: 800, bytes: 16, name: null });
     assert.equal(thread[0].id, stored.id);
-    assert.deepEqual(thread[1].media, { status: "expired", reason: "ttl", retentionDays: 30 });
+    assert.deepEqual(thread[1].media, { status: "expired", reason: "ttl", retentionDays: 30, mime: "image/webp" });
     assert.equal(thread[2].media, null);
   });
 

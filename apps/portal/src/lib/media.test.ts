@@ -12,16 +12,16 @@ describe("mediaOf", () => {
 
   it("una foto en disco: tipo, tamaño y peso", () => {
     const media = mediaOf({ ...none, mediaStatus: "stored", mediaMime: "image/webp", mediaBytes: 61_000, mediaWidth: 1200, mediaHeight: 800 }, 30);
-    assert.deepEqual(media, { status: "stored", mime: "image/webp", width: 1200, height: 800, bytes: 61_000 });
+    assert.deepEqual(media, { status: "stored", mime: "image/webp", width: 1200, height: 800, bytes: 61_000, name: null });
   });
 
   it("una foto en disco sin datos de tamaño sigue siendo válida", () => {
-    assert.deepEqual(mediaOf({ ...none, mediaStatus: "stored" }, 30), { status: "stored", mime: "image/webp", width: null, height: null, bytes: 0 });
+    assert.deepEqual(mediaOf({ ...none, mediaStatus: "stored" }, 30), { status: "stored", mime: "image/webp", width: null, height: null, bytes: 0, name: null });
   });
 
   it("una foto que la limpieza ya borró: expirada, con el motivo y el plazo vigente", () => {
-    assert.deepEqual(mediaOf({ ...none, mediaStatus: "expired", mediaExpiredReason: "ttl" }, 30), { status: "expired", reason: "ttl", retentionDays: 30 });
-    assert.deepEqual(mediaOf({ ...none, mediaStatus: "expired", mediaExpiredReason: "space" }, 7), { status: "expired", reason: "space", retentionDays: 7 });
+    assert.deepEqual(mediaOf({ ...none, mediaStatus: "expired", mediaExpiredReason: "ttl" }, 30), { status: "expired", reason: "ttl", retentionDays: 30, mime: null });
+    assert.deepEqual(mediaOf({ ...none, mediaStatus: "expired", mediaExpiredReason: "space" }, 7), { status: "expired", reason: "space", retentionDays: 7, mime: null });
   });
 
   it("no filtra la ruta del archivo: ni la fila ni el resultado la llevan", () => {

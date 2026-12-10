@@ -70,6 +70,7 @@ export default function TratamientoDeDatosPage() {
             <li>Los mensajes que nos escribes por WhatsApp y los botones que tocas.</li>
             <li>Tu ubicación GPS, solo mientras tienes la app Traccar Client encendida en tu turno.</li>
             <li>Las horas de cada servicio: cuándo se te asignó, recogiste y entregaste.</li>
+            <li>El punto donde te detuviste para entregar cada pedido.</li>
             <li>La prueba de esta autorización: la fecha, la versión de esta política y el mensaje con que aceptaste.</li>
           </ul>
         </Section>
@@ -79,6 +80,7 @@ export default function TratamientoDeDatosPage() {
             <li>Asignarte los servicios, empezando por los que te quedan más cerca.</li>
             <li>Confirmar cuándo llegas al restaurante y al cliente, y avisarles a ellos.</li>
             <li>Calcular rutas y tiempos de entrega.</li>
+            <li>Saber dónde queda de verdad cada dirección de entrega, para ubicarla bien en los siguientes pedidos.</li>
             <li>Llevar la cuenta de tus servicios y cuadrar los pagos.</li>
             <li>Atenderte cuando reportas una novedad, y la seguridad de la operación.</li>
           </ul>
@@ -87,12 +89,20 @@ export default function TratamientoDeDatosPage() {
 
         <Section title="4. Tu ubicación">
           <p>
-            Solo recibimos tu ubicación mientras la app está encendida. Guardamos únicamente tu última posición, y se borra sola cuando pasas 24 horas
-            sin reportar. Al terminar tu turno apagas la app y escribes «desactivado».
+            Solo recibimos tu ubicación mientras la app está encendida. No guardamos tu recorrido: de tu posición guardamos únicamente la última, y se
+            borra sola cuando pasas 24 horas sin reportar. Al terminar tu turno apagas la app y escribes «desactivado».
           </p>
         </Section>
 
-        <Section title="5. Con quién se comparten">
+        <Section title="5. El punto de cada entrega">
+          <p>
+            Cuando marcas «Entregado», guardamos el lugar donde te detuviste antes de marcarlo, con el pedido al que corresponde. Lo usamos como la
+            ubicación de esa dirección: así el mapa aprende dónde queda cada casa, edificio o portería y los siguientes pedidos llegan mejor ubicados. No
+            sirve para seguir tus movimientos ni se usa para evaluarte.
+          </p>
+        </Section>
+
+        <Section title="6. Con quién se comparten">
           <p>
             Solo con los proveedores que hacen funcionar el servicio: Meta (WhatsApp), para los mensajes, y el proveedor de servidores en la nube,
             que los guarda en Alemania. Ellos los tratan solo para prestar ese servicio. Si una autoridad competente los pide, los entregamos según la
@@ -100,7 +110,7 @@ export default function TratamientoDeDatosPage() {
           </p>
         </Section>
 
-        <Section title="6. Tus derechos">
+        <Section title="7. Tus derechos">
           <p>Como titular de tus datos puedes:</p>
           <ul className="list-disc space-y-1 pl-5">
             <li>Conocer, actualizar y corregir tus datos.</li>
@@ -111,7 +121,7 @@ export default function TratamientoDeDatosPage() {
           </ul>
         </Section>
 
-        <Section title="7. Cómo ejercerlos">
+        <Section title="8. Cómo ejercerlos">
           <p>Escríbenos por {contact.join(", o por ")}.</p>
           <p>
             Respondemos las consultas en máximo 10 días hábiles y los reclamos en máximo 15 días hábiles. Si revocas la autorización, no podrás seguir
@@ -119,14 +129,14 @@ export default function TratamientoDeDatosPage() {
           </p>
         </Section>
 
-        <Section title="8. Cuánto tiempo los guardamos">
+        <Section title="9. Cuánto tiempo los guardamos">
           <p>
-            Mientras trabajes con {owner.name} y el tiempo que exija la ley para la contabilidad de los servicios. Tu ubicación, como máximo 24
-            horas.
+            Mientras trabajes con {owner.name} y el tiempo que exija la ley para la contabilidad de los servicios. Tu última posición, como máximo 24
+            horas. El punto de cada entrega, mientras se preste el servicio, como parte de la ubicación de esa dirección.
           </p>
         </Section>
 
-        <Section title="9. Cambios a esta política">
+        <Section title="10. Cambios a esta política">
           <p>Si la cambiamos, te avisamos por WhatsApp y te pedimos tu autorización de nuevo cuando el cambio lo requiera.</p>
         </Section>
       </article>

@@ -12,7 +12,8 @@
 - **Places, cuando Geocoding no encuentra** (`requestPlaces`, `interpretPlaces`; desde las pruebas del 2/12): Geocoding casi no conoce los lugares con nombre (la Clínica Valle del Lili, la Universidad Autónoma, Arrecifes del Lili, Lili Campestre). Si lo escrito no se ubica, antes de las otras formas del nombre se busca en Google Places (Text Search), sesgado a 6 km alrededor del restaurante. Vale un lugar cuyo nombre esté en lo escrito (al menos la mitad de sus palabras, sin contar «conjunto», «clínica», «universidad», la vía ni la ciudad); gana el que más palabras comparte. Si los mejores son lugares distintos con el mismo nombre («Santa Clara» hay en Colseguros, en el norte y en Valle del Lili), se toma **el más cercano al restaurante si está a menos de 5 km**, y el resumen lo muestra con ❓ y «🗺️ En el mapa: Conjunto Residencial Los Almendros, Cra 9 #8-76» para que el restaurante confirme; si ninguno está cerca, pasa a la central. Places se cobra aparte de Geocoding y solo se consulta cuando Geocoding falla.
 - **Lo ubicado solo por un nombre no se rechaza por zona** (`byName`, `ubicadaPorNombre`): si cae fuera de las zonas, puede ser otro lugar que se llama igual («Unidad Santa Clara» terminaba en una tienda de Colseguros y el bot decía «no manejamos domicilio»): lo revisa la central.
 - **Enlaces de Google Maps** (`apps/bot/src/services/google/maps-link.ts`): un `maps.app.goo.gl/…` se abre (sigue la redirección) y se leen sus coordenadas (`!3d…!4d…`, `@lat,lng`, `?q=lat,lng`); si solo trae el nombre del lugar (`/maps/place/Condominio+Las+Palmas,+Jamundí/…`), ese nombre se busca. En el resumen, en vez del enlace, va el nombre del lugar.
-- **Memoria de direcciones** (`knownDelivery` en `apps/bot/src/db/queries/trips.ts`): si Google no ubica una dirección a la que ese mismo restaurante ya le llevó en los últimos 60 días (escrita igual, sin contar la puerta), se usa el punto de ese viaje o, si no tenía, el precio que aprobó la central. Antes la misma dirección se le consultó a la central tres veces el mismo día. Solo del mismo restaurante: el precio de la central depende de dónde se recoge.
+- **Directorio de direcciones** (ver la sección «Directorio de direcciones», abajo): antes de Google se busca la dirección en el directorio, escrita de cualquier forma; lo que Google ubica y el pin del restaurante se guardan ahí.
+- **Memoria del precio de la central** (`knownDelivery` en `apps/bot/src/db/queries/trips.ts`): si una dirección no se ubica pero ese mismo restaurante ya le llevó en los últimos 60 días (escrita igual, sin contar la puerta), se usa el punto de ese viaje o, si no tenía, el precio que aprobó la central. Solo del mismo restaurante: el precio de la central depende de dónde se recoge.
 - **Un predio con su placa como `GEOMETRIC_CENTER`** también vale (es el centro del predio, no de una calle) si el resultado trae los mismos números escritos; y con la vía y la placa exactas, otro conjunto de la misma carrera en otra cuadra ya no vuelve dudosa la dirección (solo otro predio con la misma placa). Por esas dos reglas, «Carrera 96 # 47-31» y «Carrera 118b # 52-101, Hacienda» pasaban a la central.
 - **Preguntar el precio a un conjunto por su nombre** («hola buenas que cuesta hasta la unidad de reserva campestre ?») es una cotización, no un mensaje confuso: el prompt lo explica con ese ejemplo y, si el modelo igual lo marca confuso o no devuelve la dirección, el código la toma del mensaje (`rescuePriceQuestion`). Antes escalaba a la central.
 - **Pin de WhatsApp:** coordenadas exactas, sin costo.
@@ -30,6 +31,54 @@
 **Por medir** (con la recogida verificada, [PLAN](PLAN.md)): si Google ubica mejor una recogida con el nombre del restaurante delante de la dirección, o sin él. Se compara desde el servidor, mirando `location_type` (solo `ROOFTOP` o `RANGE_INTERPOLATED` cuentan) y si el punto cae en Cali.
 
 Idea para después (no decidida): un geocodificador propio con los datos de OpenStreetMap del mapa de zonas, y Google solo cuando el propio no encuentre.
+
+## Directorio de direcciones
+
+Cada dirección que se ubica queda en la tabla `addresses`, una fila por dirección y municipio, para no volver a preguntarle a Google ni a la central.
+
+- **La clave** (`canonicalAddress` en `packages/shared/src/domain/address-key.ts`, con sus pruebas en `address-key.test.ts`): la misma dirección escrita de cualquier forma da la misma clave. «Cra 5 #38-50», «carrera 5 No. 38 - 50» y «kr5 38 50» son `KR 5 # 38-50`. Lleva el tipo de vía, el número con su letra y su bis, la placa y el cuadrante (sur, oeste, norte, donde se escriba); no lleva la puerta, el barrio ni la ciudad. El cruce de dos vías es el mismo en cualquier orden («Calle 42 con Cra 85C»). Un lugar sin vía ni placa tiene clave de nombre, sin tildes ni las palabras que lo anuncian («Unidad Reserva Campestre» → `reserva campestre`). Lo que tiene una vía pero no se deja leer con seguridad («Cra 98 # 42») no tiene clave: no se adivina. Un barrio suelto («Pance», «Valle del Lili») tampoco, porque no es un punto.
+- **El orden para ubicar una entrega:** pin de WhatsApp → enlace de Maps → **directorio** → Google Geocoding → Places → central (`knownAddress` y `rememberGeocode` en `apps/bot/src/bot/address-directory.ts`).
+- **Sirve a todos los restaurantes:** se guarda el punto, no el precio; el precio se calcula cada vez desde la recogida. Un lugar guardado por su nombre solo se usa a menos de 6 km de la recogida, como Places: «Santa Clara» hay en varios barrios.
+- **De dónde sale cada punto** (`source`) y cuál manda sobre cuál: la central sobre todos, luego la entrega, luego el pin del restaurante, y Google sobre ninguno. Google no cambia un pin ni lo que marcó la central.
+- **Los puntos de Google vencen a los 30 días** ([condiciones de Google](https://developers.google.com/maps/documentation/geocoding/policies): sus coordenadas se guardan máximo 30 días seguidos). Después ya no se usan, y el tick, una vez por hora, les borra la coordenada, el lugar y el barrio (`expireGooglePoints`); la fila queda, con la dirección y cuántas veces se usó. Si se vuelve a pedir, se consulta a Google otra vez. Los puntos nuestros (el pin del restaurante, el de la central y el de las entregas) no vencen.
+- **El pin del restaurante** se guarda al confirmar el pedido, solo si la dirección escrita tiene vía y placa: un pin con un nombre suelto puede ser de cualquier parte del lugar.
+- **No se guarda** un lugar adivinado entre varios con el mismo nombre (el ❓ que confirma el restaurante), ni nada con la ubicación simulada.
+- **Cada viaje** queda enlazado a su fila (`trips.address_id`), también cuando la central dio solo el precio.
+- **Una dirección que la central marcó no válida** no se busca en Google: el bot le responde al restaurante «La central no encontró…» y le pide corregirla o mandar la ubicación, sin volver a preguntarle a la central.
+
+### Las entregas confirman el punto
+
+Yendo a la entrega, cada reporte quieto del GPS alarga la parada en que está el domiciliario (a 25 m o menos de la anterior) o empieza otra; uno en movimiento no la toca (`trackStop` en `apps/bot/src/bot/gps.ts`). Así, en la asignación queda solo **la última parada**: un semáforo o un trancón quedan reemplazados por la portería.
+
+Al marcar «Entregado» (`learnFromDelivery` en `packages/shared/src/db/addresses.ts`), esa parada vale si duró al menos 60 s y terminó a lo más 10 minutos antes; se compara con el punto de la dirección:
+
+| Distancia | Qué pasa |
+|---|---|
+| 50 m o menos | La confirma: el punto pasa a ser el de las entregas (la mediana de todas las que la confirmaron), nuestro y sin vencimiento. Lo que marcó la central no se mueve. |
+| De 50 a 300 m | No la cambia: va a la central como «No coincide». Una parada sola no mueve un punto. |
+| Más de 300 m | No se usa: entregó en otro lado o marcó tarde. |
+
+Una dirección sin punto (la central dio solo el precio) va a la central como «Sin punto», con la parada como propuesta. Cada parada queda en `address_observations` con su distancia y lo que se hizo con ella. Las motos simuladas no enseñan nada.
+
+### La central revisa
+
+En el portal, **Direcciones** (con la cantidad en el menú) muestra las que esperan a la central, las más viejas primero:
+
+- **No se ubicó:** ni Google ni Places la encontraron y pasó a la central.
+- **Adivinada:** había varios lugares con ese nombre y se tomó el más cercano (❓); el punto adivinado no se guarda.
+- **No coincide:** el domiciliario entregó a más de 50 m del punto.
+- **Sin punto:** se entregó sin punto.
+
+Cada una trae su mapa: el punto que tiene (morado), dónde paró el domiciliario en cada entrega (verde) y el punto de cada pedido (gris). La central toca uno de esos puntos o el lugar exacto del mapa y lo guarda, o la marca **no válida**. El punto que guarda la central manda sobre todo y no vence; la dirección sale de la revisión y no le vuelve a llegar.
+
+**¿Es la misma que otra?** Debajo del mapa salen las direcciones parecidas (en azul en el mapa) y un buscador. Se buscan por su clave con trigramas (`pg_trgm`, índice GIN sobre `addresses.key`, `searchAddresses`): «Unidad Reserva Campestre Pance» encuentra «Reserva Campestre», sin importar tildes ni «unidad», «conjunto». Son solo sugerencias: con «Es la misma», la central la deja como **alias** de la otra (`addresses.alias_of`, `mergeAddress`). Escrita así, sale con el punto de la otra; sus pedidos, sus paradas y sus propios alias pasan a la otra, y lo que Google ubique escrito como el alias se guarda en la otra (sin pisar un punto que mande más). No hay cadenas: unir a un alias es unir a su dirección.
+
+### Cómo va aprendiendo
+
+Cada entrega escrita que el bot ubica anota de dónde salió el punto (`address_lookups`, se borra a los 180 días): del directorio, de Google, de Places, o si pasó a la central o el mapa no respondió. Al final de **Direcciones**, por semana: cuántas se ubicaron, cuántas salieron del directorio (y qué porcentaje), cuántas de Google y de Places, cuántas pasaron a la central y cuántas confirmaron las entregas; arriba, cuántas direcciones tienen punto y cuántas están confirmadas. Si el directorio aprende, su porcentaje sube y el de la central baja semana a semana. Las consultas a Places no estaban en ningún conteo: ahora se ven aquí.
+
+
+- **Las pruebas:** `address-key.test.ts` (la clave, con las direcciones reales de `apps/bot/direcciones/casos.json`), `addresses.integration.test.ts` (la tabla) y `order.test.ts`, «directorio de direcciones» (el pedido).
 
 ## Precisión de las direcciones
 
@@ -131,7 +180,7 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 - Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
 - **El total nunca baja de 0.**
 
-**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador; la tabla de ejemplos de Tarifas aplica el mismo `fareBreakdown` a km medidos con `deliveryDistance`, pero solo con el OSRM propio. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
+**Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
 
 **Qué devuelve:** los `km` y su fuente (`calle` o `linea_recta`), si se puede cotizar (`routable`: `false` si la entrega queda fuera de las zonas o del mapa de calles, o no hay ruta), dónde cayó (`coverage`: `ok`, `cerca`, `fuera` o `sin_zonas`), el `price` (`null` si no se puede cotizar o la tabla está vacía) y el desglose (`breakdown`). Sin precio, el bot pasa la entrega a la central.
 
@@ -155,16 +204,7 @@ Excepciones para trayectos que el mapa mide mal: por ejemplo, desde unos restaur
 
 - **Viajes:** al abrir la tarjeta de un pedido sale la distancia (y si es por calle), lo de la tabla, el ajuste de la zona (con su nombre) y el total. Si mandó una regla, sale su nombre y lo que habría costado por km.
 - **«Probar un punto» de Zonas:** con un restaurante elegido, también la regla si manda.
-- **Tabla de ejemplos de Tarifas:** «con regla» en las filas donde algún restaurante de la zona de origen tiene una regla a esa zona de destino; a esos los cobra la regla, no el total de la fila. Si el precio lo puso la central, o es de antes de este cambio, dice que no tiene desglose. El restaurante sigue viendo solo el total.
 - **Consulta de cobertura:** si la central dice «Sí, se hace» con el precio que calculó el bot, el viaje guarda el desglose; si pone otro precio, queda sin desglose.
-
-### Tabla de ejemplos
-
-Debajo de la tabla, en **Tarifas**: para cada zona de origen donde hay restaurantes y cada zona de destino, los **km típicos**, el precio de la tabla, el ajuste de la zona de destino y el total.
-
-- **Los km** (`fareExampleDistances` en `packages/shared/src/db/fare-examples.ts`, `GET /api/fares/ejemplos`): desde cada restaurante activo de la zona de origen (la más pequeña que lo contiene) hasta el centro de la zona de destino (`zoneCenter`: su centro de masa, o el punto de adentro más cercano a él si la zona tiene forma de L). El típico es la **mediana**, y entre paréntesis el rango (mínimo–máximo). Se miden como los mide el bot: por calle si está encendido; si OSRM no responde para alguna, lo dice, y las que quedan fuera del mapa de calles no entran. Con el interruptor apagado, la casilla **Medir por calle (como quedará al encender)** mide por calle solo para esta vista previa (`?medida=calle`): así se ve la tarifa nueva antes de encenderla, sin cambiar lo que cobra el bot.
-- **Los precios** se calculan en el navegador con lo que está escrito, **antes de guardar**: cambiar un precio, el km adicional o un ajuste cambia la tabla al momento. Al recargar sin guardar vuelve a lo guardado. Si la tabla por km tiene un error, los ejemplos usan la guardada.
-- Un selector «Desde» filtra por zona de origen. Los restaurantes fuera de toda zona no entran (se dice cuántos).
 
 ## Distancia por calle
 
@@ -175,7 +215,7 @@ Con qué km se cobra el domicilio (`deliveryDistance` y `quoteByDistance` en `pa
 **Cómo funciona:**
 
 - Con el interruptor `settings.routing_config.porCalle` **encendido**, el bot mide los km desde la recogida hasta la entrega con **Google Routes API** y, si Google no responde, con un **OSRM propio** (en el mismo servidor, con el mapa de OpenStreetMap de Cali, perfil de carro). Esos km, con un decimal, buscan el precio en la tabla de Tarifas (más el ajuste de la zona), igual que antes.
-- **Modelo híbrido.** Las cotizaciones en vivo van a Google porque OSM tiene giros prohibidos que no existen en la calle y el perfil de carro prefiere vías rápidas: Salsa y Ají → Reserva Campestre da 7,2 km en Google Maps y 8,7 km en OSRM (+21 %). Lo masivo se queda en OSRM, que cuesta $0: la tabla de ejemplos de Tarifas (`fareExampleDistances` pasa `osrmRouter()`, nunca llama a Google) y los minutos del engine (`apps/engine/calles.py`).
+- **Modelo híbrido.** Las cotizaciones en vivo van a Google porque OSM tiene giros prohibidos que no existen en la calle y el perfil de carro prefiere vías rápidas: Salsa y Ají → Reserva Campestre da 7,2 km en Google Maps y 8,7 km en OSRM (+21 %). Lo masivo se queda en OSRM, que cuesta $0: los minutos del engine (`apps/engine/calles.py`).
 - **Google Routes** (`packages/shared/src/domain/google-routes.ts`): `POST routes.googleapis.com/directions/v2:computeRoutes`, `DRIVE`, `TRAFFIC_UNAWARE`, `computeAlternativeRoutes`, solo `routes.distanceMeters`, tiempo límite de 1,5 s. Se toma la ruta **más corta** de las alternativas, con un decimal. Es el nivel Compute Routes Essentials (10.000 gratis al mes, luego US$ 5 por 1.000). **No** usar `TWO_WHEELER` ni `TRAFFIC_AWARE_OPTIMAL`: son de otro nivel y cuestan de 3 a 10 veces más. Las distancias **no se guardan** aparte: los Términos de Google prohíben cachearlas. Sí se guardan `trips.route_km` del viaje confirmado, y la cotización del borrador (`cotizacion`) se reutiliza mientras no cambie la recogida ni la dirección de entrega.
 - **Apagado** (por defecto), todo funciona exactamente como antes: línea recta × 1,3, sin consultar OSRM. Se enciende **al mismo tiempo** que se carga la tabla de precios hecha para km por calle: con la tabla de hoy todos los precios subirían de golpe. Cómo encenderlo: [OPERACION](OPERACION.md), «Mapa de calles (OSRM)».
 - **Cascada de respaldo:** Google → OSRM → línea recta × 1,3. Sin `GOOGLE_MAPS_API_KEY`, o si Google falla (4xx, 5xx, 429), tarda más de 1,5 s o responde sin ruta de carro, se mide con OSRM. Si OSRM no responde en 800 ms, o falla: línea recta × 1,3. El pedido no se frena, el restaurante no ve ningún error y la caída queda en el registro (`[calles] …`). Tras una caída de Google u OSRM no se le pregunta durante 30 s, para que las cotizaciones no esperen.
@@ -292,7 +332,7 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 Cada zona puede tener su horario, **desde** y **hasta** (hora de Cali, igual todos los días; puede pasar la medianoche). Se pone en el mapa de zonas, al editar la zona; vacío, la zona sigue el horario general. Son dos capas: el restaurante pide dentro de su horario ([BOT.md](BOT.md), «Horario»), y dentro de ese, la entrega solo se toma si su zona está abierta.
 
 - **Qué zona manda:** la de la **entrega**. Si el punto cae en varias zonas, la más pequeña que tenga horario (`closedZoneAt` en `apps/bot/src/bot/coverage.ts`).
-- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a. m. a 9:00 p. m.». No escala. Las demás entregas del pedido siguen.
+- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a 21:00.». No escala. Las demás entregas del pedido siguen.
 - **Se revisa en cada mensaje**, también en lo que ya tenía precio: un precio dado a las 8:55 en una zona que cierra a las 9:00 ya no se confirma a las 9:05.
 - **Lo ya creado sigue igual:** los pedidos confirmados no se tocan cuando la zona cierra.
 - «Probar» del mapa muestra el horario que manda en ese punto y si a esta hora se toma.

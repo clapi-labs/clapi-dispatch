@@ -31,7 +31,7 @@ const TABLE_LABEL: Record<string, string> = {
 };
 
 const dateTime = (iso: string) =>
-  new Date(iso).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" });
+  new Date(iso).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 
 const days = (n: number | null) => (n === null ? "Sin borrar" : `${n} días`);
 

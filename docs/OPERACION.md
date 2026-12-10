@@ -153,7 +153,7 @@ Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un pus
 **Primer despliegue de producción (21 de noviembre de 2026, commit `a86cda08`):**
 - Primer despliegue vía `deploy-prod.yml` (1m27s): los 7 contenedores (`caddy`, `portal`, `bot`, `worker`, `engine`, `osrm`, `postgres`) sanos, consumiendo ~274 MiB en total del CX23 (4 GB).
 - Base limpia con las **77 zonas de servicio** (`service_zones`) importadas desde staging (0 viajes, 0 chats, 0 datos de prueba).
-- **Respaldo nocturno activo:** `/etc/cron.d/dispatch-backup` corre `30 8 * * *` UTC (3:30 a. m. Colombia) + backups de Hetzner (`backups = true`).
+- **Respaldo nocturno activo:** `/etc/cron.d/dispatch-backup` corre `30 8 * * *` UTC (03:30 Colombia) + backups de Hetzner (`backups = true`).
 - **Simulacro real de restauración verificado:** `dispatch-20261121-184602.dump` (`97K`) restaurado en una base temporal en **780 ms** con las 77 zonas íntegras:
   ```bash
   docker exec dispatch-postgres-1 psql -U dispatch -d postgres -c "CREATE DATABASE dispatch_restore_test;"
@@ -162,7 +162,7 @@ Un despliegue a la vez (`concurrency: deploy-prod`); nunca se dispara con un pus
   docker exec dispatch-postgres-1 psql -U dispatch -d postgres -c "DROP DATABASE dispatch_restore_test;"
   ```
 - **Verificado el 1 de diciembre:** la llave de Google responde desde la IP de producción (Geocoding, Routes y Places), y los avisos de caída y recuperación de producción llegan al grupo de Telegram.
-- **Falta para abrir operación:** el número oficial de WhatsApp en Meta y `BOT_ACTIVE=true` ([PLAN](PLAN.md), «Para salir a producción»).
+- **9 de diciembre:** `dev` pasó a `main` (#173, `9298e3e`). Se copió de staging la configuración real (tarifas, reglas de precio, zonas, restaurantes, km por calle) con el engine en `manual`, se subió el video de activación, se conectó el número oficial con la app de Meta publicada y se prendió el bot (`BOT_ACTIVE=true`). Una prueba de punta a punta funcionó y sus datos se borraron. Lo que falta para el piloto: [PLAN](PLAN.md), «Para salir a producción».
 
 ## 4. Secretos y configuración
 
@@ -226,7 +226,7 @@ Cada número debe escribirle «hola» al bot antes de probar: así queda conecta
 
 La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.traccar.org/client/) en el celular del domiciliario, no de WhatsApp. Pasos y por qué: [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «GPS con Traccar».
 
-1. En Flota, agrégalo con su nombre y su WhatsApp **con el indicativo del país** (57 para Colombia). En su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador (`moto-` y 12 letras y números) es lo que autoriza a su celular: se le pasa solo a él.
+1. En Flota, agrégalo con su nombre y su WhatsApp, eligiendo el país (Colombia por defecto; también Venezuela, Ecuador, Perú y Panamá). Si quedó con el país equivocado, se corrige en «Ver más» → **Editar nombre o número**. En su tarjeta, «Ver más» → GPS → **Generar**. Ese identificador (`moto-` y 12 letras y números) es lo que autoriza a su celular: se le pasa solo a él.
 2. Pásale el identificador y la URL del servidor. **Enviar por WhatsApp** (en la misma sección) le manda un mensaje con cada dato en su línea, pero solo funciona si te escribió en las últimas 24 horas. Si no, pásaselos por otro medio para que los copie y pegue: el identificador distingue mayúsculas.
 3. En la app [Traccar Client](https://www.traccar.org/client/), los mismos ajustes para todos:
 
@@ -281,7 +281,7 @@ El precio del domicilio y los minutos de viaje del engine se pueden medir con lo
 
 **El mapa:** OpenStreetMap de Colombia (Geofabrik), recortado a Cali, Jamundí, Yumbo, Candelaria y el borde de Palmira, con el perfil de carro de OSRM (las motos usan las mismas vías y sentidos). La imagen `dispatch-osrm` lo trae ya procesado (`apps/osrm/Dockerfile`): al arrancar no descarga nada. Con solo esa área, el grafo debería ocupar unos cientos de MB de RAM; el límite es `mem_limit: 512m`, y con él la suma de los límites de todos los contenedores queda por debajo de los 4 GB del cx23. Tras el primer despliegue, confirmar el consumo real con `docker stats --no-stream`.
 
-**El interruptor** (`settings.routing_config`, apagado por defecto). Apagado, todo funciona exactamente como antes. **Se enciende al mismo tiempo que se carga la tabla de precios nueva** en Tarifas: con la tabla de hoy todos los precios subirían de golpe, porque la calle mide en promedio más que la línea recta × 1,3. Antes de encender: cargar en **Tarifas** la tabla por km (con el km adicional) y el ajuste de cada zona que confirme el cliente, revisarlos en la tabla de ejemplos con **Medir por calle** marcada, guardar y encender el interruptor enseguida ([DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Precio del domicilio»).
+**El interruptor** (`settings.routing_config`, apagado por defecto). Apagado, todo funciona exactamente como antes. **Se enciende al mismo tiempo que se carga la tabla de precios nueva** en Tarifas: con la tabla de hoy todos los precios subirían de golpe, porque la calle mide en promedio más que la línea recta × 1,3. Antes de encender: cargar en **Tarifas** la tabla por km (con el km adicional) y el ajuste de cada zona que confirme el cliente, guardar y encender el interruptor enseguida ([DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Precio del domicilio»).
 ```bash
 # Encender (aplica desde la siguiente cotización y el siguiente tick, sin redesplegar)
 docker exec dispatch-postgres-1 psql -U dispatch -d dispatch -c   "insert into settings (key, value) values ('routing_config', '{\"porCalle\": true}') on conflict (key) do update set value = excluded.value"
@@ -339,11 +339,16 @@ Las fotos que mandan restaurantes y motorizados se ven en Conversaciones (miniat
 2. Queda en `/data/media/AAAA-MM-DD/<uuid>.webp`, una carpeta por día. En `messages` solo se guarda la referencia (`media_path`, `media_mime`, `media_bytes`, `media_width`, `media_height`, `media_status`): nunca los bytes, así que `pg_dump` y los backups no crecen con las fotos.
 3. El portal las sirve en `GET /api/media/<id del mensaje>`, solo con sesión, desde el mismo volumen montado en solo lectura.
 
+**Audios y documentos.** El bot no los interpreta (al restaurante le responde que no escucha audios ni abre archivos), pero los guarda en la misma carpeta para la central: el audio se pasa a M4A con ffmpeg (viene en la imagen del bot) para que suene en cualquier navegador, y el documento (PDF, Word, Excel, PowerPoint, texto; hasta 20 MB) queda tal cual, con su nombre en `media_name`. En el chat del portal el audio se escucha con su onda y el documento se descarga (`?descargar`).
+
+**Lo que manda la central desde el chat.** El 📎 manda una foto (JPG o PNG, 5 MB) o un documento (20 MB), con pie opcional; el 🎤 graba una nota de voz en el navegador. El portal lo pasa al bot (`POST /api/internal/send-media`), que convierte la nota de voz a OGG/Opus (el formato de las notas de voz de WhatsApp), lo sube a Meta, lo manda y lo deja en el hilo. Igual que un texto: el chat queda intervenido, y solo llega a quien escribió en las últimas 24 horas.
+
 **Limpieza automática (doble candado).** Corre en el tick del bot, cada hora (el primer tick tras arrancar también la corre). Borra el archivo y deja la fila marcada `expired`; el chat muestra «Imagen expirada (eliminada tras 30 días)» o «Imagen eliminada para liberar espacio», nunca una imagen rota.
 
 | Variable (`.env` del servidor) | Por defecto | Qué hace |
 |---|---|---|
-| `MEDIA_RETENTION_DAYS` | `30` | Pasado este plazo, la foto se borra. |
+| `MEDIA_RETENTION_DAYS` | `30` | Pasado este plazo, la foto o el documento se borra. |
+| `MEDIA_AUDIO_RETENTION_DAYS` | `7` | Los audios se borran antes: son lo que más se acumula. |
 | `MEDIA_MAX_MB` | `3072` | Si la carpeta pasa de este tamaño, se borran las más viejas hasta bajar. |
 | `MEDIA_MAX_DISK_PERCENT` | `75` | Si el disco del servidor pasa de este porcentaje, igual: se borran las más viejas hasta bajar. |
 | `MEDIA_CONCURRENCY` | `2` | Cuántas fotos se procesan a la vez (1–8). |

@@ -99,8 +99,13 @@ describe("severidad", () => {
     assert.ok(courier.title.startsWith("🚨 "));
   });
 
-  it("emergencia en Flota, moto que no recoge y entrega o devolución estancada son rojas", () => {
+  it("emergencia en Flota, cliente que no contesta, moto que no recoge y entrega o devolución estancada son rojas", () => {
     const trip = { id: 5, code: "B07", courierName: "Carlos", restaurant: "Donde Lucho", deliveryAddress: "Calle 5 # 40-12", at: AT };
+    const noAnswer = customerNoAnswerMessage({ id: 5, code: "B07", courierName: "Carlos", deliveryAddress: "Calle 5", at: AT });
+    assert.equal(noAnswer.severity, "critical");
+    assert.ok(noAnswer.title.startsWith("🚨 Cliente no contesta"), noAnswer.title);
+    assert.equal(noAnswer.url, "/viajes#pedido=5");
+    assert.match(noAnswer.body, /El cliente no recibió el pedido/);
     const messages = [
       courierEmergencyMessage({ id: 2, name: "Carlos", at: AT }),
       pickupLateMessage(trip),
@@ -117,11 +122,10 @@ describe("severidad", () => {
     assert.match(messages[3].title, /Devolución estancada/);
   });
 
-  it("cliente que no contesta, reclamos y datáfonos son naranjas", () => {
+  it("reclamos y datáfonos son naranjas", () => {
     const messages = [
-      customerNoAnswerMessage({ id: 5, code: "B07", courierName: "Carlos", deliveryAddress: "Calle 5", at: AT }),
       datafonoLateMessage({ id: 1, courierName: "C", restaurant: "R", tripCode: null, minutes: 30, at: AT }),
-      datafonoClosingMessage({ id: 1, courierName: "C", restaurant: "R", tripCode: null, deadline: "10:00 p. m.", at: AT }),
+      datafonoClosingMessage({ id: 1, courierName: "C", restaurant: "R", tripCode: null, deadline: "22:00", at: AT }),
       debtClaimMessage({ id: 1, restaurant: "R", reason: "plata", closing: false, why: "x", at: AT }),
       testMessage(AT),
     ];
@@ -129,7 +133,6 @@ describe("severidad", () => {
       assert.equal(m.severity, "attention");
       assert.ok(m.title.startsWith("⚠️ "), m.title);
     }
-    assert.equal(messages[0].url, "/viajes#pedido=5");
   });
 
   it("la prueba ya no habla de motos asignadas", () => {

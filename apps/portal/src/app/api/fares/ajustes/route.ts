@@ -1,9 +1,15 @@
 import { validateFareAdjustment } from "@dispatch/shared";
-import { setZoneAdjustments } from "@dispatch/shared/db";
+import { listServiceZones, setZoneAdjustments } from "@dispatch/shared/db";
 
 import { currentSession } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
+
+/** Las zonas con su ajuste, para Tarifas: solo leer la tabla, sin medir nada. */
+export async function GET() {
+  const zones = await listServiceZones();
+  return Response.json(zones.map((z) => ({ id: z.id, name: z.name, fareAdjustment: z.fareAdjustment })));
+}
 
 /** El ajuste de precio de varias zonas a la vez, desde Tarifas:
  *  `{ adjustments: [{ id, fareAdjustment }] }`. Aplica desde la siguiente

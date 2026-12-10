@@ -16,7 +16,7 @@ import {
 } from "@dispatch/shared/db";
 import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
-import { handleOnboardingButton, handleOnboardingMessage, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
+import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
 import { courierSay, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
@@ -28,6 +28,13 @@ export type Courier = typeof schema.couriers.$inferSelect;
 
 /** Solo con `testNumber` (el simulador encendido): el saludo de un número de prueba al conectarse. */
 const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
+
+/** Al desconectarse: que apague el GPS, y cómo volver. */
+const DISCONNECTED_TEXT = "Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.";
+
+/** Quiere conectarse pero su celular no está mandando la ubicación. */
+const NO_GPS_TEXT =
+  "📍 Para conectarte necesito tu ubicación: prende Traccar Client (el interruptor arriba) y, cuando esté prendido, vuelve a escribir *activo*.";
 
 /** Los últimos 10 dígitos: un motorizado guardado como "3001234567" y el
  *  wa_id "573001234567" de WhatsApp son la misma persona. */
@@ -235,7 +242,8 @@ async function markReturned(tripId: number) {
  * - «Llevo datáfono», «quedé debiendo en X», «ya devolví el datáfono», «ya le
  *   pagué a X»: declara o cierra un pendiente de regreso.
  * - «Desactivado»: termina su turno si no lleva pedidos encima.
- * - «Hola» desconectado: lo conecta, salvo que deba el cuadre semanal.
+ * - «Activo» (o «hola») desconectado: lo conecta, salvo que deba el cuadre
+ *   semanal o que su celular no esté mandando la ubicación.
  */
 export async function handleCourier(courier: Courier, conversation: Conversation, message: IncomingMessage) {
   const button = message.kind === "button" ? parseCourierButton(message.buttonId) : null;
@@ -312,7 +320,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   // desconectado, no lo conecta.
   if (message.kind === "text" && isDisconnect(message.text)) {
     if (courier.status === "offline") {
-      await say(conversation.id, message.phone, "Ya estabas desconectado. Para volver escribe hola.");
+      await say(conversation.id, message.phone, "Ya estabas desconectado. Para volver, prende Traccar Client y escribe *activo*.");
       return;
     }
     if (courier.status === "paused") return;
@@ -327,7 +335,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       conversation.id,
       message.phone,
       disconnected
-        ? "Quedaste desconectado. Para volver escribe hola."
+        ? DISCONNECTED_TEXT
         : "Termina primero lo que llevas y vuelve a escribir desactivado.",
     );
     return;
@@ -391,6 +399,13 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       await say(conversation.id, message.phone, DUES_BLOCKED_TEXT);
       return;
     }
+    // Sin ubicación no se le puede asignar nada: que prenda Traccar antes de
+    // quedar disponible. El número de prueba y las motos del simulador no
+    // llevan Traccar.
+    if (!testNumber && !courier.simulated && !isGpsConnectedForOnboarding(courier)) {
+      await say(conversation.id, message.phone, NO_GPS_TEXT);
+      return;
+    }
     await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, courier.id));
     const first = courier.name.split(" ")[0];
     await say(
@@ -398,7 +413,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       message.phone,
       testNumber
         ? testNumberWelcome(courier.name)
-        : `👋 ${first}, quedaste conectado. Te escribo apenas tengas un servicio 🛵 Para desconectarte escribe desactivado.`,
+        : `👋 ${first}, quedaste conectado ✅ Te escribo apenas tengas un servicio 🛵 Deja Traccar Client prendido mientras estés en turno. Para desconectarte escribe *desactivado*.`,
     );
     return;
   }

@@ -3,8 +3,8 @@ import { serviceVerdictAt, type LatLngPoint, type ServiceZoneShape } from "./ser
 /**
  * El precio del domicilio (docs/DIRECCIONES-Y-ZONAS.md, «Precio del
  * domicilio»): la tabla por km de Tarifas más el ajuste fijo de la zona de
- * servicio donde queda la entrega. Puro, sin base: el bot, la tabla de
- * ejemplos de Tarifas y «Probar un punto» de Zonas usan exactamente esto.
+ * servicio donde queda la entrega. Puro, sin base: el bot y «Probar un punto»
+ * de Zonas usan exactamente esto.
  */
 
 /**

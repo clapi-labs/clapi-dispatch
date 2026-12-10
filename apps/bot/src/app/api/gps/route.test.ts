@@ -388,22 +388,22 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         assert.equal(outbox.length, 0, "salir no manda ningún mensaje");
       });
 
-      it("a 100 m o menos de la recogida llegó; la hora de llegada es la del primer reporte", async () => {
+      it("a 50 m o menos de la recogida llegó; la hora de llegada es la del primer reporte", async () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         const arrived = (await getAssignment(trip.id)).atPickupAt;
         assert.equal(arrived?.getTime(), Math.floor(at(0) / 1000) * 1000);
-        await report(PICKUP, 60, 30);
+        await report(PICKUP, 30, 30);
         assert.equal((await getAssignment(trip.id)).atPickupAt?.getTime(), arrived?.getTime(), "un segundo reporte no la repite");
       });
 
-      it("a más de 100 m todavía no llegó", async () => {
+      it("a más de 50 m todavía no llegó", async () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 130, 0);
+        await report(PICKUP, 65, 0);
         assert.equal((await getAssignment(trip.id)).atPickupAt, null);
       });
 
@@ -412,18 +412,18 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         await withDevice(w);
         await db.insert(schema.settings).values({ key: "bot_config", value: { gpsArrivalMeters: 30 } });
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 40, 0);
         assert.equal((await getAssignment(trip.id)).atPickupAt, null);
         await report(PICKUP, 20, 30);
         assert.ok((await getAssignment(trip.id)).atPickupAt);
       });
 
-      it("el rebote del GPS en el borde (entre 100 y 150 m) no cuenta como salir", async () => {
+      it("el rebote del GPS en el borde (entre 50 y 75 m) no cuenta como salir", async () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
-        await report(PICKUP, 130, 120);
+        await report(PICKUP, 25, 0);
+        await report(PICKUP, 65, 120);
         const a = await getAssignment(trip.id);
         assert.ok(a.atPickupAt, "sigue en el punto");
         assert.equal(a.pickedUpAt, null);
@@ -433,7 +433,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         assert.equal(outbox.length, 0);
         await report(PICKUP, 200, 90);
         const a = await getAssignment(trip.id);
@@ -449,7 +449,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         await report(PICKUP, 300, 20);
         const a = await getAssignment(trip.id);
         assert.equal(a.pickedUpAt, null);
@@ -461,7 +461,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w, { readyAt: new Date(at(30 * 60)) });
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         await report(PICKUP, 300, 120);
         const a = await getAssignment(trip.id);
         assert.equal(a.pickedUpAt, null);
@@ -472,7 +472,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w, { readyAt: new Date(at(120 + 90)) });
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         await report(PICKUP, 300, 120);
         assert.ok((await getAssignment(trip.id)).pickedUpAt, "faltaban 90 s: el margen de 2 minutos lo cubre");
       });
@@ -499,7 +499,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const trip = await carrying(w);
-        await report(DELIVERY, 40, 0);
+        await report(DELIVERY, 25, 0);
         assert.equal((await getAssignment(trip.id)).atDeliveryAt?.getTime(), Math.floor(at(0) / 1000) * 1000);
       });
 
@@ -507,7 +507,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const trip = await carrying(w);
-        await report(DELIVERY, 40, 0);
+        await report(DELIVERY, 25, 0);
         await report(DELIVERY, 250, 120);
         const a = await getAssignment(trip.id);
         assert.equal(a.leftDeliveryAt?.getTime(), Math.floor(at(120) / 1000) * 1000);
@@ -519,7 +519,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const trip = await carrying(w);
-        await report(DELIVERY, 40, 0);
+        await report(DELIVERY, 25, 0);
         await report(DELIVERY, 250, 120);
         assert.ok((await getAssignment(trip.id)).leftDeliveryAt);
         await report(DELIVERY, 30, 240);
@@ -530,11 +530,39 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const trip = await carrying(w);
-        await report(DELIVERY, 40, 0);
+        await report(DELIVERY, 25, 0);
         await report(DELIVERY, 250, 20);
         const a = await getAssignment(trip.id);
         assert.equal(a.atDeliveryAt, null);
         assert.equal(a.leftDeliveryAt, null);
+      });
+
+      it("yendo a la entrega, donde se queda quieto queda como su parada, con desde y hasta cuándo", async () => {
+        const w = await world();
+        await withDevice(w);
+        const trip = await carrying(w);
+        await report(DELIVERY, 40, 0, { speed: 0 });
+        await report(DELIVERY, 45, 60, { speed: 0 });
+        await report(DELIVERY, 42, 90, { speed: 0 });
+        const a = await getAssignment(trip.id);
+        assert.ok(a.deliveryStop && Math.abs(a.deliveryStop.lat - north(DELIVERY, 40).lat) < 1e-6, "el lugar es el del primer reporte quieto");
+        assert.equal(a.deliveryStopSince?.getTime(), Math.floor(at(0) / 1000) * 1000);
+        assert.equal(a.deliveryStopLast?.getTime(), Math.floor(at(90) / 1000) * 1000);
+      });
+
+      it("en movimiento no la toca; la siguiente parada la reemplaza", async () => {
+        const w = await world();
+        await withDevice(w);
+        const trip = await carrying(w);
+        await report(DELIVERY, 600, 0, { speed: 0 });
+        await report(DELIVERY, 600, 60, { speed: 0 });
+        await report(DELIVERY, 300, 90, { speed: 8 });
+        let a = await getAssignment(trip.id);
+        assert.equal(a.deliveryStopLast?.getTime(), Math.floor(at(60) / 1000) * 1000, "el semáforo o el trancón quedan como estaban");
+        await report(DELIVERY, 10, 150, { speed: 0 });
+        a = await getAssignment(trip.id);
+        assert.ok(a.deliveryStop && Math.abs(a.deliveryStop.lat - north(DELIVERY, 10).lat) < 1e-6, "la portería reemplaza la parada anterior");
+        assert.equal(a.deliveryStopSince?.getTime(), Math.floor(at(150) / 1000) * 1000);
       });
 
       it("antes de recoger, estar cerca de la entrega no cuenta", async () => {
@@ -552,7 +580,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         await withDevice(w);
         const first = await assignedTrip(w);
         const second = await assignedTrip(w);
-        await report(PICKUP, 40, 0);
+        await report(PICKUP, 25, 0);
         assert.ok((await getAssignment(first.trip.id)).atPickupAt);
         assert.ok((await getAssignment(second.trip.id)).atPickupAt);
       });
@@ -575,7 +603,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         await withDevice(second, "traccar-dos");
         const a = await assignedTrip(first);
         const b = await assignedTrip(second);
-        await report(PICKUP, 40, 0, { id: "traccar-uno" });
+        await report(PICKUP, 25, 0, { id: "traccar-uno" });
         assert.ok((await getAssignment(a.trip.id)).atPickupAt);
         assert.equal((await getAssignment(b.trip.id)).atPickupAt, null);
         assert.equal((await getCourier(second.courier.id)).lat, null);
@@ -585,7 +613,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
-        await report(PICKUP, 50, 0);
+        await report(PICKUP, 25, 0);
         await Promise.all([report(PICKUP, 200, 90), report(PICKUP, 200, 91)]);
         assert.ok((await getAssignment(trip.id)).pickedUpAt);
         assert.equal(sentTo(w.courier.phone).filter((m) => /Perfecto, ahora lleva/.test(m.text)).length, 1, "el mensaje 2 sale una sola vez");

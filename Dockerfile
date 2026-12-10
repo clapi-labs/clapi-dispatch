@@ -49,6 +49,9 @@ ENV NODE_ENV=production \
     APP=${APP}
 WORKDIR /app
 RUN addgroup -S app && adduser -S app -G app     && mkdir -p /data/media && chown app:app /data/media
+# El bot convierte las notas de voz (para oírlas en el portal y para mandarlas
+# como nota de voz de WhatsApp): necesita ffmpeg. El portal no.
+RUN if [ "$APP" = "bot" ]; then apk add --no-cache ffmpeg; fi
 COPY --from=build --chown=app:app /repo/apps/${APP}/.next/standalone ./
 COPY --from=build --chown=app:app /repo/apps/${APP}/.next/static ./apps/${APP}/.next/static
 # Archivos estáticos (el mapa de zonas del portal). El bot tiene la carpeta vacía.

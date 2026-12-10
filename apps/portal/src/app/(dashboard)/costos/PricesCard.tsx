@@ -10,7 +10,7 @@ import { parsePrice } from "@/lib/price-input";
 type Price = Omit<PriceView, "history"> & { history: { value: number; effectiveFrom: string }[] };
 
 const show = (value: number) => value.toLocaleString("es-CO", { maximumFractionDigits: 8 });
-const when = (iso: string) => new Date(iso).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short", timeZone: "America/Bogota" });
+const when = (iso: string) => new Date(iso).toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short", hourCycle: "h23", timeZone: "America/Bogota" });
 
 
 /**

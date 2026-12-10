@@ -61,7 +61,7 @@ describe("firstOfDay: el día es el de Cali", () => {
     assert.equal(firstOfDay(cali("2026-11-20T14:59:00"), now), false);
   });
 
-  it("la medianoche es la de Cali: las 8 p. m. de Cali ya son otro día en UTC, pero no aquí", () => {
+  it("la medianoche es la de Cali: las 20:00 de Cali ya son otro día en UTC, pero no aquí", () => {
     assert.equal(startOfCaliDay(cali("2026-11-20T20:00:00")).toISOString(), "2026-11-20T05:00:00.000Z");
     assert.equal(firstOfDay(cali("2026-11-20T08:00:00"), cali("2026-11-20T20:30:00")), false);
   });

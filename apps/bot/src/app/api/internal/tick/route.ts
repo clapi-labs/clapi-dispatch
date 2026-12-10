@@ -1,7 +1,7 @@
-import { purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
+import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
-import { closeCustomerWaits, disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
+import { disconnectOwingCouriers, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
     console.error("[tick] no se pudo medir la demanda:", error);
   }
 
-  // Cuadre semanal vencido (miércoles 6:00 a. m.): la moto que debe y no lleva
+  // Cuadre semanal vencido (miércoles 06:00): la moto que debe y no lleva
   // nada queda desconectada; la que lleva pedidos, al entregar el último.
   // Antes del engine: así no alcanza a recibir uno nuevo en este tick.
   if (Date.now() - lastDuesSweep >= DUES_SWEEP_EVERY_MS) {
@@ -83,13 +83,6 @@ export async function POST(request: Request) {
     reminded = await remindCouriers();
   } catch (error) {
     console.error("[tick] no se pudieron mandar los recordatorios:", error);
-  }
-
-  // Al cliente que no contestó ya se le esperó: el pedido se devuelve.
-  try {
-    await closeCustomerWaits();
-  } catch (error) {
-    console.error("[tick] no se pudieron cerrar las esperas:", error);
   }
 
   // Con demanda baja, quien quedó libre y debe plata: «Aprovecha: pasa por X a
@@ -169,6 +162,15 @@ export async function POST(request: Request) {
       }
     } catch (error) {
       console.error("[tick] no se pudo aplicar la retención:", error);
+    }
+    // Las coordenadas de Google del directorio de direcciones vencen a los 30 días (sus condiciones).
+    try {
+      const expired = await expireGooglePoints();
+      if (expired) console.log(`[tick] directorio: ${expired} puntos de Google de más de 30 días borrados`);
+      const lookups = await purgeOldAddressLookups();
+      if (lookups) console.log(`[tick] directorio: ${lookups} consultas de más de 180 días borradas`);
+    } catch (error) {
+      console.error("[tick] no se pudieron vencer los puntos de Google:", error);
     }
   }
 

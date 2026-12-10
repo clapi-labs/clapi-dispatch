@@ -120,7 +120,7 @@ describe("flota del portal (Postgres)", { skip: integrationSkip }, () => {
       const trip = await assignedTrip(courier.id);
       await declareReturnDebt({ courierId: courier.id, reason: "datafono", restaurantName: "Resto", tripId: trip.id, declaredBy: "courier" });
       const row = (await list())[0];
-      assert.deepEqual(row.returnDebts, { datafono: 1, plata: 0 });
+      assert.deepEqual(row.returnDebts, { datafono: 1, plata: 0, pedido: 0 });
       assert.match(row.route.map((s) => s.text).join(" | "), new RegExp(`Recoge ${trip.code}.*Entrega ${trip.code}`));
     });
 
@@ -487,70 +487,10 @@ describe("flota del portal (Postgres)", { skip: integrationSkip }, () => {
 
   describe("la ficha del motorizado (profile)", () => {
     const get = (id: number) => profile.GET(request("GET", `/api/couriers/${id}/profile`), params({ id }));
-    const put = (id: number, body: unknown) => profile.PUT(request("PUT", `/api/couriers/${id}/profile`, { body }), params({ id }));
 
-    it("sin ficha todavía: todo vacío", async () => {
+    it("sin ficha todavía: el GPS y la activación vacíos", async () => {
       const courier = await createCourier();
-      assert.deepEqual(await (await get(courier.id)).json(), {
-        vehiclePlate: null,
-        vehicleType: null,
-        documentId: null,
-        emergencyContactName: null,
-        emergencyContactPhone: null,
-        gpsDeviceId: null,
-        gpsConsentAt: null,
-        onboardingCompletedAt: null,
-      });
-    });
-
-    it("guarda la ficha, y la lee igual; la placa siempre queda igual («abc 12d» y «ABC-12D» son la misma moto)", async () => {
-      const courier = await createCourier();
-      const res = await put(courier.id, {
-        vehiclePlate: " abc-12d ",
-        vehicleType: "Moto 125",
-        documentId: "1.234.567",
-        emergencyContactName: "María",
-        emergencyContactPhone: "3001112233",
-      });
-      assert.deepEqual(await res.json(), {
-        vehiclePlate: "ABC12D",
-        vehicleType: "Moto 125",
-        documentId: "1.234.567",
-        emergencyContactName: "María",
-        emergencyContactPhone: "3001112233",
-      });
-      const read = (await (await get(courier.id)).json()) as { vehiclePlate: string };
-      assert.equal(read.vehiclePlate, "ABC12D");
-      for (const written of ["abc 12d", "ABC-12D", "Abc.12d"]) {
-        const again = (await (await put(courier.id, { vehiclePlate: written })).json()) as { vehiclePlate: string };
-        assert.equal(again.vehiclePlate, "ABC12D", written);
-      }
-    });
-
-    it("el texto va recortado, con tope de largo, y vacío o que no es texto quiere decir «sin dato»", async () => {
-      const courier = await createCourier();
-      const res = await put(courier.id, {
-        vehiclePlate: "x".repeat(40),
-        vehicleType: "m".repeat(100),
-        documentId: "   ",
-        emergencyContactName: 123,
-        emergencyContactPhone: null,
-      });
-      const body = (await res.json()) as Record<string, string | null>;
-      assert.equal(body.vehiclePlate, "X".repeat(12));
-      assert.equal(body.vehicleType!.length, 60);
-      assert.deepEqual([body.documentId, body.emergencyContactName, body.emergencyContactPhone], [null, null, null]);
-    });
-
-    it("guardar de nuevo reemplaza (no apila) y no toca el identificador de GPS", async () => {
-      const courier = await createCourier();
-      await put(courier.id, { vehicleType: "Moto" });
-      await (await gps.POST(request("POST", `/api/couriers/${courier.id}/gps`), params({ id: courier.id }))).json();
-      await put(courier.id, { vehicleType: "Bicicleta" });
-      const read = (await (await get(courier.id)).json()) as { vehicleType: string; gpsDeviceId: string | null };
-      assert.equal(read.vehicleType, "Bicicleta");
-      assert.match(read.gpsDeviceId ?? "", /^moto-/);
-      assert.equal((await db.select().from(schema.courierProfiles)).length, 1);
+      assert.deepEqual(await (await get(courier.id)).json(), { gpsDeviceId: null, gpsConsentAt: null, onboardingCompletedAt: null });
     });
   });
 

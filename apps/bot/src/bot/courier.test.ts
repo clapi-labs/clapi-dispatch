@@ -18,6 +18,7 @@ import {
   getCourier,
   getTrip,
   installMocks,
+  liveCourier,
   minutesAgo,
   outbox,
   plain,
@@ -306,18 +307,16 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
     });
 
     describe("el cliente no contesta (no_answer)", () => {
-      it("empieza la espera, le dice al motorizado cuánto esperar y le avisa al restaurante con los datos del cliente", async () => {
+      it("empieza la espera, le dice al motorizado que la central decide y al restaurante no le escribe", async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await pickedUp(trip.id);
         await tap(w, `noanswer:${trip.id}`);
         assert.ok((await getAssignment(trip.id)).customerWaitAt);
         const [mine] = toCourier(w);
-        assert.match(plain(mine.text), /Ya le avisamos al restaurante\. Espera hasta 10 minutos y, si el cliente sale, marca la entrega\./);
+        assert.match(plain(mine.text), /Ya le avisamos a la central\. Espera ahí: la central te dice qué hacer\. Si el cliente sale, marca la entrega\./);
         assert.deepEqual(mine.buttons.map((b) => b.id), [`done:customer:finish:${trip.id}`, `done:gate:finish:${trip.id}`], "sin «Cliente no contesta» mientras espera");
-        const [theirs] = toRestaurant(w);
-        assert.match(plain(theirs.text), new RegExp(`Pedido ${trip.code}: el cliente no contesta \\(Marta Ríos · 300 123 4567\\)\\. El domiciliario lo espera hasta 10 minutos\\. ¿Puedes contactarlo\\?`));
-        assert.equal(theirs.replyTo, trip.sourceWaMessageId);
+        assert.equal(toRestaurant(w).length, 0, "el bot ya no le escribe al restaurante: lo hace la central");
       });
 
       it("un doble toque no reinicia la espera ni repite los avisos", async () => {
@@ -612,7 +611,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         await write(w, "El cliente no contesta");
         assert.ok((await getAssignment(trip.id)).customerWaitAt);
         assert.equal(classified.length, 0);
-        assert.equal(toRestaurant(w).length, 1);
+        assert.equal(toRestaurant(w).length, 0);
       });
 
       it("sin el pedido en la mano no hay a quién esperar: se clasifica", async () => {
@@ -649,7 +648,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const w = await world();
         await write(w, "Desactivado");
         assert.equal((await getCourier(w.courier.id)).status, "offline");
-        assert.equal(plain(toCourier(w)[0].text), "Quedaste desconectado. Para volver escribe hola.");
+        assert.equal(plain(toCourier(w)[0].text), "Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.");
         assert.equal(classified.length, 0);
       });
 
@@ -693,7 +692,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const w = await world({ courier: { status: "offline" } });
         await write(w, "desactivado");
         assert.equal((await getCourier(w.courier.id)).status, "offline");
-        assert.equal(plain(toCourier(w)[0].text), "Ya estabas desconectado. Para volver escribe hola.");
+        assert.equal(plain(toCourier(w)[0].text), "Ya estabas desconectado. Para volver, prende Traccar Client y escribe *activo*.");
       });
 
       it("en pausa (la pone y la quita la central): no responde ni cambia nada", async () => {
@@ -1021,13 +1020,33 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
   });
 
   describe("conectarse escribiendo", () => {
-    it("desconectado y sin pedidos (ya activado): escribir lo conecta y le da la bienvenida", async () => {
-      const w = await world({ courier: { status: "offline" } });
+    it("desconectado y sin pedidos (ya activado), con GPS: «activo» lo conecta y le da la bienvenida", async () => {
+      const w = await world({ courier: liveCourier({ status: "offline" }) });
+      await completeCourierOnboarding(w.courier.id);
+      classifier.next({ tipo: "otro" });
+      await write(w, "activo");
+      assert.equal((await getCourier(w.courier.id)).status, "available");
+      assert.equal(
+        plain(toCourier(w)[0].text),
+        "👋 Pedro, quedaste conectado ✅ Te escribo apenas tengas un servicio 🛵 Deja Traccar Client prendido mientras estés en turno. Para desconectarte escribe *desactivado*.",
+      );
+    });
+
+    it("«hola» también lo conecta", async () => {
+      const w = await world({ courier: liveCourier({ status: "offline" }) });
       await completeCourierOnboarding(w.courier.id);
       classifier.next({ tipo: "otro" });
       await write(w, "hola");
       assert.equal((await getCourier(w.courier.id)).status, "available");
-      assert.equal(plain(toCourier(w)[0].text), "👋 Pedro, quedaste conectado. Te escribo apenas tengas un servicio 🛵 Para desconectarte escribe desactivado.");
+    });
+
+    it("sin ubicación reciente no se conecta: se le pide prender Traccar", async () => {
+      const w = await world({ courier: { status: "offline" } });
+      await completeCourierOnboarding(w.courier.id);
+      classifier.next({ tipo: "otro" });
+      await write(w, "activo");
+      assert.equal((await getCourier(w.courier.id)).status, "offline");
+      assert.match(plain(toCourier(w)[0].text), /^📍 Para conectarte necesito tu ubicación: prende Traccar Client/);
     });
 
     describe("cuadre semanal", () => {
@@ -1053,18 +1072,20 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       });
 
       it("cuando la central marca que pagó, «hola» lo conecta como siempre", async () => {
-        const w = await world();
+        const w = await world({ courier: liveCourier() });
         await completeCourierOnboarding(w.courier.id);
         await setWeekPaid(w.courier.id, await owesOldWeek(w), true);
+        await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
         classifier.next({ tipo: "otro" });
         await write(w, "hola");
         assert.equal((await getCourier(w.courier.id)).status, "available");
       });
 
       it("un administrador que también sale no cuadra: se conecta", async () => {
-        const w = await world({ courier: { isAdmin: true } });
+        const w = await world({ courier: liveCourier({ isAdmin: true }) });
         await completeCourierOnboarding(w.courier.id);
         await owesOldWeek(w);
+        await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
         classifier.next({ tipo: "otro" });
         await write(w, "hola");
         assert.equal((await getCourier(w.courier.id)).status, "available");
@@ -1115,7 +1136,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       const sim = await world({ courier: { status: "offline", simulated: true } });
       classifier.next({ tipo: "otro" });
       await write(sim, "hola");
-      assert.match(plain(toCourier(sim)[0].text), /^👋 Pedro, quedaste conectado\./);
+      assert.match(plain(toCourier(sim)[0].text), /^👋 Pedro, quedaste conectado ✅/);
       classifier.next({ tipo: "otro" });
       await write(busy, "hola");
       assert.equal(outbox.filter((m) => m.text.includes("🧪")).length, 0);

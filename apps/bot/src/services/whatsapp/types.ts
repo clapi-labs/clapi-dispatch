@@ -41,6 +41,24 @@ export type WaImageMessage = {
   image: { id: string; mime_type?: string; caption?: string };
 };
 
+/** Una nota de voz o un audio. El bot no lo interpreta: queda para la central. */
+export type WaAudioMessage = {
+  id: string;
+  from: string;
+  timestamp: string;
+  type: "audio";
+  audio: { id: string; mime_type?: string; voice?: boolean };
+};
+
+/** Un documento (PDF, Word, Excel…). El bot no lo interpreta: queda para la central. */
+export type WaDocumentMessage = {
+  id: string;
+  from: string;
+  timestamp: string;
+  type: "document";
+  document: { id: string; mime_type?: string; filename?: string; caption?: string };
+};
+
 /** Un contacto compartido: el restaurante manda la tarjeta de su cliente. */
 export type WaContactsMessage = {
   id: string;
@@ -58,7 +76,7 @@ export type WaOtherMessage = {
 };
 
 /** Cuando el restaurante responde citando un mensaje, llega `context.id`. */
-export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaContactsMessage | WaOtherMessage) & {
+export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaAudioMessage | WaDocumentMessage | WaContactsMessage | WaOtherMessage) & {
   context?: { id?: string; from?: string };
 };
 
@@ -128,5 +146,9 @@ export type IncomingMessage = {
   | { kind: "image"; mediaId: string; caption: string | null }
   | { kind: "location"; lat: number; lng: number; label: string | null }
   | { kind: "button"; buttonId: string; title: string }
-  | { kind: "unsupported"; type: string }
+  /** Algo que el bot no lee. Un audio o un documento traen `file`: se guarda
+   *  para que la central lo escuche o lo descargue en el chat. */
+  | { kind: "unsupported"; type: string; file?: IncomingFile }
 );
+
+export type IncomingFile = { mediaId: string; mime: string | null; filename: string | null; caption: string | null };

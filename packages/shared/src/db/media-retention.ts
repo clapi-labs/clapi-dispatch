@@ -12,10 +12,10 @@ import { messages } from "./schema";
 export const mediaIndex: MediaIndex = {
   async listStored() {
     const rows = await db
-      .select({ id: messages.id, path: messages.mediaPath, bytes: messages.mediaBytes, createdAt: messages.createdAt })
+      .select({ id: messages.id, path: messages.mediaPath, bytes: messages.mediaBytes, mime: messages.mediaMime, createdAt: messages.createdAt })
       .from(messages)
       .where(and(eq(messages.mediaStatus, "stored"), isNotNull(messages.mediaPath)));
-    return rows.map((r) => ({ id: r.id, path: r.path!, bytes: r.bytes ?? 0, createdAt: r.createdAt }));
+    return rows.map((r) => ({ id: r.id, path: r.path!, bytes: r.bytes ?? 0, createdAt: r.createdAt, audio: !!r.mime?.startsWith("audio/") }));
   },
 
   async markExpired(ids, reason, at) {

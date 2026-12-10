@@ -14,6 +14,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 
 import type { Interpretation, OrderDraft, PaymentMethod } from "../domain/extraction";
@@ -128,6 +129,8 @@ export const messages = pgTable(
     mediaBytes: integer("media_bytes"),
     mediaWidth: integer("media_width"),
     mediaHeight: integer("media_height"),
+    /** El nombre del archivo de un documento («cotizacion.pdf»), para mostrarlo y descargarlo así. */
+    mediaName: text("media_name"),
     /** `stored`: el archivo está en disco. `expired`: la limpieza lo borró (la
      *  fila queda para que el chat muestre que hubo una imagen). */
     mediaStatus: text("media_status").$type<MediaStatus>(),
@@ -210,6 +213,117 @@ export type TripKind = "delivery" | "errand";
  *  y vuelve a empezar. Ver `trip-code.ts`. */
 export const tripCodeSeq = pgSequence("trip_code_seq", { startWith: 0, minValue: 0, maxValue: 2599, cycle: true });
 
+/**
+ * El directorio de direcciones (docs/DIRECCIONES-Y-ZONAS.md, «Directorio de
+ * direcciones»): cada dirección escrita de cualquier forma tiene una sola fila
+ * por su clave (`canonicalAddress`) y municipio, con el punto que se le
+ * conoce. Se consulta antes que Google; sirve a todos los restaurantes porque
+ * guarda el punto, no el precio.
+ *
+ * `source` dice de dónde salió el punto. El de Google (o Places) solo se puede
+ * guardar 30 días (`locatedAt`): luego se borra la coordenada y la fila queda.
+ * El pin del restaurante, el de la central y el de las entregas son nuestros y
+ * no vencen.
+ */
+export type AddressSource = "google" | "pin" | "delivery" | "central";
+
+export const addresses = pgTable(
+  "addresses",
+  {
+    id: serial("id").primaryKey(),
+    /** `cali`, o el municipio que nombra (`jamundi`, `yumbo`…). */
+    municipality: text("municipality").notNull(),
+    key: text("key").notNull(),
+    kind: text("kind").notNull().$type<"street" | "name">(),
+    /** Como se escribió la primera vez, para mostrarla. */
+    text: text("text").notNull(),
+    location: jsonb("location").$type<{ lat: number; lng: number }>(),
+    source: text("source").$type<AddressSource>(),
+    /** Cuándo se ubicó con ese `source`: el de Google vence a los 30 días. */
+    locatedAt: timestamp("located_at", { withTimezone: true }),
+    /** El lugar de Google («Conjunto Residencial Santa Clara, Cra 9 #8-76»). */
+    place: text("place"),
+    /** El barrio, para nombrar la entrega. */
+    neighborhood: text("neighborhood"),
+    /** Google dijo que el punto es de unidades: se piden torre y apto. */
+    unit: boolean("unit").notNull().default(false),
+    /** Se ubicó por un nombre, sin vía ni placa. */
+    byName: boolean("by_name").notNull().default(false),
+    uses: integer("uses").notNull().default(0),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** Por qué espera a la central en «Direcciones» (nulo: no espera). */
+    review: text("review").$type<AddressReview>(),
+    reviewSince: timestamp("review_since", { withTimezone: true }),
+    /** La central dijo que no es una dirección válida: no se busca en Google y se le pide corregirla al restaurante. */
+    invalidAt: timestamp("invalid_at", { withTimezone: true }),
+    /** La central dijo que es la misma que otra («Unidad Reserva Campestre» y
+     *  «Reserva Campestre Pance»): se usa el punto de esa, y los pedidos quedan con ella. */
+    aliasOf: integer("alias_of").references((): AnyPgColumn => addresses.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("addresses_municipality_key_idx").on(t.municipality, t.key),
+    index("addresses_located_at_idx").on(t.locatedAt),
+    index("addresses_review_idx").on(t.review),
+    // Buscar direcciones parecidas (trigramas, pg_trgm): «reserva campestre» encuentra «reserva campestre pance».
+    index("addresses_key_trgm_idx").using("gin", t.key.op("gin_trgm_ops")),
+  ],
+);
+
+/**
+ * Cada vez que el bot ubica una entrega escrita, de dónde salió el punto: del
+ * directorio, de Google, de Places, o no se ubicó (pasó a la central) o el
+ * mapa no respondió. Es lo que muestra «Direcciones», «Cómo va aprendiendo».
+ * Se borra a los 180 días.
+ */
+export const addressLookups = pgTable(
+  "address_lookups",
+  {
+    id: serial("id").primaryKey(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    outcome: text("outcome").notNull().$type<AddressLookupOutcome>(),
+    addressId: integer("address_id").references(() => addresses.id, { onDelete: "set null" }),
+  },
+  (t) => [index("address_lookups_at_idx").on(t.at)],
+);
+
+export type AddressLookupOutcome = "directory" | "google" | "places" | "not_found" | "failed";
+
+/**
+ * - `not_found`: ni Google ni Places la ubicaron y pasó a la central.
+ * - `guessed`: había varios lugares con ese nombre y se tomó el más cercano (❓).
+ * - `mismatch`: el domiciliario entregó a más de 50 m del punto guardado.
+ * - `no_point`: se entregó una dirección sin punto (la central dio solo el precio).
+ */
+export type AddressReview = "not_found" | "guessed" | "mismatch" | "no_point";
+
+/**
+ * Dónde paró el domiciliario a entregar cada pedido de una dirección
+ * (docs/DIRECCIONES-Y-ZONAS.md, «Las entregas confirman el punto»): es el punto
+ * real de la puerta. `confirmed`, a 50 m o menos del punto guardado; `review`,
+ * entre 50 y 300 m (lo decide la central); `ignored`, más lejos (entregó en
+ * otro lado o marcó tarde).
+ */
+export const addressObservations = pgTable(
+  "address_observations",
+  {
+    id: serial("id").primaryKey(),
+    addressId: integer("address_id")
+      .notNull()
+      .references(() => addresses.id, { onDelete: "cascade" }),
+    tripId: integer("trip_id").references(() => trips.id, { onDelete: "set null" }),
+    location: jsonb("location").notNull().$type<{ lat: number; lng: number }>(),
+    /** A cuántos metros del punto que tenía la dirección; nulo si no tenía. */
+    distanceM: real("distance_m"),
+    outcome: text("outcome").notNull().$type<"confirmed" | "review" | "ignored">(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("address_observations_address_idx").on(t.addressId)],
+);
+
+export type Address = typeof addresses.$inferSelect;
+
 export const trips = pgTable(
   "trips",
   {
@@ -238,6 +352,8 @@ export const trips = pgTable(
     pickupLocation: jsonb("pickup_location").$type<{ lat: number; lng: number }>(),
     deliveryAddress: text("delivery_address").notNull(),
     deliveryLocation: jsonb("delivery_location").$type<{ lat: number; lng: number }>(),
+    /** La fila del directorio de la entrega, si su dirección se pudo leer. */
+    addressId: integer("address_id").references(() => addresses.id, { onDelete: "set null" }),
 
     /** Del cliente final. Opcionales: cada agencia decide qué datos exige
      *  (`settings.bot_config`); si el restaurante los da, se guardan. */
@@ -475,7 +591,7 @@ export const courierProfiles = pgTable("courier_profiles", {
   gpsDeviceId: text("gps_device_id").unique(),
   /** Cuándo aceptó el uso de sus datos y ubicación GPS (Ley 1581 de 2012). */
   gpsConsentAt: timestamp("gps_consent_at", { withTimezone: true }),
-  /** Versión del aviso de privacidad que aceptó (p. ej. "2026-11-v1"). */
+  /** Versión del aviso de privacidad que aceptó (p. ej. "2026-12-v2"). */
   gpsConsentVersion: text("gps_consent_version"),
   /** wamid del mensaje de WhatsApp con que tocó «Acepto y seguir» (prueba auditable). */
   gpsConsentWaMessageId: text("gps_consent_wa_message_id"),
@@ -528,6 +644,12 @@ export const assignments = pgTable(
     /** Cuándo se le recordó que ya está listo (una sola vez por asignación). */
     pickupReminderAt: timestamp("pickup_reminder_at", { withTimezone: true }),
     /** Cuándo el GPS lo vio llegar a la entrega, y salir sin haberla marcado. */
+    /** La última parada del domiciliario yendo a la entrega (quieto en el
+     *  mismo lugar, `deliveryStopSince` a `deliveryStopLast`): al entregar,
+     *  es la puerta real (docs/DIRECCIONES-Y-ZONAS.md). */
+    deliveryStop: jsonb("delivery_stop").$type<{ lat: number; lng: number }>(),
+    deliveryStopSince: timestamp("delivery_stop_since", { withTimezone: true }),
+    deliveryStopLast: timestamp("delivery_stop_last", { withTimezone: true }),
     atDeliveryAt: timestamp("at_delivery_at", { withTimezone: true }),
     leftDeliveryAt: timestamp("left_delivery_at", { withTimezone: true }),
     /** Cuándo avisó que el cliente no contesta: empieza la espera. */

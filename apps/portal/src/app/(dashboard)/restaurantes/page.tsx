@@ -6,8 +6,11 @@ import { Check, Clock, ExternalLink, Info, MapPin, Pencil, Plus, Search, Store, 
 import { useEffect, useMemo, useState } from "react";
 
 import { ConfirmDialog } from "@/components/Modal";
+import { PhoneInput } from "@/components/PhoneInput";
 import { PhotoButton } from "@/components/PhotoButton";
 import { ServiceHoursCard } from "@/components/ServiceHoursCard";
+import { formatPhone } from "@/lib/format";
+import { DEFAULT_COUNTRY, isCompletePhone, joinPhone, splitPhone, type PhoneCountryCode } from "@/lib/phone-countries";
 
 type Restaurant = {
   id: number;
@@ -23,14 +26,15 @@ type Restaurant = {
 };
 
 /** El formulario, como texto mientras se escribe. `coords` es lo que se pegó de Google Maps. */
-type Form = { name: string; phone: string; address: string; detail: string; coords: string; deadline: string; active: boolean };
+type Form = { name: string; phoneCode: PhoneCountryCode; phone: string; address: string; detail: string; coords: string; deadline: string; active: boolean };
 
-const EMPTY: Form = { name: "", phone: "", address: "", detail: "", coords: "", deadline: "", active: true };
+const EMPTY: Form = { name: "", phoneCode: DEFAULT_COUNTRY, phone: "", address: "", detail: "", coords: "", deadline: "", active: true };
 
 function toForm(r: Restaurant): Form {
   return {
     name: r.name,
-    phone: !r.phone ? "" : r.phone.startsWith("57") && r.phone.length === 12 ? r.phone.slice(2) : r.phone,
+    phoneCode: splitPhone(r.phone).code,
+    phone: splitPhone(r.phone).local,
     address: r.knownPickupAddress ?? "",
     detail: r.pickupDetail ?? "",
     coords: r.knownPickupLocation ? `${r.knownPickupLocation.lat}, ${r.knownPickupLocation.lng}` : "",
@@ -62,11 +66,6 @@ function readCoords(text: string) {
     };
   }
   return { kind: "ok" as const, point };
-}
-
-function formatPhone(phone: string) {
-  const local = phone.startsWith("57") && phone.length === 12 ? phone.slice(2) : phone;
-  return local.length === 10 ? `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}` : phone;
 }
 
 const input =
@@ -143,7 +142,7 @@ export default function RestaurantesPage() {
 
   const coords = readCoords(form.coords);
   const canSave =
-    form.name.trim() !== "" && (form.phone.trim() === "" || form.phone.replace(/\D/g, "").length >= 10) && form.address.trim() !== "" && coords.kind === "ok";
+    form.name.trim() !== "" && (form.phone.trim() === "" || isCompletePhone(form.phoneCode, form.phone)) && form.address.trim() !== "" && coords.kind === "ok";
 
   function open(target: Restaurant | "new") {
     setEditing(target === "new" ? "new" : target.id);
@@ -165,7 +164,7 @@ export default function RestaurantesPage() {
     setError(null);
     const body = {
       name: form.name,
-      phone: form.phone,
+      phone: form.phone.trim() ? joinPhone(form.phoneCode, form.phone) : "",
       pickupAddress: form.address,
       pickupDetail: form.detail,
       pickupLocation: coords.point,
@@ -255,13 +254,7 @@ export default function RestaurantesPage() {
                 <input autoFocus value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Monkeys Valle del Lili" className={input} />
               </Field>
               <Field label="WhatsApp del restaurante (opcional)">
-                <input
-                  value={form.phone}
-                  onChange={(e) => set({ phone: e.target.value })}
-                  inputMode="tel"
-                  placeholder="3001234567"
-                  className={input}
-                />
+                <PhoneInput code={form.phoneCode} local={form.phone} onChange={(next) => set({ phoneCode: next.code, phone: next.local })} />
               </Field>
             </div>
 

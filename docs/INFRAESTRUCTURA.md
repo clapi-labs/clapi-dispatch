@@ -13,10 +13,10 @@ Todo corre en un VPS de Hetzner, sin Vercel. Este documento describe **qué hay 
 | CI (lint, tipos, pruebas, build, migraciones) | Hecho, corre en todo PR hacia `dev` y `main`, y `dev` exige que pasen sus jobs para mezclar |
 | Publicación de imágenes en GHCR | Hecho, en cada push a `dev` y `main` |
 | Despliegue automático desde GitHub | Hecho en staging (`deploy-staging.yml` al merge a `dev`); producción es manual por botón (`deploy-prod.yml` solo desde `main`) |
-| Servidor de producción (separado de staging) | Hecho (`dispatch-prod`, `116.203.152.235`, `infra/prod`). Corre una versión anterior a `dev` y el bot está apagado hasta la salida ([PLAN](PLAN.md)) |
-| Backups | Hecho en producción: `backup-db.sh` nocturno por cron (3:30 a. m. Colombia, retención 7 días, simulacro `pg_restore` verificado en 780 ms) + backups de Hetzner (`backups = true`) |
+| Servidor de producción (separado de staging) | Hecho (`dispatch-prod`, `116.203.152.235`, `infra/prod`). Corre lo mismo que `dev` desde el 9/12 (#173), con el bot prendido en el número oficial ([PLAN](PLAN.md)) |
+| Backups | Hecho en producción: `backup-db.sh` nocturno por cron (03:30 Colombia, retención 7 días, simulacro `pg_restore` verificado en 780 ms) + backups de Hetzner (`backups = true`) |
 | Aviso de caídas | Hecho en staging y producción (HetrixTools → Telegram) |
-| Motor de asignación (`engine`) | Hecho. En staging asigna en modo `auto` con motos simuladas; en producción el modo lo decide el cliente ([PLAN](PLAN.md)) |
+| Motor de asignación (`engine`) | Hecho. En staging asigna en modo `auto` con motos simuladas; en producción está en `manual` hasta que el cliente decida ([PLAN](PLAN.md)) |
 | Simulador (solo staging) | Encendido mientras los restaurantes prueban: motos simuladas que se mueven y reportan GPS, y números de prueba que reciben sus mensajes (`OPERACION.md`, «Simulador») |
 | GPS (Traccar Client) | Hecho: receptor en el bot (`/api/gps`) y activación con autorización por WhatsApp; los domiciliarios de producción ya tienen la app configurada |
 
@@ -260,7 +260,7 @@ stateDiagram-v2
     pending --> en_route: el despacho le da moto (al confirmar o en un tick)
     en_route --> pending: la central se lo quita a la moto antes de recoger
     en_route --> delivered: el motorizado marca la entrega (al cliente o en portería)
-    en_route --> cancelled: el cliente no contestó y el pedido se devolvió
+    en_route --> cancelled: el cliente no recibió el pedido y la central lo canceló
     delivered --> [*]: terminó al entregar (un pendiente de regreso va aparte)
     cancelled --> [*]
 ```

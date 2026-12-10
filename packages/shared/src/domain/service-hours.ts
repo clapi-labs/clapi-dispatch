@@ -19,7 +19,7 @@ export const DEFAULT_SERVICE_HOURS: ServiceHours = { opensAt: "10:00", defaultDe
 /** Minutos antes de la hora límite en que sale el recordatorio. */
 export const CLOSING_REMINDER_MINUTES = 10;
 
-/** Desde qué hora (5:00 a. m.) fuera de horario ya es la mañana y no la noche anterior. */
+/** Desde qué hora (05:00) fuera de horario ya es la mañana y no la noche anterior. */
 const MORNING_FROM_MINUTES = 5 * 60;
 
 /** Colombia no cambia de hora: Cali siempre es UTC−5. */
@@ -45,15 +45,10 @@ export function normalizeClock(value: unknown): string | null {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-/** Como se le dice a una persona: "10:00 a. m.", "11:30 p. m.", "12:00 m.". */
+/** Como se le dice a una persona, en 24 horas: "10:00", "23:30", "01:30". */
 export function formatClock(value: string): string {
   const minutes = parseClock(value) ?? 0;
-  const h = Math.floor(minutes / 60);
-  const mm = String(minutes % 60).padStart(2, "0");
-  if (minutes === 12 * 60) return "12:00 m.";
-  const suffix = h < 12 ? "a. m." : "p. m.";
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${mm} ${suffix}`;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 /** Minutos desde la medianoche en Cali. */
@@ -109,13 +104,12 @@ export function closedNoticeDue(now: Date, opensAt: string, lastNoticeAt: Date |
  *  «hoy»; de noche y de madrugada, «mañana». */
 export function closedMessage(now: Date, opensAt: string) {
   const morning = caliMinutes(now) >= MORNING_FROM_MINUTES && caliMinutes(now) < (parseClock(opensAt) ?? 0);
-  return `A esta hora ya no recibimos servicios 🙏 Te esperamos ${morning ? "hoy" : "mañana"} desde las ${formatClock(opensAt)}`;
+  return `A esta hora ya no recibimos servicios 🙏 Te esperamos ${morning ? "hoy" : "mañana"} desde las ${formatClock(opensAt)}.`;
 }
 
-/** El recordatorio a quien tiene un pedido a medio armar cerca del cierre. La
- *  hora ya termina en punto («p. m.»), así que no se le pone otro. */
+/** El recordatorio a quien tiene un pedido a medio armar cerca del cierre. */
 export function closingReminderMessage(deadline: string) {
-  return `⏰ Recibimos servicios hasta las ${formatClock(deadline)} Confirma tu pedido antes de esa hora o ya no lo podremos recibir 🙏`;
+  return `⏰ Recibimos servicios hasta las ${formatClock(deadline)}. Confirma tu pedido antes de esa hora o ya no lo podremos recibir 🙏`;
 }
 
 /**
@@ -152,6 +146,5 @@ export function zoneClosedText(zones: { name: string; opensAt: string; closesAt:
   if (!zones.length) return null;
   const lines = zones.map((z) => `a ${z.name} llegamos de ${formatClock(z.opensAt)} a ${formatClock(z.closesAt)}`);
   const list = lines.length === 1 ? lines[0] : `${lines.slice(0, -1).join(", ")} y ${lines.at(-1)}`;
-  // La hora ya termina en punto («p. m.»): no se le pone otro.
-  return `Qué pena, a esta hora no puedo tomar ese domicilio 🙏 ${list[0].toUpperCase()}${list.slice(1)}`;
+  return `Qué pena, a esta hora no puedo tomar ese domicilio 🙏 ${list[0].toUpperCase()}${list.slice(1)}.`;
 }

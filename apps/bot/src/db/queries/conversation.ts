@@ -54,6 +54,7 @@ export async function recordMessage(
             mediaBytes: extra.media.bytes,
             mediaWidth: extra.media.width,
             mediaHeight: extra.media.height,
+            mediaName: extra.media.name ?? null,
             mediaStatus: "stored" as const,
           }
         : {}),

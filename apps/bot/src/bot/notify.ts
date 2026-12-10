@@ -102,7 +102,7 @@ function cop(n: number) {
 }
 
 function hour(date: Date) {
-  return date.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", timeZone: "America/Bogota" });
+  return date.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
 }
 
 async function loadTrip(tripId: number) {
@@ -487,67 +487,20 @@ export async function remindCouriers(): Promise<number[]> {
 }
 
 /**
- * Lo corre el tick: a quien ya esperó lo que era a un cliente que no contesta se
- * le dice que devuelva el pedido, y el restaurante se entera. Se reclama con un
- * UPDATE condicional, igual que los recordatorios.
+ * El cliente no contesta: el motorizado espera y la central decide. A la
+ * central le llega la alerta urgente al celular (`runPushAlerts`, «Cliente no
+ * contesta») y el pedido sale marcado en Viajes; ella habla con el restaurante
+ * y, si toca, cancela con «El cliente no recibió el pedido». Al restaurante el
+ * bot no le escribe: eso lo hace la central.
  */
-export async function closeCustomerWaits(): Promise<number[]> {
-  const config = await getBotConfig();
-  const waiting = await db
-    .select({ tripId: schema.assignments.tripId, customerWaitAt: schema.assignments.customerWaitAt })
-    .from(schema.assignments)
-    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
-    .where(and(eq(schema.trips.status, "en_route"), isNotNull(schema.assignments.customerWaitAt), isNull(schema.assignments.undeliveredAt)));
-
-  const closed: number[] = [];
-  for (const { tripId, customerWaitAt } of waiting) {
-    if (Date.now() < customerWaitEndsAt({ customerWaitAt }, config).getTime()) continue;
-    const [claimed] = await db
-      .update(schema.assignments)
-      .set({ undeliveredAt: new Date() })
-      .where(and(eq(schema.assignments.tripId, tripId), isNull(schema.assignments.undeliveredAt), isNull(schema.assignments.deliveredAt)))
-      .returning({ tripId: schema.assignments.tripId });
-    if (!claimed) continue;
-
-    const row = await loadTrip(tripId);
-    if (!row?.courier) continue;
-    await courierSay(row.courier.id, row.courier.phone, undeliveredText(row.trip), {
-      replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
-      tripId,
-      buttons: [returnedButton(tripId)],
-    });
-    const restaurant = await restaurantConversation(row.trip.conversationId);
-    if (restaurant) {
-      await say(restaurant.id, restaurant.phone, `⚠️ Pedido ${row.trip.code}: el cliente no contestó en ${config.customerWaitMinutes} minutos. El domiciliario te lo devuelve.`, {
-        replyTo: row.trip.sourceWaMessageId,
-        tripId,
-      });
-    }
-    closed.push(tripId);
-  }
-  return closed;
-}
-
-/** El cliente no contesta: el motorizado espera y el restaurante, que es quien
- *  habla con el cliente, intenta contactarlo. */
 export async function notifyCustomerNoAnswer(tripId: number) {
-  const [row, config] = await Promise.all([loadTrip(tripId), getBotConfig()]);
+  const row = await loadTrip(tripId);
   if (!row?.courier) return;
-  await courierSay(row.courier.id, row.courier.phone, `Listo 👍 Ya le avisamos al restaurante. Espera hasta ${config.customerWaitMinutes} minutos y, si el cliente sale, marca la entrega.`, {
+  await courierSay(row.courier.id, row.courier.phone, "Listo 👍 Ya le avisamos a la central. Espera ahí: la central te dice qué hacer. Si el cliente sale, marca la entrega.", {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
     buttons: deliveryButtons(tripId, { waiting: true }),
   });
-  const restaurant = await restaurantConversation(row.trip.conversationId);
-  if (restaurant) {
-    const who = [row.trip.customerName, row.trip.customerPhone && formatPhone(row.trip.customerPhone)].filter(Boolean).join(" · ");
-    await say(
-      restaurant.id,
-      restaurant.phone,
-      `⚠️ Pedido ${row.trip.code}: el cliente no contesta${who ? ` (${who})` : ""}. El domiciliario lo espera hasta ${config.customerWaitMinutes} minutos. ¿Puedes contactarlo? Si te dice que ya sale, escríbeme y le aviso al domiciliario.`,
-      { replyTo: row.trip.sourceWaMessageId, tripId },
-    );
-  }
 }
 
 /**
@@ -566,7 +519,7 @@ export async function notifyCustomerComing(tripId: number): Promise<{ courierNam
 
   const waiting = phase === "waiting_customer";
   if (waiting) {
-    // Condicional, igual que `closeCustomerWaits`: si el tick ya cerró la espera, ganó él.
+    // Condicional: si la espera ya se cerró, no se reabre.
     const [restarted] = await db
       .update(schema.assignments)
       .set({ customerWaitAt: new Date() })
@@ -609,14 +562,28 @@ export async function notifyCancelled(tripId: number, courierId: number | null, 
   const errand = row.trip.kind === "errand";
   const courier = courierId ? (row.courier?.id === courierId ? row.courier : null) : null;
   if (courier) {
-    await courierSay(courier.id, courier.phone, courierCancelledText({ code: row.trip.code, errand, pickedUp: !!row.assignment?.pickedUpAt, charged: row.trip.cancelFee }), {
+    // Con el pedido recogido queda el pendiente de devolverlo (`cancelTrip`): el
+    // botón lo cierra, junto con el datáfono de ese pedido si se lo llevó.
+    const debts = await openReturnDebtsOfTrip(tripId);
+    const returnDebt = debts.find((d) => d.reason === "pedido");
+    const text = courierCancelledText({
+      code: row.trip.code,
+      errand,
+      pickedUp: !!row.assignment?.pickedUpAt,
+      charged: row.trip.cancelFee,
+      reason: row.trip.cancelReason,
+      restaurant: row.trip.originRestaurantName,
+      datafono: debts.some((d) => d.reason === "datafono"),
+    });
+    await courierSay(courier.id, courier.phone, text, {
       replyTo: await lastBotMessageAbout(tripId, courier.phone),
       tripId,
+      ...(returnDebt ? { buttons: [debtButton(returnDebt.id, "pedido")] } : {}),
     });
   }
   const restaurant = toRestaurant ? await restaurantConversation(row.trip.conversationId) : null;
   if (restaurant) {
-    await say(restaurant.id, restaurant.phone, restaurantCancelledText({ code: row.trip.code, errand, charged: row.trip.cancelFee }), {
+    await say(restaurant.id, restaurant.phone, restaurantCancelledText({ code: row.trip.code, errand, charged: row.trip.cancelFee, reason: row.trip.cancelReason }), {
       replyTo: row.trip.sourceWaMessageId,
       tripId,
     });

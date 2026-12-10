@@ -281,6 +281,34 @@
       "when": 1796795870619,
       "tag": "0039_metricas_y_costos",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796855862455,
+      "tag": "0040_adjuntos_y_audios",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796917945486,
+      "tag": "0041_directorio_direcciones",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796919975540,
+      "tag": "0042_direcciones_aprenden",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796922555793,
+      "tag": "0043_alias_y_aprendizaje",
+      "breakpoints": true
     }
   ]
 }
