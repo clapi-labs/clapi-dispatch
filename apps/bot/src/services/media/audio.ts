@@ -70,7 +70,10 @@ export function toPortalAudio(input: Buffer): Promise<ConvertedAudio | null> {
   return convert(input, "m4a", "audio/mp4", ["-c:a", "aac", "-b:a", "48k", "-movflags", "+faststart"]);
 }
 
-/** Para mandarlo como nota de voz de WhatsApp: OGG con Opus (32 kbps, mono). */
+/** Para mandarlo como nota de voz de WhatsApp: OGG con Opus (32 kbps, mono,
+ *  48 kHz), sin las etiquetas del archivo original. Se sube a Meta como
+ *  `audio/ogg; codecs=opus`: con `audio/ogg` a secas Meta la acepta al subirla
+ *  pero no la entrega (131053, «Media file scrutiny … failed»). */
 export function toWhatsAppVoice(input: Buffer): Promise<ConvertedAudio | null> {
-  return convert(input, "ogg", "audio/ogg", ["-c:a", "libopus", "-b:a", "32k", "-application", "voip"]);
+  return convert(input, "ogg", "audio/ogg; codecs=opus", ["-ar", "48000", "-map_metadata", "-1", "-c:a", "libopus", "-b:a", "32k", "-application", "voip"]);
 }
