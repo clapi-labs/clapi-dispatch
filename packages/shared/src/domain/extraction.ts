@@ -271,8 +271,9 @@ export type Interpretation = {
 export type OrderFieldKey = "origenRestaurante" | Exclude<keyof DeliveryFields, "barrio" | "esConjunto" | "dudas" | "direccionAlterna">;
 
 /** Los obligatorios del primer cliente. Cada agencia puede cambiarlos en
- *  `settings.bot_config` sin tocar el flujo. */
-export const DEFAULT_REQUIRED_FIELDS: OrderFieldKey[] = ["direccionEntrega", "nombreCliente", "telefonoCliente", "listoEnMinutos"];
+ *  `settings.bot_config` sin tocar el flujo. El nombre del cliente no: a veces
+ *  el restaurante no lo tiene, y con el teléfono el domiciliario lo encuentra. */
+export const DEFAULT_REQUIRED_FIELDS: OrderFieldKey[] = ["direccionEntrega", "telefonoCliente", "listoEnMinutos"];
 
 const DELIVERY_KEYS = [
   "direccionEntrega",
