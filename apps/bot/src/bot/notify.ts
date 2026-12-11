@@ -12,9 +12,12 @@ import {
   getServiceHours,
   hoursFor,
   listRestaurants,
+  lostGpsCouriers,
+  caliClock,
   markReturnDebtsClaimed,
   markReturnDebtsClosingNotified,
   markReturnDebtsReminded,
+  newlyIn,
   noteTrips,
   openGroupOf,
   openReturnDebts,
@@ -49,6 +52,7 @@ import {
   groupDebts,
   idlePayText,
   isBeforePickup,
+  isOpen,
   joinCodes,
   matchRestaurant,
   minutesLeft,
@@ -493,6 +497,38 @@ export async function remindCouriers(): Promise<number[]> {
     reminded.push(trip.id);
   }
   return reminded;
+}
+
+/**
+ * Lo corre el tick (#36). A la moto conectada que lleva `GPS_LOST_NOTICE_MS`
+ * sin mandar ubicación se le escribe una vez que revise Traccar; si vuelve a
+ * reportar y la pierde otra vez, se le vuelve a escribir. Si lleva pedidos,
+ * además suena en el celular de la central (`courier_gps_lost`). Devuelve a
+ * quiénes se les escribió.
+ */
+export async function noticeLostGps(now = new Date()): Promise<number[]> {
+  // Con todo cerrado no hay pedidos que perder: a la moto que olvidó
+  // desconectarse no se le escribe de madrugada.
+  const [hours, restaurants] = await Promise.all([getServiceHours(), listRestaurants()]);
+  if (!isOpen(now, hoursFor(null, hours)) && !restaurants.some((r) => isOpen(now, hoursFor(r, hours)))) return [];
+  const lost = await lostGpsCouriers(now);
+  const entered = await newlyIn("courier_gps_lost_whatsapp", lost.map((c) => c.id));
+  const told: number[] = [];
+  for (const c of lost) {
+    if (!entered.has(c.id)) continue;
+    await say((await conversationOf(c.phone)).id, c.phone, lostGpsText(c.name, caliClock(c.lastReport), c.codes.length > 0));
+    told.push(c.id);
+  }
+  return told;
+}
+
+/** Lo que se le dice a la moto que perdió el GPS: qué pasa, qué hacer y por qué importa. */
+export function lostGpsText(name: string, since: string, carrying: boolean) {
+  const first = name.trim().split(/\s+/)[0];
+  const why = carrying
+    ? "Sigue con lo que llevas normal, pero mientras no llegue la ubicación no te podemos asignar pedidos nuevos."
+    : "Mientras no llegue la ubicación, los pedidos se les asignan a otras motos.";
+  return `📍 ${first}, no nos está llegando tu ubicación desde las ${since}. Revisa que Traccar Client esté abierto y en *Start*, y que tengas datos o señal. ${why}`;
 }
 
 /**

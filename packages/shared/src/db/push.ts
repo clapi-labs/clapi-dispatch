@@ -7,6 +7,8 @@ import {
   CHAT_HELP_COOLDOWN_MIN,
   chatHelpMessage,
   courierEmergencyMessage,
+  courierGpsLostMessage,
+  courierSilentMessage,
   customerNoAnswerMessage,
   datafonoClosingMessage,
   datafonoLateMessage,
@@ -22,10 +24,13 @@ import {
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
+import { GPS_LOST_NOTICE_MS } from "../domain/gps";
+import { phaseAlertAt, pickupLateAt, tripPhase } from "../domain/phase";
 import { datafonoLateAt, matchRestaurant, type ReturnDebtReason } from "../domain/return-debts";
 import { formatClock, isOpen, lastOpening } from "../domain/service-hours";
 import { diskAlertLevel, diskAlertMessage, type DiskLevel, type DiskUsage } from "../domain/system-health";
 import { getBotConfig } from "./bot-config";
+import { courierRoutesFor } from "./courier-route";
 import { db } from "./client";
 import { listRestaurants } from "./restaurants";
 import { openDebtClaims, openReturnDebts } from "./return-debts";
@@ -48,9 +53,10 @@ import {
  * Alertas al celular (docs/INTERVENCION-MANUAL.md, «Alertas al celular»).
  *
  * Solo avisa lo que necesita a la central (bloqueos reales y emergencias), no
- * la operación normal: una moto asignada, un pedido que espera moto (mientras
- * está a tiempo) o un «Voy en camino» sin tocar se ven en el tablero y no
- * suenan en el celular.
+ * la operación normal: una moto asignada o un pedido que espera moto (mientras
+ * está a tiempo) se ven en el tablero y no suenan en el celular. Una moto que
+ * no dice que va sí suena: sin eso, el pedido quedaba quieto si nadie miraba
+ * el tablero (A-03, 10/12).
  * Naranja (`attention`) pide atención; rojo (`critical`) es una emergencia o un
  * bloqueo grave en la calle. Con el portal cerrado eso lo vigila
  * el tick del bot (`runPushAlerts`, cada 5 s): cada fuente de abajo dice qué
@@ -292,6 +298,131 @@ const unassigned: AlertSource<{ id: number; code: string; restaurant: string; de
   message: unassignedMessage,
 };
 
+/**
+ * La moto no ha dicho que va (#47): ni leyó el pedido ni tocó «Voy en camino»
+ * después del recordatorio. Suena cuando el tablero lo pone en rojo
+ * (`phaseAlertAt`: `seenAlertMinutes` después de asignar, o más tarde si la
+ * comida tarda). No suena si tiene otras paradas antes de esta recogida (no ir
+ * todavía no es una demora), igual que el recordatorio, ni cuando ya va tarde
+ * para recoger: entonces suena `pickup_late`, que es más grave.
+ */
+const courierSilent: AlertSource<{ id: number; code: string; restaurant: string; courierName: string; read: boolean; minutes: number; at: Date }> = {
+  kind: "courier_silent",
+  current: async () => {
+    const [config, rows] = await Promise.all([
+      getBotConfig(),
+      db
+        .select({
+          id: trips.id,
+          code: trips.code,
+          restaurant: trips.originRestaurantName,
+          status: trips.status,
+          readyAt: trips.readyAt,
+          courierId: assignments.courierId,
+          courierName: assignments.courierName,
+          assignedAt: assignments.assignedAt,
+          readAt: assignments.readAt,
+          seenAt: assignments.seenAt,
+        })
+        .from(trips)
+        .innerJoin(assignments, eq(assignments.tripId, trips.id))
+        .where(
+          and(
+            inArray(trips.status, ["assigned", "en_route"]),
+            eq(trips.kind, "delivery"),
+            isNull(assignments.seenAt),
+            isNull(assignments.atPickupAt),
+            isNull(assignments.pickedUpAt),
+            isNull(assignments.deliveredAt),
+          ),
+        ),
+    ]);
+    const now = Date.now();
+    const courierIds = [...new Set(rows.flatMap((r) => (r.courierId ? [r.courierId] : [])))];
+    const routes = await courierRoutesFor(courierIds);
+    return rows.flatMap((r) => {
+      const first = r.courierId ? routes.get(r.courierId)?.[0] : undefined;
+      // Como el recordatorio (`remindCouriers`): la primera parada tiene que ser este pedido.
+      const notNext = !!first && (first.tipo === "B" || first.pedido !== r.id);
+      const phase = tripPhase(r);
+      if (phase !== "unread" && phase !== "read") return [];
+      const at = phaseAlertAt(r, config, { notNext });
+      if (!at || at.getTime() > now) return [];
+      // Ya va tarde para recoger: eso lo avisa `pickup_late`, en rojo.
+      if (pickupLateAt(r, config).getTime() <= now) return [];
+      const minutes = Math.max(1, Math.round((now - r.assignedAt.getTime()) / 60_000));
+      return [{ id: r.id, code: r.code, restaurant: r.restaurant, courierName: r.courierName, read: phase === "read", minutes, at }];
+    });
+  },
+  ref: (t) => t.id,
+  at: (t) => t.at,
+  message: courierSilentMessage,
+};
+
+/**
+ * Una moto conectada que lleva pedidos y no manda ubicación hace
+ * `GPS_LOST_NOTICE_MS` (#36). Sin pedidos no suena: el bot ya le escribió a
+ * ella (`noticeLostGps`) y el engine le da los pedidos a las que sí reportan.
+ */
+const courierGpsLost: AlertSource<{ id: number; name: string; codes: string[]; since: string; at: Date }> = {
+  kind: "courier_gps_lost",
+  current: async () => {
+    const rows = await lostGpsCouriers();
+    const carrying = rows.filter((r) => r.codes.length > 0);
+    return carrying.map((r) => ({ id: r.id, name: r.name, codes: r.codes, since: caliClock(r.lastReport), at: new Date(r.lastReport.getTime() + GPS_LOST_NOTICE_MS) }));
+  },
+  ref: (c) => c.id,
+  at: (c) => c.at,
+  message: courierGpsLostMessage,
+};
+
+/** «17:43»: la hora de Cali, en 24 horas. */
+export function caliClock(date: Date): string {
+  return date.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
+}
+
+/**
+ * Las motos conectadas (libres u ocupadas) que tenían ubicación y llevan
+ * `GPS_LOST_NOTICE_MS` sin reportar, con los pedidos que llevan. Las que nunca
+ * configuraron Traccar no entran: eso es otro problema y lo ve Flota.
+ */
+export async function lostGpsCouriers(now = new Date()): Promise<{ id: number; name: string; phone: string; lastReport: Date; codes: string[] }[]> {
+  const rows = await db
+    .select({
+      id: couriers.id,
+      name: couriers.name,
+      phone: couriers.phone,
+      lastReport: couriers.locationUpdatedAt,
+      // Con la tabla escrita a mano: en la lista del SELECT Drizzle deja las
+      // columnas sin tabla, y aquí "id" sería ambiguo.
+      codes: sql<string[]>`coalesce((select array_agg(t.code order by a.assigned_at) from assignments a join trips t on t.id = a.trip_id
+        where a.courier_id = couriers.id and a.delivered_at is null and t.status in ('assigned', 'en_route')), '{}')`,
+    })
+    .from(couriers)
+    .where(
+      and(
+        eq(couriers.active, true),
+        eq(couriers.simulated, false),
+        inArray(couriers.status, ["available", "busy"]),
+        sql`${couriers.lat} is not null`,
+        lt(couriers.locationUpdatedAt, new Date(now.getTime() - GPS_LOST_NOTICE_MS)),
+      ),
+    );
+  return rows.flatMap((r) => (r.lastReport ? [{ ...r, lastReport: r.lastReport }] : []));
+}
+
+/**
+ * Lo que entra hoy en una condición que se avisa una sola vez (la misma
+ * memoria de las alertas al celular): devuelve las referencias que acaban de
+ * entrar y saca las que ya no están. Para avisos que no son al celular, como el
+ * WhatsApp a la moto que perdió el GPS.
+ */
+export async function newlyIn(kind: string, refs: number[]): Promise<Set<number>> {
+  const entered = await enter(kind, refs);
+  await leave(kind, refs);
+  return entered;
+}
+
 const customerNoAnswer = tripBlockages("customer_no_answer", (t) => customerNoAnswerMessage({ ...t, at: t.blockage.at }));
 const pickupLate = tripBlockages("pickup_late", (t) => pickupLateMessage({ ...t, at: t.blockage.at }));
 const deliveryLate = tripBlockages("delivery_late", (t) => deliveryStalledMessage({ ...t, returning: false, at: t.blockage.at }));
@@ -408,6 +539,8 @@ export const ALERT_SOURCES: AlertSource<any>[] = [
   advisorQueryLate,
   courierEmergency,
   unassigned,
+  courierSilent,
+  courierGpsLost,
   customerNoAnswer,
   pickupLate,
   deliveryLate,
