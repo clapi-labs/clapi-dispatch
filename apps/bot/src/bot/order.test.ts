@@ -23,7 +23,7 @@ import { HELP_ASKS, SALUTATIONS, STILL_ON_ORDER, SURE } from "./greeting";
 const greetedAsk = (text: string, part: keyof typeof SALUTATIONS, asks: readonly string[]) =>
   SALUTATIONS[part].some((s) => asks.some((a) => text === `${s}, ${a}`));
 /** Las viñetas de los datos del pedido, con los campos por defecto. */
-const ORDER_DATA = "• La dirección de entrega (con torre y apartamento si es un conjunto)\n• El nombre y el teléfono del cliente\n• En cuánto tiempo está listo";
+const ORDER_DATA = "• La dirección de entrega (con torre y apartamento si es un conjunto)\n• El teléfono del cliente (y su nombre, si lo tienes)\n• En cuánto tiempo está listo";
 
 /**
  * La máquina de estados del restaurante (`order.ts`), de punta a punta y sin
@@ -397,11 +397,24 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       await c.say("a la calle 10 # 5-20", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
       assert.match(c.reply, /Serían \$ ?5\.000/);
-      assert.match(c.reply, /¿me pasas el nombre y el teléfono del cliente y en cuánto tiempo está listo\?$/);
+      assert.match(c.reply, /¿me pasas el teléfono del cliente y en cuánto tiempo está listo\?$/);
       assert.equal(c.replyButtons.length, 0);
       // Los da en el mensaje siguiente: ya sale completo, con botón.
       await c.say("Marta, 3001234567, en 10", understood([complete()]));
       assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+    });
+
+    it("sin el nombre del cliente el pedido sale completo: el nombre es opcional", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Calle 10 # 5-20, 3001234567, en 10", understood([complete({ nombreCliente: null })]));
+      assert.ok(!c.reply.includes("nombre"), c.reply);
+      assert.match(c.reply, /📞 300 123 4567/);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const [trip] = await allTrips();
+      assert.equal(trip.customerName, null);
+      assert.equal(trip.customerPhone, "3001234567");
     });
 
     it("un conjunto sin torre ni apto: lo pide aunque lo demás esté completo", async () => {
@@ -1386,6 +1399,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
 
     it("«Hector» cuando solo falta el nombre: se toma aunque el modelo no lo lea", async () => {
+      // Solo pasa si la agencia exige el nombre: por defecto es opcional.
+      await db.insert(schema.settings).values({ key: "bot_config", value: { requiredFields: ["direccionEntrega", "nombreCliente", "telefonoCliente", "listoEnMinutos"] } });
       await registered();
       const c = chat();
       await c.say("Carrera 5 # 6-78 casa 9, 3005550105, en 20", understood([complete({ nombreCliente: null })]));
@@ -1551,7 +1566,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("calle", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
-        assert.match(c.reply, /el nombre y el teléfono del cliente/);
+        assert.match(c.reply, /el teléfono del cliente/);
         // Escribe sin dar nada: un intento. Con el precio ya mostrado, un «ok» sería silencio; esto no.
         await c.say("y?", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
         assert.equal((await c.conversation()).failedAttempts, 1);
