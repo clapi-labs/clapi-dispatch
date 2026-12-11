@@ -7,7 +7,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 
-import { TAKEOVER_REASON, emptyDelivery, emptyDraft, type OrderDraft } from "@dispatch/shared";
+import { ESCALATION_MESSAGE, TAKEOVER_REASON, emptyDelivery, emptyDraft, type OrderDraft } from "@dispatch/shared";
 import { db, schema, setBusinessPaused, saveFareRanges, setServiceHours } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
@@ -292,6 +292,54 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567"], "el «gracias» viejo no entra");
       const draft = (await conversationByPhone(phone)).draft as { actualizadoEn?: string } | null;
       assert.ok(draft?.actualizadoEn && Date.now() - Date.parse(draft.actualizadoEn) < 60_000, "el borrador lleva la hora de hoy");
+    });
+
+    describe("la central devuelve el chat al bot (#43)", () => {
+      /** Un chat que el bot pasó a la central a mitad de un pedido. */
+      async function escalated() {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        const phone = restaurant.phone!;
+        const [conv] = await db.insert(schema.conversations).values({ phone, botPaused: true, escalationReason: "El restaurante dio datos confusos." }).returning();
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "bot", text: ESCALATION_MESSAGE });
+        return { phone, conv };
+      }
+      const giveBack = (id: number) => db.update(schema.conversations).set({ botPaused: false, escalationReason: null }).where(eq(schema.conversations.id, id));
+
+      it("sin escribirle y sin nada nuevo: el bot le dice que ya puede seguir", async () => {
+        const { phone, conv } = await escalated();
+        await giveBack(conv.id);
+        await intake.resumeAfterCentral(conv.id);
+        assert.deepEqual(sentTo(phone).map((m) => m.text), [intake.RESUMED_TEXT]);
+      });
+
+      it("el pedido que mandó mientras tanto se atiende, en vez de perderse", { timeout: 20_000 }, async () => {
+        const { phone, conv } = await escalated();
+        await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567 en 10"));
+        assert.equal(outbox.length, 0, "con la central al frente el bot calla");
+        await giveBack(conv.id);
+        await intake.resumeAfterCentral(conv.id);
+        assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567 en 10"]);
+        assert.match(plain(sentTo(phone).at(-1)!.text), /Serían \$ ?5\.000/);
+      });
+
+      it("si la central le escribió, ya lo atendió: el bot no dice nada", async () => {
+        const { phone, conv } = await escalated();
+        await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567 en 10"));
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "Ya te lo creo yo" });
+        await giveBack(conv.id);
+        await intake.resumeAfterCentral(conv.id);
+        assert.equal(sentTo(phone).length, 0);
+        assert.equal(modelCalls.length, 0);
+      });
+
+      it("lo de hace más de 15 minutos no se retoma: se le pide que lo envíe de nuevo", async () => {
+        const { phone, conv } = await escalated();
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "restaurant", text: "Calle 10 # 5-20, Marta Ríos", createdAt: new Date(Date.now() - 20 * 60_000) });
+        await giveBack(conv.id);
+        await intake.resumeAfterCentral(conv.id);
+        assert.equal(modelCalls.length, 0);
+        assert.deepEqual(sentTo(phone).map((m) => m.text), [intake.RESUMED_TEXT]);
+      });
     });
 
     it("lo que escribe mientras la central revisa una dirección del bot sí es para el bot: entra en el siguiente turno", { timeout: 20_000 }, async () => {

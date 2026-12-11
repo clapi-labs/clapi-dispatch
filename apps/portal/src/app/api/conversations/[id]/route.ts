@@ -57,7 +57,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return Response.json({ ok: true });
   }
   if (body.action === "resume") {
-    await resumeBot(conversationId, { onlyIfTakeover: body.onlyIfTakeover === true });
+    // El bot retoma lo que el restaurante escribió mientras la central tenía el
+    // chat (#43). Si no responde, el chat igual quedó con el bot.
+    if (await resumeBot(conversationId, { onlyIfTakeover: body.onlyIfTakeover === true })) await callBot("/api/internal/resume", { conversationId });
     return Response.json({ ok: true });
   }
   if (body.action === "errand" && body.create === false) {

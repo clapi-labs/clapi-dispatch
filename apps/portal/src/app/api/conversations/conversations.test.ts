@@ -376,6 +376,19 @@ describe("conversaciones del portal (Postgres)", { skip: integrationSkip }, () =
         assert.deepEqual([row.botPaused, row.escalationReason, row.draft, row.failedAttempts], [false, null, null, 0]);
       });
 
+      it("le avisa al bot para que retome lo que el restaurante escribió mientras tanto (#43)", async () => {
+        const chat = await createConversation({ botPaused: true, escalationReason: "El restaurante dio datos confusos." });
+        await act(chat.id, { action: "resume" });
+        assert.deepEqual(bot.calls.map((c) => [c.path, c.body]), [["/api/internal/resume", { conversationId: chat.id }]]);
+      });
+
+      it("si el chat sigue esperando una consulta de dirección, no le avisa al bot", async () => {
+        const consulta = { etapa: "recibiendo", origenRestaurante: "x", entregas: [{ direccionEntrega: "Callejón 1" }], consultaAsesor: { entregas: [0], desde: new Date().toISOString() } };
+        const chat = await createConversation({ botPaused: true, escalationReason: "Consulta de dirección: x", draft: consulta as never });
+        await act(chat.id, { action: "resume" });
+        assert.equal(bot.calls.length, 0);
+      });
+
       it("el chat que pedía ayuda se desfija", async () => {
         const chat = await createConversation({ botPaused: true, escalationReason: "Novedad de Pedro: x" });
         await act(chat.id, { action: "resume" });

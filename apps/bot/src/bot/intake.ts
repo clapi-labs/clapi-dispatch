@@ -1,5 +1,5 @@
-import { DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
-import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
+import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { and, asc, desc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
 
@@ -346,4 +346,49 @@ export async function resumePending(conversationId: number, { onlyNews = false }
     const restaurant = await findRestaurantByPhone(conversation.phone);
     await handleRestaurant({ conversation: fresh, message: turn, restaurant });
   }
+}
+
+/** Lo que se le dice al restaurante cuando la central le devuelve el chat al
+ *  bot sin haberle escrito, y el pedido que se estaba armando se perdió al
+ *  pasar a la central. */
+export const RESUMED_TEXT = "Listo, ya puedo seguir con tu pedido 🙏 ¿Me lo envías de nuevo?";
+
+/**
+ * La central le devolvió el chat al bot (#43). Si no le escribió al
+ * restaurante, lo que él mandó después de pasar a la central es para el bot:
+ * un pedido (foto, dirección, pin o «ya no va») de los últimos
+ * `MAX_TURN_SPAN_MS` se atiende de una vez, en vez de perderse. Si no había
+ * nada que atender y el chat pasó a la central a mitad de un pedido, se le
+ * dice que ya puede seguir (10/12: la central lo devolvió en 30 segundos sin
+ * escribirle, y el restaurante tuvo que adivinar que debía reenviarlo). Si la
+ * central habló con él, no se hace nada: ya lo atendió.
+ */
+export async function resumeAfterCentral(conversationId: number, now = new Date()) {
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  if (!conversation || conversation.botPaused) return;
+  const lastOf = async (role: "bot" | "agent") =>
+    (
+      await db
+        .select({ id: schema.messages.id, text: schema.messages.text })
+        .from(schema.messages)
+        .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, role)))
+        .orderBy(desc(schema.messages.id))
+        .limit(1)
+    )[0];
+  const [bot, agent] = await Promise.all([lastOf("bot"), lastOf("agent")]);
+  if (!bot || (agent && agent.id > bot.id)) return;
+
+  const after = await db
+    .select({ id: schema.messages.id, text: schema.messages.text, incoming: schema.messages.incoming, createdAt: schema.messages.createdAt })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), gt(schema.messages.id, bot.id)))
+    .orderBy(asc(schema.messages.id));
+  const last = after.at(-1);
+  if (last && now.getTime() - last.createdAt.getTime() <= MAX_TURN_SPAN_MS && bringsNews(after)) {
+    // Quedaron como atendidos mientras el bot callaba: se vuelven a abrir para este turno.
+    await db.update(schema.conversations).set({ processedThroughMessageId: after[0].id - 1 }).where(eq(schema.conversations.id, conversationId));
+    await resumePending(conversationId);
+    return;
+  }
+  if (bot.text === ESCALATION_MESSAGE) await say(conversationId, conversation.phone, RESUMED_TEXT);
 }

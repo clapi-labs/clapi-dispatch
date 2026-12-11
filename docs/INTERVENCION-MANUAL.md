@@ -28,7 +28,7 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 | Quitar la emergencia | Vuelve a estar libre, o en viaje si todavía lleva algo |
 | Desconectar | Deja de recibir pedidos; lo que no ha recogido se asigna de nuevo |
 | Quitar de la flota | Ya no recibe servicios; si escribe, su chat pasa a la central ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Conectar y terminar el turno») |
-| Tomar el chat / devolverlo al bot | William le escribe directamente; también le manda fotos y documentos (📎) o notas de voz (🎤), como en WhatsApp ([OPERACION.md](OPERACION.md), «Fotos de los chats») |
+| Tomar el chat / devolverlo al bot | William le escribe directamente; también le manda fotos y documentos (📎) o notas de voz (🎤), como en WhatsApp ([OPERACION.md](OPERACION.md), «Fotos de los chats»). Al devolverlo, si la central no le escribió al restaurante, el bot retoma lo que él mandó mientras tanto (un pedido de los últimos 15 minutos: foto, dirección, pin o «ya no va»); si no había nada y el chat pasó a la central a mitad de un pedido, le dice «Listo, ya puedo seguir con tu pedido 🙏 ¿Me lo envías de nuevo?» (`resumeAfterCentral` en `apps/bot/src/bot/intake.ts`). Si la central habló con él, el bot no dice nada |
 | Llamar | Abre la llamada desde el celular (`tel:`) |
 
 **Pedido**
