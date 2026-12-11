@@ -294,6 +294,61 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       assert.ok(draft?.actualizadoEn && Date.now() - Date.parse(draft.actualizadoEn) < 60_000, "el borrador lleva la hora de hoy");
     });
 
+    describe("reacciones y la central hablando (piloto, 10/12)", () => {
+      const reaction = (phone: string, emoji: string, to = "wamid.out.1") => ({ ...text(phone, ""), kind: "unsupported", type: "reaction", reaction: emoji, replyTo: to }) as unknown as IncomingMessage;
+
+      it("una reacción queda en el chat y no se responde (#37)", async () => {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        await intake.handleIncoming(reaction(restaurant.phone!, "❤️"));
+        assert.equal(outbox.length, 0);
+        assert.equal(modelCalls.length, 0);
+        const [stored] = await messagesOf((await conversationByPhone(restaurant.phone!)).id);
+        assert.equal(stored.text, "[Reacción] ❤️");
+        assert.equal(stored.replyToWaMessageId ?? (stored.incoming as { replyTo?: string } | null)?.replyTo, "wamid.out.1");
+      });
+
+      it("una reacción justo después de un pedido no lo deja sin respuesta", { timeout: 20_000 }, async () => {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        const phone = restaurant.phone!;
+        await Promise.all([
+          intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567 en 10")),
+          new Promise((r) => setTimeout(r, 500)).then(() => intake.handleIncoming(reaction(phone, "👍"))),
+        ]);
+        assert.deepEqual(modelCalls, ["Calle 10 # 5-20, Marta Ríos 3001234567 en 10"]);
+        assert.equal(sentTo(phone).length, 1);
+      });
+
+      it("si la central le acaba de escribir, «Holaa» es para la central: el bot no responde (#49)", { timeout: 20_000 }, async () => {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        const phone = restaurant.phone!;
+        const [conv] = await db.insert(schema.conversations).values({ phone }).returning();
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "Pedido A-19 el cliente no baja me ayudas por favor" });
+        await intake.handleIncoming(text(phone, "Holaa"));
+        await intake.handleIncoming(text(phone, "No quiere responder el cliente"));
+        assert.equal(outbox.length, 0);
+        assert.equal(modelCalls.length, 0);
+      });
+
+      it("con la central hablando, un pedido sí se atiende", { timeout: 20_000 }, async () => {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        const phone = restaurant.phone!;
+        const [conv] = await db.insert(schema.conversations).values({ phone }).returning();
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "Listo, vuelve a enviarle el pedido" });
+        await intake.handleIncoming(text(phone, "Calle 10 # 5-20, Marta Ríos 3001234567 en 10"));
+        assert.equal(sentTo(phone).length, 1);
+      });
+
+      it("si después de la central habló el bot, le contesta al bot", { timeout: 20_000 }, async () => {
+        const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+        const phone = restaurant.phone!;
+        const [conv] = await db.insert(schema.conversations).values({ phone }).returning();
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "agent", text: "Hola" });
+        await db.insert(schema.messages).values({ conversationId: conv.id, role: "bot", text: "Por favor confírmame los datos" });
+        await intake.handleIncoming(text(phone, "en 15 minutos"));
+        assert.deepEqual(modelCalls, ["en 15 minutos"]);
+      });
+    });
+
     describe("la central devuelve el chat al bot (#43)", () => {
       /** Un chat que el bot pasó a la central a mitad de un pedido. */
       async function escalated() {

@@ -2975,6 +2975,26 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
   });
 
+  describe("lo que no es un pedido y tiene su respuesta (piloto, 10/12)", () => {
+    it("la respuesta automática del WhatsApp del restaurante no se responde", async () => {
+      await registered();
+      const c = chat();
+      const before = outbox.length;
+      await c.raw((head) => ({ ...head, kind: "text", text: "¡Hola! 😊\n\nGracias por comunicarte con las delicias de Isa.\n\nEn este momento no estamos disponibles." }));
+      assert.equal(outbox.length, before);
+      await assertNotEscalated(c);
+    });
+
+    it("pide el número del domiciliario: no se da, pasa a la central y lo armado se guarda", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([delivery({ direccionEntrega: "Calle 13A # 100-35" })]));
+      await c.raw((head) => ({ ...head, kind: "text", text: "ME REGALAN EL NUMERO DE ALEJA PORFA" }));
+      assert.equal(c.reply, "Por seguridad no compartimos el número del domiciliario 🙏 Dime qué le quieres decir y la central se lo hace llegar ya mismo.");
+      await assertEscalated(c, /^Pide el número del domiciliario \(«ME REGALAN EL NUMERO DE ALEJA PORFA»\)/, "kept");
+    });
+  });
+
   describe("quedarse con uno o desistir, como lo dicen (piloto, 10/12)", () => {
     it("«no, solo este domicilio» con dos armados: se queda el último, aunque el modelo quite ese", async () => {
       await registered();
