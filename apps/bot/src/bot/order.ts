@@ -115,6 +115,29 @@ export function mentionsReadyTime(text: string): boolean {
   return READY_TIME.test(text);
 }
 
+/**
+ * En cuánto está lista, según lo que escribió el restaurante junto a la foto:
+ * «Listo» es 0, «en 10» o «lista en 5 minutos» es ese número (el menor, si da
+ * un rango), «media hora» 30. `undefined` si da una hora («a las 7:40»): esa
+ * la calcula el modelo con la hora actual. Lo del ticket no cuenta: con
+ * «Listo» el modelo tomaba la «Entrega estimada» de DiDi y anotaba «lista en
+ * 35 min» (A-10 y A-34, 10/12).
+ */
+export function readyFromCaption(text: string): number | undefined {
+  const t = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "");
+  if (/\ba\s+las\s+\d/.test(t)) return undefined;
+  const minutes = [...t.matchAll(/(?<![\d.,])(\d{1,3})\s*(?:min|mins|minuto|minutos|mon|m)(?![a-z])|\ben\s*(\d{1,3})(?![\d.,]*\d)/g)].map((m) => Number(m[1] ?? m[2]));
+  const hours = [...t.matchAll(/(?<![\d.,])(\d)\s*horas?\b/g)].map((m) => Number(m[1]) * 60);
+  if (/\bmedia\s+hora\b/.test(t)) hours.push(30);
+  else if (/\buna\s+hora\b/.test(t)) hours.push(60);
+  const all = [...minutes, ...hours];
+  if (all.length) return Math.min(...all);
+  return mentionsReadyTime(text) ? 0 : undefined;
+}
+
 /** Desiste sin tener nada armado: no hay nada que borrar. */
 const NOTHING_TO_DROP_TEXT = "Listo 👍 Cuando necesites un domi, aquí estoy.";
 
@@ -831,7 +854,17 @@ async function respond(ctx: Context) {
     }
     // «Mejor no, gracias» sin nada armado ni pedidos en curso (3/12: le explicaba
     // cómo pedir). Con pedidos en curso puede ser cancelar uno: lo lee el modelo.
-    if (onlyText && !message.replyTo && before.entregas.length === 0 && looksLikeDropDraft(text) && !looksLikeCancelRequest(text) && !(await openTrips(conversation.id)).length) {
+    // Salvo justo después de pasarlo a la central: lo que no quiere es lo que se
+    // le pasó, no un pedido en la calle (Delicias, 10/12: «Ya no quiero ese
+    // pedido» terminó en «le paso a la central para que cancele A-18 o A-17»).
+    if (
+      onlyText &&
+      !message.replyTo &&
+      before.entregas.length === 0 &&
+      looksLikeDropDraft(text) &&
+      !looksLikeCancelRequest(text) &&
+      (!(await openTrips(conversation.id)).length || (await lastBotSaid(conversation.id, ESCALATION_MESSAGE)))
+    ) {
       await say(conversation.id, message.phone, NOTHING_TO_DROP_TEXT);
       return;
     }
@@ -853,6 +886,15 @@ async function respond(ctx: Context) {
     // el modelo solo ve lo que escribió el restaurante.
     if (images.length && !mentionsReadyTime(text)) {
       extraction.fields.entregas = extraction.fields.entregas.map((e, i) => ({ ...e, listoEnMinutos: before.entregas[i]?.listoEnMinutos ?? null }));
+    } else if (images.length) {
+      // Lo escribió: vale lo que escribió, no lo que el modelo leyó en el ticket.
+      const said = readyFromCaption(text);
+      if (said !== undefined) {
+        extraction.fields.entregas = extraction.fields.entregas.map((e, i) => {
+          const known = before.entregas[i]?.listoEnMinutos ?? null;
+          return i >= before.entregas.length || e.listoEnMinutos !== known ? { ...e, listoEnMinutos: said } : e;
+        });
+      }
     }
     query = extraction.query;
     intent = extraction.intent;
@@ -1018,10 +1060,19 @@ async function respond(ctx: Context) {
     // Ya se le dio solo un precio y ahora pregunta (o pide) a otra dirección:
     // es otra cotización, no un segundo domicilio. Se empieza de nuevo con lo
     // que trae este mensaje; la recogida se conserva.
+    // El modelo lee un pedido completo después del precio («Listo» con la foto
+    // del ticket, o los datos de otro cliente) como que acepta la cotización, y
+    // la cotización se quedaba pegada al pedido nuevo («Serían 2 domicilios»,
+    // Succulentas y Delicias, 10/12). Si trae otra dirección y a la cotizada no
+    // le agrega nada, es otro pedido.
     let fields = extraction.fields;
-    if ((before.soloPrecio || priceOnly) && !extraction.confirms) {
-      const fresh = fields.entregas.filter((e) => e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega));
-      if (fresh.length) {
+    if (before.soloPrecio || priceOnly) {
+      const quotedAddress = (e: Interpretation["entregas"][number]) => before.entregas.some((k) => !!k.direccionEntrega && !!e.direccionEntrega && normalizeName(k.direccionEntrega) === normalizeName(e.direccionEntrega));
+      const fresh = fields.entregas.filter((e) => e.direccionEntrega && !quotedAddress(e));
+      const addsToQuoted = fields.entregas.some((e) => quotedAddress(e) && (e.nombreCliente || e.telefonoCliente || e.listoEnMinutos != null));
+      if (fresh.length && (!extraction.confirms || !addsToQuoted)) {
+        // Lo nuevo todavía no se le ha mostrado: no hay qué confirmar.
+        extraction.confirms = false;
         // La cotización anterior no terminó en pedido: lo que costó no es de esta.
         const again = before.entregas.length > 0;
         draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, ...(again ? { claveMedicion: newOrderKey() } : {}) };
@@ -1106,7 +1157,10 @@ async function respond(ctx: Context) {
     // Las que pidió quitar («solo es 1», «el de Pance ya no va»). Como el
     // pedido cambia, se le vuelve a mostrar antes de pedir la moto.
     // «nono, solo necesito el de la comuna 16»: además de lo que vio el modelo.
-    draft = removeDeliveries(draft, [...new Set([...(fields.quitar ?? []), ...onlyOneOf(text, draft.entregas), ...dropLastOf(text, draft.entregas)])]).draft;
+    // Si dice cuál se queda, eso manda sobre lo que el modelo quitó: con «solo
+    // este domicilio» el modelo quitaba justo el que decía (10/12).
+    const keepOne = onlyOneOf(text, draft.entregas);
+    draft = removeDeliveries(draft, keepOne.length ? keepOne : [...new Set([...(fields.quitar ?? []), ...dropLastOf(text, draft.entregas)])]).draft;
     // Vale solo si lo que acepta es el pedido completo que ya se le mostró
     // (paso 5): dar los datos o el tiempo no es confirmar.
     confirms = pressedConfirm || extraction.confirms;

@@ -61,14 +61,14 @@ export function cancelReceivedText(codes: string[]): string {
 }
 
 /**
- * «ya no gracias», «olvídalo», «mejor no», «cancélalo»: el restaurante
+ * «ya no gracias», «olvídalo», «olvidar pedido», «mejor no», «cancélalo»: el restaurante
  * desiste de lo que se estaba armando o cotizando (todavía no hay viaje). Solo
  * en un mensaje corto y sin números: «ya no es para la 10, es para la 12» es
  * una corrección, no desistir.
  */
 const LEAD = String.raw`^(?:(?:no+|nono|ah|ok|bueno|listo|vale|uy)\s+)*`;
 const DROP = new RegExp(
-  `${LEAD}(?:ya no|mejor no|no gracias|ya no gracias|olvidalo|olvidelo|olvida(?:lo)? eso|dejalo|dejelo|dejalo asi|dejemoslo asi|dejemos asi|no importa|no lo necesito|ya no lo necesito|ya no se necesita|ya no va|no va)\\b`,
+  `${LEAD}(?:ya no|mejor no|no gracias|ya no gracias|olvidalo|olvidelo|olvida(?:lo)? eso|olvidar|olvida(?: el| ese| este)? (?:pedido|domicilio|domi)|dejalo|dejelo|dejalo asi|dejemoslo asi|dejemos asi|no importa|no lo necesito|ya no lo necesito|ya no se necesita|ya no va|no va)\\b`,
 );
 /** «cancélalo», «cancela eso porfa»: solo o con palabras de relleno, nunca
  *  «cancela en efectivo» (pagar). */

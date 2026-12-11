@@ -860,6 +860,18 @@ export function dropLastOf(text: string | null | undefined, entregas: unknown[])
 export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[]): number[] {
   if (!text || entregas.length < 2) return [];
   const t = normalizeName(text);
+  const others = (keep: number) => entregas.map((_, i) => i + 1).filter((p) => p !== keep + 1);
+  // «no, solo este domicilio», «solo el último»: el que acaba de mandar, que es
+  // el último que llegó (Succulentas, 10/12: el bot se quedó con el anterior).
+  if (/\bsolo\s+(?:(?:es|era|va|quiero|necesito|pido|mando)\s+)?(?:este|ese|esta|esa|el ultimo|la ultima|el nuevo|la nueva|el de ahora)(?:\s+(?:domicilio|domi|pedido|servicio))?$/.test(t)) {
+    return others(entregas.length - 1);
+  }
+  // «la 2», «el segundo»: de la lista numerada que se le mostró.
+  const bare = t.match(/^(?:la|el)\s+(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|[123])$/);
+  if (bare) {
+    const keep = ORDINAL[bare[1]] - 1;
+    return keep < entregas.length ? others(keep) : [];
+  }
   const m = t.match(/\bsolo\s+(?:(?:necesito|quiero|es|era|va|vale|seria|pido|mando|me sirve|dejame|deja)\s+)?(?:el|la)\s+(.+)$/);
   if (!m) return [];
   const rest = m[1].replace(/^(?:de\s+la|del|de)\s+/, "");
@@ -871,7 +883,7 @@ export function onlyOneOf(text: string | null | undefined, entregas: Pick<Delive
     if (hits.length === 1) keep = hits[0];
   }
   if (keep < 0 || keep >= entregas.length) return [];
-  return entregas.map((_, i) => i + 1).filter((p) => p !== keep + 1);
+  return others(keep);
 }
 
 /**
