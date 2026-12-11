@@ -7,7 +7,7 @@ import { criticalBlockedIds, hasNewCritical } from "@/lib/blockages";
 import { DEMO, installDemo } from "@/lib/demo";
 import { useLive } from "@/lib/live";
 import { playChime, unlockAudio } from "@/lib/sound";
-import type { Trip } from "@/lib/types";
+import type { MapCourier, Trip } from "@/lib/types";
 
 /**
  * Los viajes viven acá y no en cada página: así el timbre de "un chat pide
@@ -29,6 +29,12 @@ type TripsState = {
   /** Asigna a esa moto, o devuelve el viaje para que se asigne solo (`null`).
    *  `false` si ya no se pudo: otra moto lo tomó o ya lo recogieron. */
   assign: (tripId: number, courierId: number | null) => Promise<boolean>;
+  /** Las motos en turno con posición, mientras el mapa de Viajes está abierto;
+   *  `null` con el mapa cerrado. */
+  mapCouriers: MapCourier[] | null;
+  /** El mapa se abre (`true`) o se cierra: mientras esté abierto, los viajes
+   *  se piden con las motos, en la misma llamada (no hay otra consulta aparte). */
+  watchCouriers: (on: boolean) => void;
 };
 
 export type DeliveryOutcome = { place: "customer" | "gate" };
@@ -62,6 +68,8 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [online, setOnline] = useState(true);
   const [soundOn, setSoundOn] = useState(true);
+  const [mapCouriers, setMapCouriers] = useState<MapCourier[] | null>(null);
+  const withCouriers = useRef(false);
 
   const soundRef = useRef(soundOn);
   useEffect(() => {
@@ -83,7 +91,7 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/trips", { cache: "no-store" });
+      const res = await fetch(withCouriers.current ? "/api/trips?motos=1" : "/api/trips", { cache: "no-store" });
       // La sesión venció: de vuelta al login en vez de quedarse "sin conexión".
       if (res.status === 401) {
         router.replace("/login");
@@ -95,7 +103,10 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
       setLoaded(true);
       if (body === lastBody.current) return;
       lastBody.current = body;
-      const data: Trip[] = JSON.parse(body);
+      const parsed: Trip[] | { trips: Trip[]; couriers: MapCourier[] } = JSON.parse(body);
+      const data = Array.isArray(parsed) ? parsed : parsed.trips;
+      // Si el mapa se cerró mientras llegaba la respuesta, sus motos ya no hacen falta.
+      if (!Array.isArray(parsed) && withCouriers.current) setMapCouriers(parsed.couriers);
 
       tripsRef.current = data;
       checkBlocked(data);
@@ -156,6 +167,18 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  const watchCouriers = useCallback(
+    (on: boolean) => {
+      if (withCouriers.current === on) return;
+      withCouriers.current = on;
+      // La respuesta cambia de forma: la siguiente no se compara con la anterior.
+      lastBody.current = null;
+      if (on) refresh();
+      else setMapCouriers(null);
+    },
+    [refresh],
+  );
+
   const assign = useCallback(
     async (tripId: number, courierId: number | null) => {
       const res = await fetch(`/api/trips/${tripId}/assign`, {
@@ -171,8 +194,8 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
 
   // El mismo objeto mientras nada cambie: así no se redibuja todo el que lo usa.
   const value = useMemo(
-    () => ({ trips, needsHelp, loaded, online, soundOn, setSoundOn, deliver, assign }),
-    [trips, needsHelp, loaded, online, soundOn, deliver, assign],
+    () => ({ trips, needsHelp, loaded, online, soundOn, setSoundOn, deliver, assign, mapCouriers, watchCouriers }),
+    [trips, needsHelp, loaded, online, soundOn, deliver, assign, mapCouriers, watchCouriers],
   );
 
   return (

@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 
 import { createLiveRouterFromEnv, type RouteObserver } from "../domain/google-routes";
-import { createRoadRouter, straightRouteKm, type RoadDistance, type RoadRouter, type RoadSource } from "../domain/road-distance";
+import { createRoadRouter, straightRouteKm, type OsrmRouter, type RoadDistance, type RoadRouter, type RoadSource } from "../domain/road-distance";
 import type { GeoPoint } from "../domain/dispatch/types";
 import { db } from "./client";
 import { adjustmentZoneAt, fareBreakdown, fareRuleAt, type FareBreakdown, type PricedZone } from "../domain/fare";
@@ -65,11 +65,11 @@ export function routeKm(from: GeoPoint, to: GeoPoint): number {
   return straightRouteKm(from, to);
 }
 
-let osrm: RoadRouter | null = null;
+let osrm: OsrmRouter | null = null;
 /** Solo OSRM propio ($0), con respaldo a línea recta. Para lo masivo: nunca
  *  llama a Google. Uno por proceso: así recuerda si OSRM está caído entre
  *  cotizaciones. */
-export function osrmRouter(): RoadRouter {
+export function osrmRouter(): OsrmRouter {
   osrm ??= createRoadRouter({ url: process.env.OSRM_URL ?? "" });
   return osrm;
 }

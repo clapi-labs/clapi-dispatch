@@ -37,6 +37,8 @@ type Couriers = typeof import("./route");
 type CourierById = typeof import("./[id]/route");
 type Profile = typeof import("./[id]/profile/route");
 type Gps = typeof import("./[id]/gps/route");
+type Ruta = typeof import("./[id]/ruta/route");
+let ruta: Ruta;
 let couriers: Couriers;
 let byId: CourierById;
 let profile: Profile;
@@ -49,6 +51,7 @@ before(async () => {
   byId = await import("./[id]/route");
   profile = await import("./[id]/profile/route");
   gps = await import("./[id]/gps/route");
+  ruta = await import("./[id]/ruta/route");
 });
 
 beforeEach(async () => {
@@ -589,6 +592,49 @@ describe("flota del portal (Postgres)", { skip: integrationSkip }, () => {
         delete process.env.BOT_URL;
         assert.equal((await send(courier.id)).status, 502);
       });
+    });
+  });
+
+  describe("GET /api/couriers/:id/ruta (el mapa de Viajes)", () => {
+    const get = (id: number | string) => ruta.GET(request("GET", `/api/couriers/${id}/ruta`), params({ id }));
+
+    it("su foto y sus paradas en el orden del WhatsApp; sin OSRM, rectas desde donde está", async () => {
+      const courier = await createCourier({ status: "available", photo: JPEG, lat: 3.43, lng: -76.51, locationUpdatedAt: new Date() });
+      const a = { pickup: { lat: 3.44, lng: -76.52 }, delivery: { lat: 3.45, lng: -76.53 } };
+      const b = { pickup: { lat: 3.46, lng: -76.54 }, delivery: { lat: 3.47, lng: -76.55 } };
+      const first = await assignedTrip(courier.id, { pickupLocation: a.pickup, deliveryLocation: a.delivery });
+      const second = await assignedTrip(courier.id, { pickupLocation: b.pickup, deliveryLocation: b.delivery });
+      // El plan del engine: recoge los dos y después entrega.
+      const plan = [
+        { tipo: "R" as const, pedido: first.id },
+        { tipo: "R" as const, pedido: second.id },
+        { tipo: "C" as const, pedido: first.id },
+        { tipo: "C" as const, pedido: second.id },
+      ];
+      await db.insert(schema.courierRoutes).values({ courierId: courier.id, stops: plan }).onConflictDoUpdate({ target: schema.courierRoutes.courierId, set: { stops: plan } });
+      const res = await get(courier.id);
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { photo: string; stops: { kind: string; at: string; text: string }[]; path: [number, number][]; source: string };
+      assert.equal(body.photo, JPEG);
+      assert.deepEqual(body.stops.map((s) => `${s.kind}:${s.at}`), ["R:restaurant", "R:restaurant", "C:customer", "C:customer"]);
+      assert.match(body.stops[0].text, new RegExp(`^Recoge ${first.code} en `));
+      assert.equal(body.source, "linea_recta");
+      assert.deepEqual(body.path, [
+        [3.43, -76.51],
+        [a.pickup.lat, a.pickup.lng],
+        [b.pickup.lat, b.pickup.lng],
+        [a.delivery.lat, a.delivery.lng],
+        [b.delivery.lat, b.delivery.lng],
+      ]);
+    });
+
+    it("libre y sin pedidos: sin ruta; una moto que no existe, 404", async () => {
+      const courier = await createCourier({ status: "available", lat: 3.43, lng: -76.51 });
+      const body = (await (await get(courier.id)).json()) as { stops: unknown[]; path: unknown[] };
+      assert.deepEqual(body.stops, []);
+      assert.deepEqual(body.path, []);
+      assert.equal((await get(999999)).status, 404);
+      assert.equal((await get("abc")).status, 400);
     });
   });
 

@@ -19,6 +19,8 @@ import type {
   Courier,
   CourierProfile,
   FareRange,
+  MapCourier,
+  MapRoute,
   Settlement,
   Trip,
 } from "@/lib/types";
@@ -263,7 +265,31 @@ async function handle(method: string, path: string, body: string | null, params:
     if (method === "PUT") business = { paused: !!data.paused, pausedAt: data.paused ? new Date().toISOString() : null };
     return json(business);
   }
-  if (path === "/api/trips" && method === "GET") return json(trips);
+  if (path === "/api/trips" && method === "GET") {
+    if (params.get("motos") !== "1") return json(trips);
+    // El mapa de Viajes: las motos en turno con posición, hacia su primera parada.
+    const mapCouriers: MapCourier[] = couriers
+      .filter((c) => c.active && c.status !== "offline" && c.lat != null && c.lng != null)
+      .map((c) => {
+        const open = trips.find((t) => t.courierId === c.id && (t.status === "assigned" || t.status === "en_route"));
+        const next = open ? ((open.status === "assigned" ? open.pickupLocation : open.deliveryLocation) ?? null) : null;
+        return { id: c.id, name: c.name, status: c.status, lat: c.lat!, lng: c.lng!, locationUpdatedAt: c.locationUpdatedAt, locationMoving: null, next };
+      });
+    return json({ trips, couriers: mapCouriers });
+  }
+  if ((m = path.match(/^\/api\/couriers\/(\d+)\/ruta$/))) {
+    const c = couriers.find((x) => x.id === Number(m![1]));
+    if (!c) return json({ error: "No existe" }, 404);
+    const stops: MapRoute["stops"] = trips
+      .filter((t) => t.courierId === c.id && (t.status === "assigned" || t.status === "en_route"))
+      .flatMap((t) => [
+        ...(t.status === "assigned" ? [{ kind: "R" as const, text: `Recoge ${t.code} en ${t.originRestaurantName}`, at: "restaurant" as const, point: t.pickupLocation ?? null }] : []),
+        { kind: "C" as const, text: `Entrega ${t.code}`, at: "customer" as const, point: t.deliveryLocation ?? null },
+      ]);
+    const here = c.lat != null && c.lng != null ? [[c.lat, c.lng] as [number, number]] : [];
+    const path = [...here, ...stops.flatMap((s) => (s.point ? [[s.point.lat, s.point.lng] as [number, number]] : []))];
+    return json({ photo: c.photo, stops, path: path.length < 2 ? [] : path, source: "linea_recta" } satisfies MapRoute);
+  }
   if (path === "/api/dispatch/auto-assign") return json({ assigned: 0 });
   if ((m = path.match(/^\/api\/trips\/(\d+)\/deliver$/))) {
     const t = trips.find((x) => x.id === Number(m![1]));

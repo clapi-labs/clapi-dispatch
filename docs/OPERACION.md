@@ -197,7 +197,7 @@ Y el engine en modo `auto` ([ALGORITMO.md](ALGORITMO.md), «Modo auto»). Al arr
 **Números de prueba y motos reales.** Con el simulador encendido, una moto con número real de Flota (agregada con el formulario normal) es una de dos cosas:
 
 - **Número de prueba**, si no tiene identificador de GPS: no recibe pedidos propios y toma la próxima moto simulada que reciba un pedido (abajo).
-- **Moto real con GPS** («📡» en Flota y en el mapa), si tiene identificador de GPS: reporta su ubicación de verdad desde el celular, nunca toma una moto simulada y no recibe pedidos del simulador ni del algoritmo. Solo recibe el **viaje de prueba** que se le dé (abajo). Generar el identificador («Ver más» → GPS → «Generar») convierte un número de prueba en moto real y suelta la moto simulada que controlaba.
+- **Moto real con GPS** («📡» en Flota y en el mapa del simulador), si tiene identificador de GPS: reporta su ubicación de verdad desde el celular, nunca toma una moto simulada y no recibe pedidos del simulador ni del algoritmo. Solo recibe el **viaje de prueba** que se le dé (abajo). Generar el identificador («Ver más» → GPS → «Generar») convierte un número de prueba en moto real y suelta la moto simulada que controlaba.
 
 Los números de prueba:
 
@@ -244,11 +244,11 @@ La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.trac
 
    En el celular: ubicación «Permitir todo el tiempo», batería «Sin restricciones» y notificaciones permitidas. Con datos móviles: un WiFi que intercepta las conexiones seguras no deja reportar.
 4. Prende la app y comprueba en Flota que sale **«En vivo»**. La app dice «Upload response 200» aunque el reporte se haya descartado (identificador mal copiado, o más de 100 m de error, común bajo techo): la prueba es verlo en Flota.
-5. Al empezar el turno prende la app y escribe «hola»; al terminar, la apaga y escribe «desactivado». Si deja el GPS encendido fuera de turno, en Flota se ve su señal y en el mapa aparece en gris con borde verde («fuera de turno»).
+5. Al empezar el turno prende la app y escribe «hola»; al terminar, la apaga y escribe «desactivado». Si deja el GPS encendido fuera de turno, en Flota se ve su señal («fuera de turno con GPS»); el mapa de Viajes muestra solo las motos en turno.
 
 **Si se configura antes de salir a producción:** que apague la app y no le escriba al bot hasta el día de la salida. La activación (la autorización de datos) solo corre para quien no tiene una ubicación reciente, y la ubicación se borra a las 24 horas sin reportar ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Activación»).
 
-En Flota → **Mapa**, o en su tarjeta: «En vivo» (reportó en movimiento hace menos de 30 s), «Quieto» (reportó quieto hace menos de 3 min) o «Sin señal» con la hora de su última ubicación; sin señal, el algoritmo no la elige hasta que vuelva a reportar.
+En su tarjeta de Flota: «En vivo» (reportó en movimiento hace menos de 30 s), «Quieto» (reportó quieto hace menos de 3 min) o «Sin señal» con la hora de su última ubicación; sin señal, el algoritmo no la elige hasta que vuelva a reportar. En el mapa de Viajes sale gris y punteada.
 
 **Comprobar desde el servidor que llegan reportes:** `docker compose --env-file .env -f compose.yml exec -T postgres psql -U dispatch -d dispatch -c "select name, location_updated_at from couriers where simulated = false and location_updated_at is not null order by 2 desc"`.
 
@@ -280,6 +280,8 @@ El bot sube el archivo a Meta Cloud API una sola vez, cachea el `media_id` en `s
 El precio del domicilio y los minutos de viaje del engine se pueden medir con los **km reales por calle**, en vez de la línea recta × 1,3. Los mide un OSRM propio, en el mismo servidor (contenedor `dispatch-osrm-1`, sin puertos públicos): no cuesta por consulta y no manda datos afuera. Qué cambia en el bot y el portal: [DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Distancia por calle»; en el engine: [ALGORITMO.md](ALGORITMO.md).
 
 **El mapa:** OpenStreetMap de Colombia (Geofabrik), recortado a Cali, Jamundí, Yumbo, Candelaria y el borde de Palmira, con el perfil de carro de OSRM (las motos usan las mismas vías y sentidos). La imagen `dispatch-osrm` lo trae ya procesado (`apps/osrm/Dockerfile`): al arrancar no descarga nada. Con solo esa área, el grafo debería ocupar unos cientos de MB de RAM; el límite es `mem_limit: 512m`, y con él la suma de los límites de todos los contenedores queda por debajo de los 4 GB del cx23. Tras el primer despliegue, confirmar el consumo real con `docker stats --no-stream`.
+
+**La ruta del mapa de Viajes** también sale de este OSRM, con el interruptor encendido o apagado: al tocar una moto, el portal le pide el trazado por calle de sus paradas ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «El mapa de Viajes»). Si no responde, la ruta va en línea recta entre las paradas; nunca se usa Google para eso.
 
 **El interruptor** (`settings.routing_config`, apagado por defecto). Apagado, todo funciona exactamente como antes. **Se enciende al mismo tiempo que se carga la tabla de precios nueva** en Tarifas: con la tabla de hoy todos los precios subirían de golpe, porque la calle mide en promedio más que la línea recta × 1,3. Antes de encender: cargar en **Tarifas** la tabla por km (con el km adicional) y el ajuste de cada zona que confirme el cliente, guardar y encender el interruptor enseguida ([DIRECCIONES-Y-ZONAS.md](DIRECCIONES-Y-ZONAS.md), «Precio del domicilio»).
 ```bash

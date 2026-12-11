@@ -13,17 +13,9 @@ import { PhotoButton } from "@/components/PhotoButton";
 import { useTrips } from "@/components/TripsProvider";
 import { chatHref } from "@/lib/chat";
 import { copyText } from "@/lib/clipboard";
+import { COURIER_STATUS } from "@/lib/courier-status";
 import { elapsedLabel, formatPhone, timeOfDay } from "@/lib/format";
 import type { Courier } from "@/lib/types";
-
-const STATUS: Record<Courier["status"], { dot: string; label: string; chip: string }> = {
-  available: { dot: "bg-ok", label: "Libre", chip: "bg-ok-soft text-ok" },
-  busy: { dot: "bg-gold", label: "En un viaje", chip: "bg-gold-soft text-gold-ink" },
-  // Rojo: emergencia marcada por la central o novedad que reportó él (accidente, moto varada).
-  paused: { dot: "bg-danger", label: "Emergencia", chip: "bg-danger-soft text-danger" },
-  // Gris: recién agregado o desconectado. Se conecta escribiéndole al bot.
-  offline: { dot: "bg-ink-3", label: "Desconectado", chip: "bg-sunken text-ink-3" },
-};
 
 export function CourierCard({
   courier,
@@ -48,7 +40,7 @@ export function CourierCard({
   /** Cambia el nombre o el número; devuelve el error que mostrar, o null si guardó. */
   onContact: (name: string, phone: string) => Promise<string | null>;
 }) {
-  const status = STATUS[courier.status];
+  const status = COURIER_STATUS[courier.status];
   const { trips } = useTrips();
   // En un viaje, lo que importa es en qué va: se ve sin abrir «Ver más».
   const open = trips.filter((t) => t.courierId === courier.id && isTripOpen(t));

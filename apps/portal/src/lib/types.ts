@@ -127,6 +127,28 @@ export type Courier = {
   route?: { kind: "R" | "C" | "W" | "V" | "B"; text: string }[];
 };
 
+/** Una moto en el mapa de Viajes (`/api/trips?motos=1`): en turno y con
+ *  posición. `next`: el punto de su primera parada, hacia donde va. */
+export type MapCourier = {
+  id: number;
+  name: string;
+  status: CourierStatus;
+  lat: number;
+  lng: number;
+  locationUpdatedAt: string | null;
+  locationMoving: boolean | null;
+  next: { lat: number; lng: number } | null;
+};
+
+/** Al tocar una moto en el mapa (`/api/couriers/:id/ruta`): su foto y su ruta
+ *  en el orden del WhatsApp, con el trazado por calle o en línea recta. */
+export type MapRoute = {
+  photo: string | null;
+  stops: { kind: "R" | "C" | "W" | "V" | "B"; text: string; at: "restaurant" | "customer"; point: { lat: number; lng: number } | null }[];
+  path: [number, number][];
+  source: "calle" | "linea_recta";
+};
+
 /** Un pendiente de regreso, como lo manda `/api/pendientes`. */
 export type ReturnDebt = {
   id: number;
