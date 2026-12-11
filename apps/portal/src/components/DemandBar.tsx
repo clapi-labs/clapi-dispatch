@@ -1,7 +1,7 @@
 "use client";
 
 import type { DemandConfig, DemandLevel, DemandMetrics, DemandSignal } from "@dispatch/shared/domain/demand";
-import { Gauge } from "lucide-react";
+import { Ban, ChevronDown, Gauge, TrendingDown, TrendingUp } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { durationLabel, timeOfDay } from "@/lib/format";
@@ -72,35 +72,67 @@ export function rejectedLabel(rejected: DemandData["rejected"]) {
 }
 
 /**
- * Arriba del tablero de viajes: si la demanda está alta o baja y por qué
- * («Demanda alta: 5 pedidos esperando, 1 moto libre»), y los pedidos que hoy
- * no se recibieron porque ninguna moto llegaba en 40 min.
+ * Arriba del tablero de viajes: si la demanda está alta o baja. Cabe en una
+ * línea también en el celular, junto al botón del mapa: ahí se ve solo el
+ * nivel y, si los hay, un aviso de pedidos no recibidos o de que no se está
+ * midiendo. Al tocarla se abre el porqué («5 pedidos esperando, 1 moto libre»),
+ * desde cuándo, si va a cambiar y los pedidos que hoy no se recibieron porque
+ * ninguna moto llegaba en 40 min. En el computador el porqué se ve sin tocar.
  */
-export function DemandBar() {
+export function DemandBar({ className = "" }: { className?: string }) {
   const { data } = useDemand();
   const now = useNow(30_000);
-  if (!data) return null;
+  const [open, setOpen] = useState(false);
+  if (!data) return <div className={`card h-10 ${className}`} />;
 
   const level = LEVEL[data.level];
   const stale = !data.measuredAt || now - Date.parse(data.measuredAt) > STALE_MS;
   const pending = pendingLabel(data.pending);
   const rejected = rejectedLabel(data.rejected);
+  const since = data.since ? `hace ${durationLabel((now - Date.parse(data.since)) / 1000)}` : null;
   return (
-    <div
-      role="status"
-      className="card flex min-w-0 items-center gap-3 px-4 py-2.5 text-sm"
-      aria-label={`${level.label}: ${data.now.summary}`}
-    >
-      <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${level.tone}`}>
-        <Gauge size={13} /> {level.label}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-ink-2">
-        {data.now.summary}
-        {data.since && <span className="text-ink-3"> · hace {durationLabel((now - Date.parse(data.since)) / 1000)}</span>}
-        {pending && <span className="font-medium text-ink"> · {pending}</span>}
-        {rejected && <span className="font-medium text-danger"> · {rejected}</span>}
-        {stale && <span className="text-danger"> · sin medir: revisa el worker</span>}
-      </span>
+    <div role="status" className={`card min-w-0 text-sm ${className}`} aria-label={`${level.label}: ${data.now.summary}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex h-10 w-full min-w-0 items-center gap-2 px-2.5 text-left sm:gap-3 sm:px-4"
+      >
+        <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${level.tone}`}>
+          <Gauge size={13} /> {level.label}
+        </span>
+        {/* El porqué, en una línea: en el celular no cabe y queda a un toque. */}
+        <span className="hidden min-w-0 flex-1 truncate text-ink-2 sm:block">
+          {data.now.summary}
+          {since && <span className="text-ink-3"> · {since}</span>}
+          {pending && <span className="font-medium text-ink"> · {pending}</span>}
+        </span>
+        <span className="flex-1 sm:hidden" />
+        {pending && (
+          <span title={pending} className="shrink-0 text-ink-2 sm:hidden">
+            {data.pending?.to === "alta" ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+          </span>
+        )}
+        {rejected && (
+          <span title={rejected} className="flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger">
+            <Ban size={12} />
+            <span className="tabular-nums">{data.rejected.length}</span>
+          </span>
+        )}
+        {stale && <span title="Sin medir: revisa el worker" className="h-2 w-2 shrink-0 rounded-full bg-danger" />}
+        <ChevronDown size={16} className={`ease-ui shrink-0 text-ink-3 ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-1 border-t border-line px-3 py-2.5 text-ink-2 sm:px-4">
+          <li>
+            {data.now.summary}
+            {since && <span className="text-ink-3"> · {since}</span>}
+          </li>
+          {pending && <li className="font-medium text-ink">{pending}</li>}
+          {rejected && <li className="font-medium text-danger">{rejected}</li>}
+          {stale && <li className="text-danger">Sin medir: revisa el worker</li>}
+        </ul>
+      )}
     </div>
   );
 }

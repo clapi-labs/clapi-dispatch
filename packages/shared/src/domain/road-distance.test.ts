@@ -117,3 +117,58 @@ describe("createRoadRouter: km por calle con respaldo", () => {
     assert.deepEqual(await router.distance(RESTAURANTE, CLIENTE), { km: 0, source: "linea_recta", routable: false });
   });
 });
+
+describe("createRoadRouter.path: la ruta para dibujar en el mapa", () => {
+  const MOTO = { lat: 3.43, lng: -76.51 };
+
+  it("con OSRM, el trazado por calle pasando por todas las paradas, en orden", async () => {
+    const calls: string[] = [];
+    const router = createRoadRouter({
+      url: "http://osrm:5000",
+      fetch: async (url) => {
+        calls.push(url);
+        const geometry = { coordinates: [[-76.51, 3.43], [-76.515, 3.434], [-76.5225, 3.4372], [-76.532, 3.4516]] };
+        return { ok: true, status: 200, json: async () => ({ code: "Ok", routes: [{ distance: 3000, geometry }], waypoints: [{ distance: 3 }, { distance: 3 }, { distance: 3 }] }) };
+      },
+      log: quiet,
+    });
+    const r = await router.path([MOTO, RESTAURANTE, CLIENTE]);
+    assert.equal(r.source, "calle");
+    assert.deepEqual(r.points[0], [3.43, -76.51]);
+    assert.deepEqual(r.points.at(-1), [3.4516, -76.532]);
+    assert.match(calls[0], /\/route\/v1\/driving\/-76\.51,3\.43;-76\.5225,3\.4372;-76\.532,3\.4516\?overview=full&geometries=geojson/);
+  });
+
+  it("si OSRM no responde: líneas rectas entre las paradas, sin error", async () => {
+    const router = createRoadRouter({
+      url: "http://osrm:5000",
+      fetch: async () => {
+        throw new TypeError("fetch failed");
+      },
+      log: quiet,
+    });
+    assert.deepEqual(await router.path([MOTO, RESTAURANTE, CLIENTE]), {
+      points: [
+        [MOTO.lat, MOTO.lng],
+        [RESTAURANTE.lat, RESTAURANTE.lng],
+        [CLIENTE.lat, CLIENTE.lng],
+      ],
+      source: "linea_recta",
+    });
+  });
+
+  it("sin ruta en OSRM (punto fuera del mapa): líneas rectas", async () => {
+    const router = createRoadRouter({
+      url: "http://osrm:5000",
+      fetch: async () => ({ ok: false, status: 400, json: async () => ({ code: "NoRoute", message: "Impossible route" }) }),
+      log: quiet,
+    });
+    assert.equal((await router.path([MOTO, CLIENTE])).source, "linea_recta");
+  });
+
+  it("sin URL de OSRM no pregunta: líneas rectas", async () => {
+    const r = await createRoadRouter({ url: "", log: quiet }).path([MOTO, CLIENTE]);
+    assert.equal(r.source, "linea_recta");
+    assert.equal(r.points.length, 2);
+  });
+});

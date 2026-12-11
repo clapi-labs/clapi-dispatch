@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Leaflet para los mapas del portal (simulador y Flota). Llega por CDN, sin
- * tipos, con su huella (SRI): si el CDN sirve otra cosa, el navegador no la
- * ejecuta. Al cambiar de versión se cambian las dos constantes.
+ * Leaflet para los mapas del portal (Viajes, Direcciones y el simulador). Llega
+ * solo cuando se abre un mapa, por CDN, sin tipos y con su huella (SRI): si el
+ * CDN sirve otra cosa, el navegador no la ejecuta. Al cambiar de versión se cambian las dos constantes.
  */
 
 const LEAFLET_SRC = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js";
@@ -47,6 +47,7 @@ export const LEAFLET_CSS = `
 .leaflet-control-container .leaflet-top,.leaflet-control-container .leaflet-bottom{position:absolute;z-index:800;pointer-events:none}
 .leaflet-top{top:0}.leaflet-left{left:0}.leaflet-right{right:0}.leaflet-bottom{bottom:0}
 .leaflet-control{position:relative;z-index:800;pointer-events:auto;float:left;clear:both;margin:12px 0 0 12px}
+.leaflet-bottom.leaflet-right .leaflet-control{float:right;margin:0 12px 12px 0}.leaflet-control-container .leaflet-control-attribution{margin:0}
 .leaflet-bar{border:1px solid #e9e6f1;border-radius:6px;background:#fff;overflow:hidden}
 .leaflet-bar a{display:block;width:32px;height:32px;line-height:32px;text-align:center;text-decoration:none;color:#0d0b14;font-size:18px;font-weight:600}
 .leaflet-bar a+a{border-top:1px solid #e9e6f1}

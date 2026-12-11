@@ -137,7 +137,7 @@ Reglas del flujo:
 | `postgres` | Base de datos, volumen `pgdata` | `postgres:17-alpine` |
 | `migrate` | Solo al desplegar: aplica las migraciones y termina | `dispatch-migrate` |
 | `engine` | Algoritmo de asignación (`POST /evaluar`), sin estado y sin base de datos. Sin puerto público. Ver `ALGORITMO.md` | `dispatch-engine` |
-| `osrm` | Mapa de calles de Cali propio: km por calle para el precio y el algoritmo, sin costo por consulta. Sin puerto público. Ver `OPERACION.md`, «Mapa de calles» | `dispatch-osrm` |
+| `osrm` | Mapa de calles de Cali propio: km por calle para el precio y el algoritmo, y la ruta de cada moto en el mapa de Viajes, sin costo por consulta. Sin puerto público. Ver `OPERACION.md`, «Mapa de calles» | `dispatch-osrm` |
 | `simulator` | Solo staging: mueve las motos simuladas y reporta su GPS | `dispatch-worker` |
 
 Volúmenes: `pgdata` (la base), `media` (las fotos de los chats: la escribe y la limpia el bot, el portal la monta en solo lectura; **no entra en el `pg_dump`**, ver [OPERACION.md](OPERACION.md), «Fotos de los chats») y los de Caddy.

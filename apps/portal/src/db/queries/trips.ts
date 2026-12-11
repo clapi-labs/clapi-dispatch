@@ -1,6 +1,6 @@
-import { desc, eq, gte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, ne, or, sql } from "drizzle-orm";
 
-import { courierRoutesFor, db, getBotConfig, getEngineConfig, openTripCondition, routeKm, schema, tripChargeHistory } from "@dispatch/shared/db";
+import { courierRoutesFor, db, getBotConfig, getEngineConfig, openTripCondition, routeKm, schema, tripChargeHistory, type CourierRouteStop } from "@dispatch/shared/db";
 import { isTripOpen, phaseAlertAt, tripBlockage, type DeliveryPlace } from "@dispatch/shared";
 
 export type TripRow = typeof schema.trips.$inferSelect;
@@ -56,6 +56,54 @@ export type TripWithAssignment = TripRow & {
  *  porque un viaje recién creado todavía no tiene fila en `assignments`. El
  *  teléfono sale de `couriers`: la asignación solo guarda el nombre. */
 export async function listTrips(): Promise<TripWithAssignment[]> {
+  return (await loadTrips()).trips;
+}
+
+/** Una moto en el mapa de Viajes: en turno y con posición. `next`: hacia dónde
+ *  va, el punto de su primera parada (la de su ruta, la misma del WhatsApp). */
+export type MapCourier = {
+  id: number;
+  name: string;
+  status: schema.CourierStatus;
+  lat: number;
+  lng: number;
+  locationUpdatedAt: Date | null;
+  locationMoving: boolean | null;
+  next: { lat: number; lng: number } | null;
+};
+
+/**
+ * Los viajes y, para el mapa de Viajes, las motos en turno con posición. Va en
+ * la misma consulta que los viajes (no en otra que se repita aparte): una
+ * lectura liviana de `couriers`, y la ruta de cada una ya la calculó
+ * `loadTrips`. Sin foto: pesa, y se pide solo al tocar una moto.
+ */
+export async function listTripsWithCouriers(): Promise<{ trips: TripWithAssignment[]; couriers: MapCourier[] }> {
+  const [{ trips, routes }, rows] = await Promise.all([
+    loadTrips(),
+    db
+      .select({
+        id: schema.couriers.id,
+        name: schema.couriers.name,
+        status: schema.couriers.status,
+        lat: schema.couriers.lat,
+        lng: schema.couriers.lng,
+        locationUpdatedAt: schema.couriers.locationUpdatedAt,
+        locationMoving: schema.couriers.locationMoving,
+      })
+      .from(schema.couriers)
+      .where(and(eq(schema.couriers.active, true), ne(schema.couriers.status, "offline"), isNotNull(schema.couriers.lat), isNotNull(schema.couriers.lng))),
+  ]);
+  const couriers = rows.map((c) => ({
+    ...c,
+    lat: c.lat!,
+    lng: c.lng!,
+    next: routes.get(c.id)?.find((s) => s.point)?.point ?? null,
+  }));
+  return { trips, couriers };
+}
+
+async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<number, CourierRouteStop[]> }> {
   const [config, { mode }] = await Promise.all([getBotConfig(), getEngineConfig()]);
   const rows = await db
     .select({
@@ -109,7 +157,7 @@ export async function listTrips(): Promise<TripWithAssignment[]> {
   const watched = (r: (typeof rows)[number]) => r.assignedAt !== null && r.trip.kind === "delivery";
   const blockageOf = (r: (typeof rows)[number]) => (watched(r) ? tripBlockage({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config) : null);
 
-  return rows.map((r) => ({
+  const list = rows.map((r) => ({
     ...r.trip,
     courierName: r.courierName,
     courierId: r.courierId,
@@ -138,4 +186,5 @@ export async function listTrips(): Promise<TripWithAssignment[]> {
     blockageAt: blockageOf(r)?.at ?? null,
     chargeAdjustments: adjustmentsOf(r.trip.id),
   }));
+  return { trips: list, routes };
 }
