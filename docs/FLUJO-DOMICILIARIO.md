@@ -59,6 +59,7 @@ Lleva solo lo necesario para ir a recoger:
 - A qué hora está listo.
 - Waze hacia el lugar de recogida.
 - Si recoge en un restaurante donde tiene un pendiente: «♻️ Aprovecha y devuelve el datáfono en Donde Lucho» o «Aprovecha y paga en Donde Lucho». Lo hace en la misma vuelta.
+- **Lo que cobra por el domicilio:** «💵 *Tu domicilio:* $ 6.000, te lo paga el restaurante», el precio que aceptó el restaurante (`trips.delivery_fee`). Va aparte del cobro al cliente, y por eso un pedido ya pagado dice «Ya está pagado: al cliente no le cobres». Un encargo lo lleva igual, con el precio que le puso la central.
 - Barrio de destino y cobro, para que sepa antes de salir si necesita base o datáfono. Si el restaurante dijo que el cliente paga con tarjeta («datáfono», «lleve datáfono», «paga con tarjeta»), le dice «💳 El cliente paga con tarjeta» y **«Pide el datáfono en el restaurante»**; antes eso se leía como «ya pagado» y le decía que no cobrara. Al restaurante no se le pregunta el método de pago: solo se usa si lo dice.
 
 Botones, las tres formas de recoger (WhatsApp permite máximo 3):
@@ -192,6 +193,8 @@ Un encargo es comprarle o traerle algo al restaurante («me compran un queso taj
   Lo que pidió: necesito que me compren un queso tajado en la salsamentaria
 
   Llévalo a: Burgers 77 · Cra 66 # 9-50
+
+  💵 Tu domicilio: $ 8.000, te lo paga el restaurante.
 
   Ruta en Waze: https://waze.com/ul?ll=…
 

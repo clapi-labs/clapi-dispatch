@@ -136,12 +136,20 @@ describe("mensaje 1: solo para ir a recoger", () => {
   it("el cobro va aquí, porque tiene que saber antes de salir si necesita base o datáfono", () => {
     assert.ok(plain(notify.pickupTicket(trip({ paymentMethod: "efectivo", valueToCollect: 50_000 }), "Pedro")).includes("Cobra en efectivo $ 50.000."));
     assert.ok(notify.pickupTicket(trip({ paymentMethod: "efectivo" }), "Pedro").includes("Cobra en efectivo."));
-    assert.ok(notify.pickupTicket(trip({ paymentMethod: "transferencia" }), "Pedro").includes("Ya está pagado, no cobres."));
+    assert.ok(notify.pickupTicket(trip({ paymentMethod: "transferencia" }), "Pedro").includes("Ya está pagado: al cliente no le cobres."));
     const datafono = plain(notify.pickupTicket(trip({ paymentMethod: "datafono", valueToCollect: 30_000 }), "Pedro"));
     assert.ok(datafono.includes("💳 El cliente paga con tarjeta: $ 30.000."));
     assert.ok(datafono.includes("*Pide el datáfono en el restaurante.*"));
     assert.ok(plain(notify.pickupTicket(trip({ valueToCollect: 20_000 }), "Pedro")).includes("Valor del pedido: $ 20.000."));
     assert.ok(!notify.pickupTicket(trip(), "Pedro").includes("Cobra"));
+  });
+
+  it("le dice cuánto cobra por el domicilio y que se lo paga el restaurante, aparte del cobro al cliente", () => {
+    const text = plain(notify.pickupTicket(trip({ deliveryFee: 6_000, paymentMethod: "transferencia" }), "Pedro"));
+    assert.ok(text.includes("💵 *Tu domicilio:* $ 6.000, te lo paga el restaurante."), text);
+    assert.ok(text.indexOf("Tu domicilio") < text.indexOf("Ya está pagado"), "el domicilio va antes del cobro al cliente");
+    assert.ok(!notify.pickupTicket(trip({ deliveryFee: 0 }), "Pedro").includes("Tu domicilio"), "sin precio no se inventa");
+    assert.ok(plain(notify.errandTicket(trip({ kind: "errand", deliveryFee: 8_000, notes: "Dos gaseosas" }), "Pedro")).includes("💵 *Tu domicilio:* $ 8.000"));
   });
 
   it("las indicaciones y el aviso de que aprovecha un regreso van cuando hay", () => {
