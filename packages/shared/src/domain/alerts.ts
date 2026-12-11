@@ -153,6 +153,36 @@ export function customerNoAnswerMessage(trip: { id: number; code: string; courie
   };
 }
 
+/**
+ * La moto no ha dicho que va (#47): no leyó el pedido ni respondió el
+ * recordatorio, o lo leyó y no respondió. No es que vaya tarde: es que no
+ * sabemos si ya salió, y la central decide si la llama o se lo pasa a otra.
+ */
+export function courierSilentMessage(trip: { id: number; code: string; courierName: string; restaurant: string; read: boolean; minutes: number; at: Date }): PushMessage {
+  const what = trip.read ? `leyó el pedido hace ${trip.minutes} min y no responde` : `hace ${trip.minutes} min no lee el pedido ni responde`;
+  return {
+    severity: "attention",
+    title: `${SEVERITY_PREFIX.attention} ¿Va en camino? · ${trip.code}`,
+    body: clip(`No sabemos si ${trip.courierName} ya va por el ${trip.code} (${trip.restaurant}): ${what}. Llámalo o pásaselo a otra moto.`),
+    url: `/viajes#pedido=${trip.id}`,
+    tag: `pedido-${trip.id}`,
+    at: trip.at.getTime(),
+  };
+}
+
+/** Lleva pedidos y no manda ubicación (#36): al motorizado ya le escribió el bot. */
+export function courierGpsLostMessage(c: { id: number; name: string; codes: string[]; since: string; at: Date }): PushMessage {
+  const codes = c.codes.length === 1 ? `el ${c.codes[0]}` : c.codes.slice(0, -1).join(", ") + ` y ${c.codes.at(-1)}`;
+  return {
+    severity: "attention",
+    title: `${SEVERITY_PREFIX.attention} Sin GPS · ${c.name}`,
+    body: clip(`Lleva ${codes} y no manda ubicación desde las ${c.since}. Ya le escribimos para que prenda Traccar; si no responde, llámalo.`),
+    url: "/flota",
+    tag: `gps-${c.id}`,
+    at: c.at.getTime(),
+  };
+}
+
 /** La moto sigue sin recoger pasado el tiempo. */
 export function pickupLateMessage(trip: { id: number; code: string; courierName: string; restaurant: string; at: Date }): PushMessage {
   return {
@@ -209,9 +239,9 @@ export type TripBlockageConfig = { pickupLateMinutes: number; deliveryAlertMinut
 export type TripBlockage = { kind: "customer_no_answer" | "pickup_late" | "delivery_late" | "return_late"; at: Date };
 
 /**
- * Los bloqueos reales de un viaje con moto, y desde cuándo. Solo estos llegan
- * al celular; el resto de las demoras (pedido sin moto, «Voy en camino» sin
- * tocar, salió de la entrega sin marcarla) se ven en la tarjeta del tablero.
+ * Los bloqueos reales de un viaje con moto, y desde cuándo. Llegan al
+ * celular, igual que el «Voy en camino» sin tocar (`courier_silent` en
+ * db/push.ts); salir de la entrega sin marcarla se ve en la tarjeta del tablero.
  */
 export function tripBlockage(t: TripBlockageInput, c: TripBlockageConfig): TripBlockage | null {
   if (t.status !== "assigned" && t.status !== "en_route") return null;

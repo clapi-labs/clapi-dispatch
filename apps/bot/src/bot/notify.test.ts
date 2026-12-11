@@ -535,6 +535,56 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
     });
   });
 
+  describe("noticeLostGps(): la moto conectada que perdió el GPS (#36)", () => {
+    // 15:00 en Cali: abierto con el horario por defecto.
+    const AFTERNOON = new Date("2026-12-10T20:00:00Z");
+    const before = (minutes: number) => new Date(AFTERNOON.getTime() - minutes * 60_000);
+    const lastReport = (courierId: number, at: Date) =>
+      db.update(schema.couriers).set({ lat: 3.42, lng: -76.53, locationUpdatedAt: at }).where(eq(schema.couriers.id, courierId));
+
+    it("a los 5 minutos sin ubicación le escribe qué pasa y qué hacer, una sola vez", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(7));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      const [msg] = toCourier(w);
+      assert.equal(
+        msg.text,
+        "📍 Pedro, no nos está llegando tu ubicación desde las 14:53. Revisa que Traccar Client esté abierto y en *Start*, y que tengas datos o señal. Mientras no llegue la ubicación, los pedidos se les asignan a otras motos.",
+      );
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [], "no le repite el aviso");
+    });
+
+    it("si vuelve la señal y la pierde otra vez, se le avisa de nuevo", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(7));
+      await notify.noticeLostGps(AFTERNOON);
+      await lastReport(w.courier.id, before(0));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), []);
+      await lastReport(w.courier.id, before(6));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+    });
+
+    it("con un pedido encima: que siga con lo que lleva", async () => {
+      const w = await world();
+      await assignedTrip(w);
+      await lastReport(w.courier.id, before(7));
+      await notify.noticeLostGps(AFTERNOON);
+      assert.match(toCourier(w).at(-1)!.text, /Sigue con lo que llevas normal, pero mientras no llegue la ubicación no te podemos asignar pedidos nuevos\.$/);
+    });
+
+    it("antes de 5 minutos, desconectada o con todo cerrado, no escribe", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(4));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), []);
+      await lastReport(w.courier.id, before(7));
+      // 03:00 en Cali.
+      assert.deepEqual(await notify.noticeLostGps(new Date("2026-12-10T08:00:00Z")), []);
+      await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), []);
+      assert.equal(outbox.length, 0);
+    });
+  });
+
   describe("remindCouriers(): recordatorios (una vez por asignación)", () => {
     it("a quien no ha confirmado después de seenReminderMinutes: «¿ya vas por el pedido?», con «Voy en camino» y «Recogí»", async () => {
       const w = await world();

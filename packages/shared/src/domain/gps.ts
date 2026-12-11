@@ -17,6 +17,12 @@ export const NO_SIGNAL_MS = 30_000;
  *  de darla por «sin señal» cuando se apagan los datos o se cierra la app. */
 export const STILL_NO_SIGNAL_MS = 3 * 60_000;
 
+/** Conectada y sin reporte desde hace esto: el bot le avisa a la moto que
+ *  revise Traccar y, si lleva un pedido, suena en el celular de la central
+ *  (#36: a Alejandra se le apagó el GPS con un pedido y nadie le dijo). Más
+ *  que `STILL_NO_SIGNAL_MS`, para no avisar por un heartbeat que se atrasó. */
+export const GPS_LOST_NOTICE_MS = 5 * 60_000;
+
 /** No se guarda el recorrido: una posición se borra a las 24 horas. */
 export const POSITION_RETENTION_MS = 24 * 60 * 60_000;
 

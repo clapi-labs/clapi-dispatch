@@ -147,8 +147,9 @@ export type IncomingMessage = {
   | { kind: "location"; lat: number; lng: number; label: string | null }
   | { kind: "button"; buttonId: string; title: string }
   /** Algo que el bot no lee. Un audio o un documento traen `file`: se guarda
-   *  para que la central lo escuche o lo descargue en el chat. */
-  | { kind: "unsupported"; type: string; file?: IncomingFile }
+   *  para que la central lo escuche o lo descargue en el chat. Una reacción
+   *  (`type: "reaction"`) trae su emoji y cita el mensaje al que reaccionó. */
+  | { kind: "unsupported"; type: string; file?: IncomingFile; reaction?: string }
 );
 
 export type IncomingFile = { mediaId: string; mime: string | null; filename: string | null; caption: string | null };

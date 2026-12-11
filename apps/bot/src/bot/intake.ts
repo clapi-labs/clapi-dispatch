@@ -1,5 +1,5 @@
-import { DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
-import { and, asc, eq, gt, isNull, lte, max, sql } from "drizzle-orm";
+import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
 
@@ -90,6 +90,7 @@ function asText(message: IncomingMessage) {
     case "image":
       return `[Imagen]${message.caption ? ` ${message.caption}` : ""}`;
     default:
+      if (message.type === "reaction") return `[Reacción] ${message.reaction ?? ""}`.trim();
       if (message.type === "audio") return "[Audio]";
       if (message.type === "document") {
         const f = message.file;
@@ -145,6 +146,11 @@ export async function handleIncoming(incoming: IncomingMessage) {
     incoming: asPayload(message),
     media,
   });
+
+  // Una reacción queda en el chat y no se responde (#37). Tampoco cuenta como
+  // «el último mensaje» de la ráfaga (`isLatest`), así que no deja sin
+  // respuesta lo que el restaurante mandó justo antes.
+  if (isReaction(message)) return;
 
   // Con la central al frente del chat nadie interpreta el mensaje: para medir
   // su costo se deduce de qué pedido habla (docs/METRICAS-Y-COSTOS.md). Un
@@ -223,7 +229,13 @@ export async function handleIncoming(incoming: IncomingMessage) {
   await sleep(REPLY_DELAY_MS * (1 - TYPING_AT));
   if (!(await isLatest(conversation.id, messageId))) return;
 
-  const pending = recentOnly(await claimPending(conversation, messageId));
+  const pending = recentOnly(withoutReactions(await claimPending(conversation, messageId)));
+  // La central le escribió hace poco y el bot no ha hablado después: está
+  // hablando con ella. Lo que conteste («Holaa», «voyy», «No quiere responder
+  // el cliente») es para la central, no un pedido nuevo (#49 y #1). Un pedido
+  // (foto, dirección, pin, «ya no va») o un botón sí se atienden.
+  const pressed = pending.some((r) => r.incoming?.kind === "button");
+  if (!pressed && !bringsNews(pending) && (await centralSpokeLast(conversation.id))) return;
   for (const turn of mergeTurns(pending, message, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
     // Se relee en cada turno: el anterior pudo cambiar el borrador o pausar el bot.
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversation.id));
@@ -266,7 +278,7 @@ async function isLatest(conversationId: number, messageId: number) {
   const [row] = await db
     .select({ last: max(schema.messages.id) })
     .from(schema.messages)
-    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant")));
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), notReactionRow()));
   return row?.last === messageId;
 }
 
@@ -305,6 +317,35 @@ async function claimPending(conversation: Conversation, throughId: number) {
     .orderBy(asc(schema.messages.id));
 }
 
+/** Hasta cuánto después de que la central le escribió, lo que conteste el
+ *  restaurante se toma como respuesta a la central. */
+export const CENTRAL_TALKING_MS = 10 * 60_000;
+
+/** Lo último que le escribimos fue de la central, y hace poco: está hablando
+ *  con ella. Si después habló el bot (un resumen, una pregunta), le contesta al bot. */
+async function centralSpokeLast(conversationId: number, now = new Date()) {
+  const [last] = await db
+    .select({ role: schema.messages.role, createdAt: schema.messages.createdAt })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), inArray(schema.messages.role, ["bot", "agent"])))
+    .orderBy(desc(schema.messages.id))
+    .limit(1);
+  return last?.role === "agent" && now.getTime() - last.createdAt.getTime() <= CENTRAL_TALKING_MS;
+}
+
+function isReaction(message: IncomingMessage) {
+  return message.kind === "unsupported" && message.type === "reaction";
+}
+
+/** En SQL: un mensaje que no es una reacción. */
+function notReactionRow() {
+  return sql`coalesce(${schema.messages.incoming} ->> 'type', '') <> 'reaction'`;
+}
+
+function withoutReactions<R extends { incoming: schema.IncomingPayload | null }>(rows: R[]): R[] {
+  return rows.filter((r) => !(r.incoming?.kind === "unsupported" && r.incoming.type === "reaction"));
+}
+
 /** Lo que trae un pedido nuevo o lo cambia: una foto, un pin, una dirección o un «ya no va». */
 function bringsNews(rows: { text: string; incoming: schema.IncomingPayload | null }[]): boolean {
   return rows.some((r) => {
@@ -338,7 +379,7 @@ export async function resumePending(conversationId: number, { onlyNews = false }
       .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), gt(schema.messages.id, conversation.processedThroughMessageId ?? 0)));
     if (!bringsNews(waiting)) return;
   }
-  const pending = recentOnly(await claimPending(conversation, last));
+  const pending = recentOnly(withoutReactions(await claimPending(conversation, last)));
   const sender = { phone: conversation.phone, profileName: conversation.displayName };
   for (const turn of mergeTurns(pending, sender, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
@@ -346,4 +387,49 @@ export async function resumePending(conversationId: number, { onlyNews = false }
     const restaurant = await findRestaurantByPhone(conversation.phone);
     await handleRestaurant({ conversation: fresh, message: turn, restaurant });
   }
+}
+
+/** Lo que se le dice al restaurante cuando la central le devuelve el chat al
+ *  bot sin haberle escrito, y el pedido que se estaba armando se perdió al
+ *  pasar a la central. */
+export const RESUMED_TEXT = "Listo, ya puedo seguir con tu pedido 🙏 ¿Me lo envías de nuevo?";
+
+/**
+ * La central le devolvió el chat al bot (#43). Si no le escribió al
+ * restaurante, lo que él mandó después de pasar a la central es para el bot:
+ * un pedido (foto, dirección, pin o «ya no va») de los últimos
+ * `MAX_TURN_SPAN_MS` se atiende de una vez, en vez de perderse. Si no había
+ * nada que atender y el chat pasó a la central a mitad de un pedido, se le
+ * dice que ya puede seguir (10/12: la central lo devolvió en 30 segundos sin
+ * escribirle, y el restaurante tuvo que adivinar que debía reenviarlo). Si la
+ * central habló con él, no se hace nada: ya lo atendió.
+ */
+export async function resumeAfterCentral(conversationId: number, now = new Date()) {
+  const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
+  if (!conversation || conversation.botPaused) return;
+  const lastOf = async (role: "bot" | "agent") =>
+    (
+      await db
+        .select({ id: schema.messages.id, text: schema.messages.text })
+        .from(schema.messages)
+        .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, role)))
+        .orderBy(desc(schema.messages.id))
+        .limit(1)
+    )[0];
+  const [bot, agent] = await Promise.all([lastOf("bot"), lastOf("agent")]);
+  if (!bot || (agent && agent.id > bot.id)) return;
+
+  const after = await db
+    .select({ id: schema.messages.id, text: schema.messages.text, incoming: schema.messages.incoming, createdAt: schema.messages.createdAt })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "restaurant"), gt(schema.messages.id, bot.id)))
+    .orderBy(asc(schema.messages.id));
+  const last = after.at(-1);
+  if (last && now.getTime() - last.createdAt.getTime() <= MAX_TURN_SPAN_MS && bringsNews(after)) {
+    // Quedaron como atendidos mientras el bot callaba: se vuelven a abrir para este turno.
+    await db.update(schema.conversations).set({ processedThroughMessageId: after[0].id - 1 }).where(eq(schema.conversations.id, conversationId));
+    await resumePending(conversationId);
+    return;
+  }
+  if (bot.text === ESCALATION_MESSAGE) await say(conversationId, conversation.phone, RESUMED_TEXT);
 }

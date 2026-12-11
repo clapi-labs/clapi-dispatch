@@ -31,7 +31,8 @@ export type BotConfig = {
   /** Minutos sin tocar «Voy en camino» antes de recordárselo al motorizado. */
   seenReminderMinutes: number;
   /** Minutos sin tocar «Voy en camino» antes de marcar el viaje en rojo en el
-   *  tablero para que la central lo llame o le pase el pedido a otra moto. */
+   *  tablero y avisarle al celular de la central («¿Va en camino?»), para que
+   *  la llame o le pase el pedido a otra moto. */
   seenAlertMinutes: number;
   /** El recordatorio no sale antes de estos minutos previos a que la comida
    *  esté lista: la cola asigna aunque falte media hora. */
@@ -72,7 +73,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   notifyRestaurantOnAssign: false,
   pickupButtonAfterGoing: false,
   seenReminderMinutes: 3,
-  seenAlertMinutes: 6,
+  seenAlertMinutes: 5,
   readyLeadMinutes: 10,
   pickupLateMinutes: 10,
   deliveryAlertMinutes: 30,
