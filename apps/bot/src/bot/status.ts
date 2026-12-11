@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
-import { MAX_PICKUP_MIN, estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
+import { GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
@@ -78,8 +78,9 @@ const NO_COURIER_READY_MIN = 10;
 /** Las calles reales son más largas que la línea recta. */
 const ROAD_FACTOR = 1.4;
 
-/** Una posición más vieja que esto no sirve para estimar. */
-const FRESH_LOCATION_MS = 15 * 60_000;
+/** Una posición más vieja que esto no sirve para estimar: en movimiento la
+ *  moto reporta cada pocos segundos, así que es un GPS perdido (domain/gps.ts). */
+const FRESH_LOCATION_MS = GPS_LOST_NOTICE_MS;
 
 /** Horas pico en Cali (almuerzo y comida), hora de Colombia. */
 function isPeakHour(at: Date): boolean {
@@ -245,8 +246,12 @@ function onTheWayText(row: Row, where: string, courier: string, now = new Date()
   const { trip } = row;
   const phase = phaseOf(row);
   if (phase === "unread" || phase === "read" || phase === "going") {
-    const eta = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, courier: row.courier ?? null, now });
     const lead = phase === "going" ? `${courier} va en camino a recogerlo` : `${courier} ya tiene el pedido y va para allá`;
+    // Sin una posición reciente no se sabe dónde está: un tiempo inventado
+    // asusta o desmiente a la central (A-03, 10/12: «unos 20 minutos» con el
+    // GPS apagado desde hacía 40, y la moto ya iba llegando).
+    if (!courierAt(row, now)) return `🛵 ${trip.code}${where}: ${lead}.`;
+    const eta = estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, courier: row.courier ?? null, now });
     return `🛵 ${trip.code}${where}: ${lead}. Estará ahí en unos ${eta.minutes} minutos.`;
   }
   if (phase === "at_pickup") return `📍 ${trip.code}${where}: ${courier} ya está en el restaurante.`;

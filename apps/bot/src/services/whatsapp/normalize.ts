@@ -91,5 +91,14 @@ function normalizeOne(message: WaMessage, profileName: string | null): IncomingM
     return { ...base, kind: "unsupported", type: "document", file: { mediaId: d.id, mime: d.mime_type ?? null, filename: d.filename?.trim() || null, caption: d.caption?.trim() || null } };
   }
 
+  // Un ❤️ o un 👍 sobre un mensaje no es un mensaje: se guarda para el chat del
+  // portal, citando el mensaje al que reaccionó, y no se responde (#37). Sin
+  // emoji es que quitó la reacción: no hay nada que guardar.
+  if (message.type === "reaction" && "reaction" in message) {
+    const r = (message as { reaction?: { message_id?: string; emoji?: string } }).reaction;
+    if (!r?.emoji) return null;
+    return { ...base, replyTo: r.message_id ?? null, kind: "unsupported", type: "reaction", reaction: r.emoji };
+  }
+
   return { ...base, kind: "unsupported", type: message.type };
 }

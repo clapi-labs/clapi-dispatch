@@ -285,19 +285,22 @@ export async function takeOver(conversationId: number) {
  *  "Intervenir", para no cerrar por error un escalado ni una emergencia. Si
  *  quedó una consulta del bot sin responder, el chat vuelve a esperar esa
  *  respuesta (con su motivo y su panel) en vez de olvidar el pedido. */
-export async function resumeBot(conversationId: number, { onlyIfTakeover = false } = {}) {
+/** Devuelve si el chat quedó con el bot (con una consulta de dirección abierta sigue en pausa). */
+export async function resumeBot(conversationId: number, { onlyIfTakeover = false } = {}): Promise<boolean> {
   const open = await openQuery(conversationId);
   const patch = open
     ? { botPaused: true, escalationReason: open.query.razon ?? "Consulta de dirección: sigue pendiente. Respóndela en el panel.", failedAttempts: 0 }
     : { botPaused: false, escalationReason: null, draft: null, failedAttempts: 0 };
-  await db
+  const changed = await db
     .update(schema.conversations)
     .set(patch)
     .where(
       onlyIfTakeover
         ? and(eq(schema.conversations.id, conversationId), eq(schema.conversations.escalationReason, TAKEOVER_REASON))
         : eq(schema.conversations.id, conversationId),
-    );
+    )
+    .returning({ id: schema.conversations.id });
+  return !open && changed.length > 0;
 }
 
 /** Las entregas que el bot le preguntó a la central (ver `askAdvisor` y

@@ -95,6 +95,7 @@ import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
+import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
@@ -768,6 +769,19 @@ async function respond(ctx: Context) {
   // Un saludo suelto («hola», «buenas tardes»): no pide nada, así que no pasa
   // por el modelo, no suma intentos y no va a la central (#121).
   const onlyText = !!text.trim() && !imageIds.length && !pins.length && !buttons.length;
+  // La respuesta automática de su WhatsApp Business: contestarle arma un ida y
+  // vuelta de respuestas automáticas. Va antes del saludo: empieza con «¡Hola!».
+  if (onlyText && looksLikeAutoReply(text)) {
+    detachTurn();
+    return;
+  }
+  // Pide el número del domiciliario: no se da. Pasa a la central, que le lleva
+  // el recado; lo que esté armando se guarda para seguir después.
+  if (onlyText && asksCourierPhone(text)) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: courierPhoneReason(text), draft, failedAttempts: 0 });
+    await say(conversation.id, message.phone, COURIER_PHONE_TEXT);
+    return;
+  }
   if (onlyText && isBareGreeting(text)) {
     // Fuera de horario, salvo con pedidos en la calle: a esos se les sigue atendiendo.
     if (!open && !(await openTrips(conversation.id)).length) {

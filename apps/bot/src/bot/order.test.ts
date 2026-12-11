@@ -2329,9 +2329,20 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       const trip = await onTheWay(c, { seenAt: new Date() });
+      await db.update(schema.couriers).set({ lat: 3.43, lng: -76.53, locationUpdatedAt: new Date() }).where(eq(schema.couriers.name, "Jhon"));
       await c.say("ya viene en camino ?", understood([], { query: "estado" }));
       assert.match(c.reply, new RegExp(`^🛵 ${trip.code}: Jhon va en camino a recogerlo\\. Estará ahí en unos \\d+ minutos\\.$`));
       await assertNotEscalated(c);
+    });
+
+    it("sin GPS reciente de la moto no se inventa un tiempo (A-03, 10/12)", async () => {
+      await registered();
+      const c = chat();
+      const trip = await onTheWay(c, { seenAt: new Date() });
+      // La última posición es de hace 40 minutos.
+      await db.update(schema.couriers).set({ lat: 3.43, lng: -76.53, locationUpdatedAt: new Date(Date.now() - 40 * 60_000) }).where(eq(schema.couriers.name, "Jhon"));
+      await c.say("ya viene en camino ?", understood([], { query: "estado" }));
+      assert.equal(c.reply, `🛵 ${trip.code}: Jhon va en camino a recogerlo.`);
     });
 
     it("ya recogió: va camino al cliente; ya entregó: a qué hora", async () => {
@@ -2351,7 +2362,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       const trip = await onTheWay(c);
       await c.say("el domiciliario no viene por el pedido aun", understood([]));
-      assert.match(c.reply, new RegExp(`^🛵 ${trip.code}: Jhon ya tiene el pedido y va para allá\\. Estará ahí en unos \\d+ minutos\\. Ya le aviso a la central para que lo llame y te confirmamos 🙏$`));
+      assert.equal(c.reply, `🛵 ${trip.code}: Jhon ya tiene el pedido y va para allá. Ya le aviso a la central para que lo llame y te confirmamos 🙏`);
       await assertEscalated(c, `Reclama demora: el domiciliario del ${trip.code} no ha llegado. Llámalo y confírmale al restaurante.`, "cleared");
     });
 
@@ -2961,6 +2972,26 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       const r = await c.say("domi a la calle 10 # 5-20 para un bot de cumpleaños", understood([complete()]));
       for (const t of raw(r.sent)) assert.ok(!t.includes("Clapi Solutions"), t);
+    });
+  });
+
+  describe("lo que no es un pedido y tiene su respuesta (piloto, 10/12)", () => {
+    it("la respuesta automática del WhatsApp del restaurante no se responde", async () => {
+      await registered();
+      const c = chat();
+      const before = outbox.length;
+      await c.raw((head) => ({ ...head, kind: "text", text: "¡Hola! 😊\n\nGracias por comunicarte con las delicias de Isa.\n\nEn este momento no estamos disponibles." }));
+      assert.equal(outbox.length, before);
+      await assertNotEscalated(c);
+    });
+
+    it("pide el número del domiciliario: no se da, pasa a la central y lo armado se guarda", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([delivery({ direccionEntrega: "Calle 13A # 100-35" })]));
+      await c.raw((head) => ({ ...head, kind: "text", text: "ME REGALAN EL NUMERO DE ALEJA PORFA" }));
+      assert.equal(c.reply, "Por seguridad no compartimos el número del domiciliario 🙏 Dime qué le quieres decir y la central se lo hace llegar ya mismo.");
+      await assertEscalated(c, /^Pide el número del domiciliario \(«ME REGALAN EL NUMERO DE ALEJA PORFA»\)/, "kept");
     });
   });
 

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 
+import { eq } from "drizzle-orm";
+
 /**
  * Las alertas al celular contra un Postgres de verdad: qué avisa `runPushAlerts`
  * y qué no. Mismas reglas que `trip-lifecycle.integration.test.ts`: solo corren
@@ -108,11 +110,27 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual(await run(), []);
     });
 
-    it("una moto que no confirma «Voy en camino» (seenAlertMinutes)", async () => {
+    it("una moto que todavía está dentro de los minutos para decir que va (seenAlertMinutes)", async () => {
       const c = await courier();
-      // Asignada hace 8 min (más que seenAlertMinutes = 6) pero aún dentro de pickupLateMinutes (10).
-      await trip(c, { assignedAt: ago(8), readAt: ago(7) }, "assigned");
+      await trip(c, { assignedAt: ago(4) }, "assigned");
       assert.deepEqual(await run(), []);
+    });
+
+    it("una moto que no ha dicho que va pero tiene otra parada antes de esta recogida", async () => {
+      const c = await courier();
+      const first = await trip(c, { assignedAt: ago(9), seenAt: ago(8) });
+      const second = await trip(c, { assignedAt: ago(7) });
+      await client.db.insert(schema.courierRoutes).values({
+        courierId: c.id,
+        stops: [
+          { tipo: "R", pedido: first.id },
+          { tipo: "R", pedido: second.id },
+          { tipo: "C", pedido: first.id },
+          { tipo: "C", pedido: second.id },
+        ],
+      });
+      const alerts = await run();
+      assert.ok(!alerts.some((a) => /¿Va en camino\?/.test(a.title)), JSON.stringify(alerts));
     });
 
     it("una moto que salió del punto de entrega sin marcar entrega (leftDeliveryAt)", async () => {
@@ -206,6 +224,46 @@ describe("alertas al celular (Postgres)", { skip }, () => {
   });
 
   describe("🟠 naranja: requiere atención", () => {
+    it("una moto conectada que lleva un pedido y no manda ubicación hace 5 minutos (#36)", async () => {
+      const c = await courier("busy");
+      await client.db.update(schema.couriers).set({ lat: 3.4, lng: -76.5, locationUpdatedAt: ago(7) }).where(eq(schema.couriers.id, c.id));
+      const t = await trip(c, { assignedAt: ago(9), seenAt: ago(8), pickedUpAt: ago(2) });
+      const alerts = await push.runPushAlerts();
+      const gps = alerts.filter((a) => a.tag === `gps-${c.id}`);
+      assert.equal(gps.length, 1, JSON.stringify(alerts));
+      assert.equal(gps[0].title, `⚠️ Sin GPS · ${c.name}`);
+      assert.match(gps[0].body, new RegExp(`^Lleva el ${t.code} y no manda ubicación desde las \\d{2}:\\d{2}\\. Ya le escribimos para que prenda Traccar`));
+      assert.deepEqual((await run()).filter((a) => a.tag === `gps-${c.id}`), [], "suena una sola vez");
+    });
+
+    it("sin pedidos, o con la ubicación al día, no suena el GPS", async () => {
+      const idle = await courier("available");
+      await client.db.update(schema.couriers).set({ lat: 3.4, lng: -76.5, locationUpdatedAt: ago(7) }).where(eq(schema.couriers.id, idle.id));
+      const live = await courier("busy");
+      await client.db.update(schema.couriers).set({ lat: 3.4, lng: -76.5, locationUpdatedAt: ago(0) }).where(eq(schema.couriers.id, live.id));
+      await trip(live, { assignedAt: ago(9), seenAt: ago(8), pickedUpAt: ago(2) });
+      assert.deepEqual((await run()).filter((a) => a.tag.startsWith("gps-")), []);
+    });
+
+    it("la moto no ha dicho que va a los 5 minutos: no sabemos si ya salió (#47, A-03)", async () => {
+      const c = await courier();
+      const t = await trip(c, { assignedAt: ago(6) });
+      const alerts = await push.runPushAlerts();
+      assert.equal(alerts.length, 1);
+      assert.equal(alerts[0].severity, "attention");
+      assert.match(alerts[0].title, /¿Va en camino\? · T\d+/);
+      assert.match(alerts[0].body, new RegExp(`No sabemos si ${c.name} ya va por el ${t.code} \\(Donde Lucho\\): hace 6 min no lee el pedido ni responde\\. Llámalo o pásaselo a otra moto\\.`));
+      assert.equal(alerts[0].url, `/viajes#pedido=${t.id}`);
+      assert.deepEqual(await run(), [], "suena una sola vez");
+    });
+
+    it("la moto leyó el pedido pero no ha dicho que va", async () => {
+      const c = await courier();
+      await trip(c, { assignedAt: ago(6), readAt: ago(5) });
+      const [alert] = await push.runPushAlerts();
+      assert.match(alert.body, /leyó el pedido hace 6 min y no responde/);
+    });
+
     it("el chat de un restaurante que pide ayuda es naranja", async () => {
       await chat("573001112233", { reason: "El restaurante dio datos confusos o pidió hablar con una persona." });
       const alerts = await run();
