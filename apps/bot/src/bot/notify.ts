@@ -149,11 +149,18 @@ function formatPhone(phone: string) {
 /** El cobro es entre el restaurante, el cliente y el motorizado: la agencia
  *  no lo exige ni lo liquida. Si el restaurante lo dijo, va informativo. */
 function moneyLine(trip: Trip) {
-  if (trip.paymentMethod === "transferencia") return "Ya está pagado, no cobres.";
+  if (trip.paymentMethod === "transferencia") return "Ya está pagado: al cliente no le cobres.";
   const value = trip.valueToCollect ? ` ${cop(trip.valueToCollect)}` : "";
   if (trip.paymentMethod === "efectivo") return `Cobra en efectivo${value}.`;
   if (trip.paymentMethod === "datafono") return `💳 El cliente paga con tarjeta${value ? `:${value}` : ""}.`;
   return value ? `Valor del pedido:${value}.` : null;
+}
+
+/** Lo que cobra él por el domicilio: el precio que aceptó el restaurante, que
+ *  es quien se lo paga (docs/INTERVENCION-MANUAL.md, «Ajustes en las cuentas»).
+ *  Va aparte del cobro al cliente para que no los confunda. */
+function feeLine(trip: Trip) {
+  return trip.deliveryFee > 0 ? `💵 *Tu domicilio:* ${cop(trip.deliveryFee)}, te lo paga el restaurante.` : null;
 }
 
 /** Una idea por párrafo, separados por una línea en blanco, para leerlo rápido
@@ -189,6 +196,7 @@ export function pickupTicket(
     returnFirst,
     trip.readyAt && trip.readyAt.getTime() > Date.now() ? `*Está listo a las:* ${hour(trip.readyAt)}` : null,
     trip.deliveryZone && `*Va para:* ${trip.deliveryZone}`,
+    feeLine(trip),
     moneyLine(trip),
     trip.paymentMethod === "datafono" && "*Pide el datáfono en el restaurante.*",
     trip.notes && `*Indicaciones:* ${trip.notes}`,
@@ -269,6 +277,7 @@ export function errandTicket(trip: Trip, courierName?: string | null) {
     `*Para:* ${trip.originRestaurantName}`,
     `*Lo que pidió:* ${said}`,
     `*Llévalo a:* ${place}`,
+    feeLine(trip),
     `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, trip.deliveryAddress)}`,
     "Cuando lo entregues en el restaurante, toca «Entregado».",
   ]);
