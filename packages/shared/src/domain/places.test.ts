@@ -49,6 +49,16 @@ describe("onlyOneOf", () => {
     assert.deepEqual(onlyOneOf("solo el primero porfa", entregas), [2]);
   });
 
+  it("«solo este domicilio», «solo el último»: se queda el último que llegó (Succulentas, 10/12)", () => {
+    for (const t of ["no, solo este domicilio", "solo este", "Solo es este pedido", "solo el último", "solo el nuevo"]) assert.deepEqual(onlyOneOf(t, entregas), [1], t);
+  });
+
+  it("«la 2», «el primero» solos: de la lista numerada", () => {
+    assert.deepEqual(onlyOneOf("la 2", entregas), [1]);
+    assert.deepEqual(onlyOneOf("El primero", entregas), [2]);
+    assert.deepEqual(onlyOneOf("la 3", entregas), []);
+  });
+
   it("sin decir cuál, con una sola entrega o sin «solo», no quita nada", () => {
     assert.deepEqual(onlyOneOf("solo eso, gracias", entregas), []);
     assert.deepEqual(onlyOneOf("el de la comuna 16 es para Ramiro", entregas), []);
