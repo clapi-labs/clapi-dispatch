@@ -697,6 +697,41 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(draft?.entregas[0].direccionEntrega, "Pance");
     });
 
+    it("el ticket de otro cliente después de cotizar, con «Listo»: es otro pedido aunque el modelo lo lea como confirmar (Delicias, 10/12)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Cra 83b 2#48a-12 Caney casa\n\nQue vale?", understood([delivery({ direccionEntrega: "Cra 83B # 2-48A-12, Caney" })], { intent: "cotizar" }));
+      // El modelo repite la cotizada (sin datos nuevos) y suma la del ticket.
+      await c.photo(
+        "Listo",
+        understood([delivery({ direccionEntrega: "Cra 83B # 2-48A-12, Caney" }), complete({ direccionEntrega: "Cra 69 # 13E-15, La Hacienda", listoEnMinutos: 0 })], { intent: "pedir", confirms: true }),
+      );
+      const draft = await c.draft();
+      assert.deepEqual(draft?.entregas.map((d) => d.direccionEntrega), ["Cra 69 # 13E-15, La Hacienda"]);
+      assert.doesNotMatch(c.reply, /2 domicilios/);
+      assert.equal((await allTrips()).length, 0, "lo nuevo se muestra antes de pedir la moto");
+    });
+
+    it("los datos de otro cliente después de cotizar: la cotización no queda pegada aunque el modelo la repita (Succulentas, 10/12)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Cra 101 #13-58\nque vale?", understood([delivery({ direccionEntrega: "Cra 101 # 13-58" })], { intent: "cotizar" }));
+      await c.say(
+        "Calle 33 # 94-100 Apt 216-4 Nova club\n315 2708334\nGiovanny Castillo\nesta pago\nen 10",
+        understood([delivery({ direccionEntrega: "Cra 101 #13-58" }), complete({ direccionEntrega: "Calle 33 # 94-100, Nova club", nombreCliente: "Giovanny Castillo", telefonoCliente: "3152708334" })], { intent: "pedir", confirms: true }),
+      );
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), ["Calle 33 # 94-100, Nova club"]);
+      assert.doesNotMatch(c.reply, /2 domicilios/);
+    });
+
+    it("«dale» con los datos de la dirección cotizada sigue siendo ese pedido", async () => {
+      await registered();
+      const c = chat();
+      await c.say("¿cuánto a Farallones?", understood([delivery({ direccionEntrega: "Clínica Farallones" })], { intent: "cotizar" }));
+      await c.say("dale, Marta 3001234567 en 10", understood([complete({ direccionEntrega: "Clínica Farallones" })], { intent: "pedir", confirms: true }));
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), ["Clínica Farallones"]);
+    });
+
     it("preguntar si llegan a un barrio (cobertura) también es solo cotizar", async () => {
       await registered();
       const c = chat();
@@ -1303,6 +1338,22 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       await c.photo("Ya está listo", understood([complete({ listoEnMinutos: 0 })]));
       assert.equal((await c.draft())!.entregas[0].listoEnMinutos, 0);
+    });
+
+    it("«Listo» con un ticket de DiDi: la comida ya está lista, no la «Entrega estimada» (A-10 y A-34, 10/12)", async () => {
+      await registered();
+      const c = chat();
+      // El modelo leyó «Entrega estimada 8:12 pm» como el tiempo listo.
+      await c.photo("Listo", understood([complete({ listoEnMinutos: 35 })]));
+      assert.equal((await c.draft())!.entregas[0].listoEnMinutos, 0);
+      assert.doesNotMatch(c.reply, /35 min/);
+    });
+
+    it("«Lista en 5 minutos» junto al ticket: vale el 5, no lo que leyó el modelo", async () => {
+      await registered();
+      const c = chat();
+      await c.photo("Lista en 5 minutos", understood([complete({ listoEnMinutos: 37 })]));
+      assert.equal((await c.draft())!.entregas[0].listoEnMinutos, 5);
     });
   });
 
@@ -2910,6 +2961,40 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       const r = await c.say("domi a la calle 10 # 5-20 para un bot de cumpleaños", understood([complete()]));
       for (const t of raw(r.sent)) assert.ok(!t.includes("Clapi Solutions"), t);
+    });
+  });
+
+  describe("quedarse con uno o desistir, como lo dicen (piloto, 10/12)", () => {
+    it("«no, solo este domicilio» con dos armados: se queda el último, aunque el modelo quite ese", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedidos", understood([complete({ direccionEntrega: "Cra 101 # 13-58" }), complete({ direccionEntrega: "Calle 33 # 94-100" })]));
+      await c.say("no, solo este domicilio", understood([complete({ direccionEntrega: "Cra 101 # 13-58" }), complete({ direccionEntrega: "Calle 33 # 94-100" })], { quitar: [2] }));
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), ["Calle 33 # 94-100"]);
+    });
+
+    it("«Olvidar pedido» con un pedido a medio armar: lo borra", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([delivery({ direccionEntrega: "Cra 81 # 45-41" })]));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Olvidar pedido" }));
+      assert.equal(c.reply, "Listo, no pido nada 👍 Cuando necesites un domi, aquí estoy.");
+      assert.equal(await c.draft(), null);
+    });
+
+    it("«Ya no quiero ese pedido» justo después de pasar a la central: no es cancelar los que están en la calle", async () => {
+      await registered();
+      const c = chat();
+      const trip = await placeOrder(c);
+      await c.say("??", understood([], { confused: true }));
+      assert.equal(c.reply, ESCALATION_MESSAGE);
+      // La central se lo devuelve al bot.
+      await db.update(schema.conversations).set({ botPaused: false, escalationReason: null }).where(eq(schema.conversations.phone, c.phone));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Ya no quiero ese pedido" }));
+      assert.equal(c.reply, "Listo 👍 Cuando necesites un domi, aquí estoy.");
+      await assertNotEscalated(c);
+      const [after] = (await allTrips()).filter((t) => t.id === trip.id);
+      assert.notEqual(after.status, "cancelled");
     });
   });
 });
