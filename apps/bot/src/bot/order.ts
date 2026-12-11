@@ -173,7 +173,8 @@ function orderDataList(config: BotConfig, restaurant: Restaurant | null): string
       ? "El nombre y el teléfono del cliente"
       : wants("nombreCliente")
         ? "El nombre del cliente"
-        : wants("telefonoCliente") && "El teléfono del cliente",
+        : // Sin exigir el nombre se pide igual, si lo tiene: le sirve al domiciliario.
+          wants("telefonoCliente") && "El teléfono del cliente (y su nombre, si lo tienes)",
     wants("valorACobrar") && "Cuánto se le cobra al cliente",
     wants("metodoPago") && "Cómo paga el cliente",
     wants("listoEnMinutos") && "En cuánto tiempo está listo",
