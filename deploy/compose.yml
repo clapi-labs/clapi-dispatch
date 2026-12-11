@@ -130,7 +130,7 @@ services:
       PRIVACY_OWNER_ADDRESS: ${PRIVACY_OWNER_ADDRESS:-}
       PRIVACY_OWNER_EMAIL: ${PRIVACY_OWNER_EMAIL:-}
       PRIVACY_OWNER_PHONE: ${PRIVACY_OWNER_PHONE:-}
-      # Km por calle para la vista previa de Tarifas y «Probar un punto».
+      # Km por calle para la vista previa de Tarifas y «Probar un punto», y la ruta de cada moto en el mapa de Viajes.
       OSRM_URL: http://osrm:5000
       # Las fotos de los chats, solo lectura: las escribe y las limpia el bot.
       MEDIA_DIR: /data/media
@@ -170,7 +170,8 @@ services:
     mem_limit: 128m
 
   # Distancias por calle con el mapa de Cali (apps/osrm). Sin puertos: solo lo
-  # alcanzan el bot y el engine. Si se cae, cotizan y asignan en línea recta × 1,3.
+  # alcanzan el bot, el portal y el engine. Si se cae, cotizan y asignan en línea
+  # recta × 1,3, y el mapa de Viajes dibuja las rutas en línea recta.
   osrm:
     image: ${REGISTRY}/dispatch-osrm:${IMAGE_TAG:?}
     restart: unless-stopped

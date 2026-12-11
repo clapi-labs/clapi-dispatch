@@ -3,11 +3,13 @@ import { randomBytes } from "node:crypto";
 import { and, desc, eq, gte, isNotNull, isNull, like, ne, sql } from "drizzle-orm";
 
 import {
+  courierRoute,
   courierRoutesFor,
   db,
   listControls,
   openReturnDebtCounts,
   openTripCondition,
+  osrmRouter,
   owedWeeks,
   releaseControlOf,
   returnUnpickedTrips,
@@ -102,6 +104,42 @@ export async function listCouriers(): Promise<
 
 /** Una parada de la ruta, como la ve Flota. `B`: un regreso al restaurante. */
 export type RouteStopView = { kind: "R" | "C" | "W" | "V" | "B"; text: string };
+
+/** Una parada en el mapa: en un restaurante (recoger, devolver, regresar) o
+ *  donde el cliente (entregar, esperarlo). `point` nulo: no se sabe dónde
+ *  queda; va en la lista pero no en el dibujo. */
+export type MapRouteStop = RouteStopView & { at: "restaurant" | "customer"; point: { lat: number; lng: number } | null };
+
+/**
+ * Lo que muestra el mapa de Viajes al tocar una moto: su foto y su ruta en el
+ * orden en que le llega por WhatsApp (`courierRoute`, el mismo de
+ * `courierRouteText`), con el trazado por calle desde donde está hasta la
+ * última parada. El trazado sale del OSRM propio; si no responde, líneas
+ * rectas. Nunca Google. `null` si la moto no existe.
+ */
+export async function courierMapRoute(courierId: number): Promise<{
+  photo: string | null;
+  stops: MapRouteStop[];
+  path: [number, number][];
+  source: "calle" | "linea_recta";
+} | null> {
+  const [[courier], stops] = await Promise.all([
+    db
+      .select({ photo: schema.couriers.photo, lat: schema.couriers.lat, lng: schema.couriers.lng })
+      .from(schema.couriers)
+      .where(eq(schema.couriers.id, courierId))
+      .limit(1),
+    courierRoute(courierId),
+  ]);
+  if (!courier) return null;
+  const view = stops.map(
+    (s): MapRouteStop => ({ kind: s.tipo, text: routeLineText(s.line), at: s.tipo === "C" || s.tipo === "W" ? "customer" : "restaurant", point: s.point }),
+  );
+  const here = courier.lat != null && courier.lng != null ? [{ lat: courier.lat, lng: courier.lng }] : [];
+  const points = [...here, ...view.flatMap((s) => (s.point ? [s.point] : []))];
+  const { points: path, source } = await osrmRouter().path(points);
+  return { photo: courier.photo, stops: view, path: points.length < 2 ? [] : path, source };
+}
 
 /** Las filas con el mismo número: los últimos 10 dígitos, como `findCourier` en el bot. */
 const samePhone = (column: typeof schema.couriers.phone | typeof schema.conversations.phone, phone: string) =>

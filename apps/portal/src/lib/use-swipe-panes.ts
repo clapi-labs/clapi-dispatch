@@ -11,11 +11,15 @@ import { useEffect, useRef } from "react";
  *
  * En escritorio el contenedor deja de hacer scroll (todas las columnas se
  * ven) y esto no hace nada.
+ *
+ * `visible`: oculto (`display: none`), el navegador olvida dónde iba el
+ * carrusel; al volver a verse salta, sin animación, al panel elegido.
  */
 export function useSwipePanes<K extends string>(
   keys: readonly K[],
   active: K,
   onChange: (key: K) => void,
+  visible = true,
 ) {
   const ref = useRef<HTMLDivElement>(null);
   const current = useRef(active);
@@ -25,13 +29,16 @@ export function useSwipePanes<K extends string>(
     change.current = onChange;
   });
 
+  const wasVisible = useRef(visible);
   useEffect(() => {
     const el = ref.current;
-    if (!el || el.scrollWidth <= el.clientWidth) return;
+    const revealed = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (!visible || !el || el.scrollWidth <= el.clientWidth) return;
     const left = keys.indexOf(active) * el.clientWidth;
     if (Math.abs(el.scrollLeft - left) < 2) return;
-    el.scrollTo({ left, behavior: "smooth" });
-  }, [active, keys]);
+    el.scrollTo({ left, behavior: revealed ? "instant" : "smooth" });
+  }, [active, keys, visible]);
 
   useEffect(() => {
     const el = ref.current;

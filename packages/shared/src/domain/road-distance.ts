@@ -30,7 +30,15 @@ export const ROAD_RETRY_AFTER_MS = 30_000;
  *  daría no sirve y se usa el respaldo. */
 export const MAX_SNAP_METERS = 500;
 
+/** El trazado completo pesa más que una distancia: se le da un poco más de
+ *  tiempo. Lo pide solo el mapa de Viajes, al tocar una moto. */
+export const PATH_TIMEOUT_MS = 1500;
+
 export type RoadSource = "google" | "calle" | "linea_recta";
+
+/** Una ruta para dibujar: `[lat, lng]` en orden. `calle`: la trazó OSRM;
+ *  `linea_recta`: rectas entre las paradas (OSRM no respondió o no tiene ruta). */
+export type RoadPath = { points: [number, number][]; source: "calle" | "linea_recta" };
 
 export type RoadDistance = {
   /** Kilómetros, con un decimal. 0 si `routable` es false. */
@@ -107,7 +115,51 @@ export function createRoadRouter(options: RoadRouterOptions) {
     return meters / 1000;
   }
 
+  /** El trazado por calle que pasa por esos puntos, en orden: `[lat, lng]`. */
+  async function trace(points: GeoPoint[]): Promise<[number, number][]> {
+    const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
+    const response = await doFetch(`${base}/route/v1/driving/${coords}?overview=full&geometries=geojson&alternatives=false&steps=false`, {
+      signal: AbortSignal.timeout(PATH_TIMEOUT_MS),
+    });
+    const body = (await response.json().catch(() => null)) as (OsrmRoute & { routes?: { geometry?: { coordinates?: unknown } }[] }) | null;
+    const detail = `HTTP ${response.status} ${body?.code ?? ""} ${body?.message ?? ""}`.trim();
+    if (response.status === 400 && body?.code) throw new UnusableRoute(detail);
+    if (!response.ok || body?.code !== "Ok") throw new Error(detail);
+    const coordinates = body.routes?.[0]?.geometry?.coordinates;
+    if (!Array.isArray(coordinates) || coordinates.length < 2) throw new Error("respuesta sin trazado");
+    const snap = Math.max(...(body.waypoints ?? []).map((w) => w.distance ?? 0), 0);
+    if (snap > MAX_SNAP_METERS) throw new UnusableRoute(`un punto queda a ${Math.round(snap)} m de la calle más cercana del mapa`);
+    return coordinates.map((c) => {
+      const [lng, lat] = c as [number, number];
+      return [lat, lng];
+    });
+  }
+
   return {
+    /**
+     * Por dónde va una ruta con varias paradas, para dibujarla en el mapa. Si
+     * OSRM no responde, o no tiene ruta para esos puntos, son líneas rectas
+     * entre las paradas (`source: "linea_recta"`): el mapa nunca se queda sin
+     * ruta. Nunca llama a Google.
+     */
+    async path(points: GeoPoint[]): Promise<RoadPath> {
+      const straight: RoadPath = { points: points.map((p) => [p.lat, p.lng]), source: "linea_recta" };
+      if (points.length < 2 || !base || now() < downUntil) return straight;
+      try {
+        const traced = await trace(points);
+        if (down) log("[calles] OSRM volvió a responder: se cotiza otra vez por calle.");
+        down = false;
+        return { points: traced, source: "calle" };
+      } catch (error) {
+        if (error instanceof UnusableRoute) return straight;
+        const reason = error instanceof Error ? (error.name === "TimeoutError" ? `no respondió en ${PATH_TIMEOUT_MS} ms` : error.message) : String(error);
+        if (!down) log(`[calles] OSRM falló (${reason}): se usa línea recta × ${ROUTE_FACTOR} y se reintenta en ${retryAfterMs / 1000} s.`);
+        down = true;
+        downUntil = now() + retryAfterMs;
+        return straight;
+      }
+    },
+
     /** Kilómetros por calle de `from` a `to`. Si OSRM no responde, devuelve
      *  la línea recta × 1,3 (`routable: true`). Si OSRM dice que no hay ruta
      *  o que el punto está fuera del mapa, `routable: false`: no se cotiza. */
@@ -134,4 +186,8 @@ export function createRoadRouter(options: RoadRouterOptions) {
   };
 }
 
-export type RoadRouter = ReturnType<typeof createRoadRouter>;
+/** Lo que mide distancias para cotizar: el OSRM propio o el de la cotización en vivo (Google → OSRM). */
+export type RoadRouter = { distance(from: GeoPoint, to: GeoPoint): Promise<RoadDistance> };
+
+/** El OSRM propio: además de medir, traza la ruta para el mapa. */
+export type OsrmRouter = ReturnType<typeof createRoadRouter>;

@@ -130,6 +130,27 @@ describe("viajes del portal (Postgres)", { skip: integrationSkip }, () => {
       }
     });
 
+    it("con ?motos=1 (el mapa abierto) trae también las motos en turno con posición, y hacia dónde va cada una", async () => {
+      const pickup = { lat: 3.45, lng: -76.53 };
+      const busy = await createCourier({ status: "available", lat: 3.44, lng: -76.52, locationUpdatedAt: new Date() });
+      const trip = await assignedTrip(busy.id, { pickupLocation: pickup, deliveryLocation: { lat: 3.46, lng: -76.54 } });
+      const free = await createCourier({ status: "available", lat: 3.43, lng: -76.51, locationUpdatedAt: new Date() });
+      await createCourier({ status: "offline", lat: 3.42, lng: -76.5, locationUpdatedAt: new Date() });
+      await createCourier({ status: "available" });
+      const body = (await (await trips.GET(request("GET", "/api/trips?motos=1"))).json()) as {
+        trips: { id: number }[];
+        couriers: { id: number; status: string; next: { lat: number; lng: number } | null; photo?: unknown }[];
+      };
+      assert.deepEqual(body.trips.map((t) => t.id), [trip.id]);
+      const byId = new Map(body.couriers.map((c) => [c.id, c]));
+      assert.deepEqual([...byId.keys()].sort(), [busy.id, free.id].sort(), "solo en turno y con posición");
+      assert.deepEqual(byId.get(busy.id)!.next, pickup, "va a recoger");
+      assert.equal(byId.get(free.id)!.next, null);
+      assert.equal(byId.get(busy.id)!.photo, undefined, "la foto se pide al tocarla");
+      // Sin el parámetro, la lista de siempre.
+      assert.ok(Array.isArray(await (await trips.GET(request("GET", "/api/trips"))).json()));
+    });
+
     describe("distancia del domicilio", () => {
       const near = { lat: 3.45, lng: -76.53 };
       const far = { lat: 3.46, lng: -76.53 };

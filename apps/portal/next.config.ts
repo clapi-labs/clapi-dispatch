@@ -9,7 +9,8 @@ import type { NextConfig } from "next";
  *
  * - script-src: 'unsafe-inline' porque Next mete sus propios scripts en la
  *   página; quitarlo exige nonces y que todas las páginas sean dinámicas.
- *   Leaflet (simulador, Flota y mapa de zonas) solo esa versión exacta, con SRI.
+ *   Leaflet (mapa de Viajes, Direcciones, simulador y mapa de zonas) solo esa
+ *   versión exacta, con SRI.
  *   En desarrollo, Next necesita 'unsafe-eval' para recargar en caliente.
  * - style-src 'unsafe-inline': atributos style de React y del mapa. Google
  *   Fonts: la tipografía de los mapas de zonas (public/zonas/mapa.html).
