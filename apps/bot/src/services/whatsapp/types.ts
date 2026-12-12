@@ -65,7 +65,7 @@ export type WaContactsMessage = {
   from: string;
   timestamp: string;
   type: "contacts";
-  contacts: { name?: { formatted_name?: string; first_name?: string; last_name?: string }; phones?: { phone?: string; wa_id?: string }[] }[];
+  contacts: { name?: { formatted_name?: string; first_name?: string; last_name?: string }; phones?: { phone?: string; wa_id?: string }[]; origin?: string }[];
 };
 
 export type WaOtherMessage = {
@@ -78,9 +78,12 @@ export type WaOtherMessage = {
 /** Cuando el restaurante responde citando un mensaje, llega `context.id`. */
 export type WaMessage = (WaTextMessage | WaInteractiveMessage | WaLocationMessage | WaImageMessage | WaAudioMessage | WaDocumentMessage | WaContactsMessage | WaOtherMessage) & {
   context?: { id?: string; from?: string };
+  /** El ID de usuario de WhatsApp (BSUID). Siempre viene; `from` (el teléfono)
+   *  falta cuando la persona tiene nombre de usuario y Meta no lo comparte. */
+  from_user_id?: string;
 };
 
-export type WaContact = { wa_id: string; profile?: { name?: string } };
+export type WaContact = { wa_id?: string; user_id?: string; profile?: { name?: string; username?: string } };
 
 export type WaStatus = {
   id: string;
@@ -122,6 +125,9 @@ export type IncomingMessage = {
   timestamp: Date;
   /** El wamid del mensaje que citó, si respondió a uno. */
   replyTo?: string | null;
+  /** El ID de usuario de WhatsApp (BSUID), si Meta lo mandó. `phone` es el
+   *  teléfono, o este mismo ID si Meta no compartió el teléfono. */
+  userId?: string | null;
   /** El wamid de cada mensaje del turno, si son varios. */
   turnMessageIds?: string[];
 } & (
@@ -149,7 +155,7 @@ export type IncomingMessage = {
   /** Algo que el bot no lee. Un audio o un documento traen `file`: se guarda
    *  para que la central lo escuche o lo descargue en el chat. Una reacción
    *  (`type: "reaction"`) trae su emoji y cita el mensaje al que reaccionó. */
-  | { kind: "unsupported"; type: string; file?: IncomingFile; reaction?: string }
+  | { kind: "unsupported"; type: string; file?: IncomingFile; reaction?: string; sharedPhone?: string }
 );
 
 export type IncomingFile = { mediaId: string; mime: string | null; filename: string | null; caption: string | null };

@@ -100,6 +100,8 @@ export type DeliveryDraft = DeliveryFields & {
   /** Se ubicó por un nombre, sin vía ni placa (un conjunto, una clínica): si
    *  cae fuera de zona no se rechaza, lo revisa la central. */
   ubicadaPorNombre?: boolean;
+  /** Google la ubicó con otra placa de la escrita: fuera de zona, la revisa la central. */
+  placaDistinta?: boolean;
   /** El lugar que Google eligió para ese nombre («Conjunto Residencial Santa
    *  Clara, Cra 9 #8-76»): se le muestra al restaurante para que confirme. */
   lugarEnMapa?: string | null;
@@ -658,8 +660,7 @@ function mergeDelivery(known: DeliveryDraft, incoming: DeliveryFields): Delivery
   const corrected = (k: DoubtfulField) => incoming[k] != null && incoming[k] !== known[k];
   const doubts = new Set<DoubtfulField>([...(known.dudas ?? []).filter((k) => !corrected(k)), ...(incoming.dudas ?? [])]);
   merged.dudas = doubts.size ? [...doubts] : null;
-  const notes = [known.notas, incoming.notas].filter((n): n is string => !!n?.trim());
-  merged.notas = notes.length ? [...new Set(notes)].join(" · ") : null;
+  merged.notas = joinNotes(known.notas, incoming.notas);
   return merged;
 }
 
@@ -716,6 +717,22 @@ function doorAsDetail(fields: DeliveryFields): DeliveryFields {
   return door && note === door ? { ...moved, notas: null } : moved;
 }
 
+/** Las notas juntas, parte por parte y sin repetir: el modelo devuelve la nota
+ *  ya guardada más lo nuevo, y salía «Avisar en portería · Efectivo 50.000 ·
+ *  Avisar en portería · Efectivo 50.000 · …» (A-12, 10/12). */
+function joinNotes(...notes: (string | null | undefined)[]): string | null {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const part of notes.flatMap((n) => (n ?? "").split(" · "))) {
+    const text = part.trim();
+    const key = normalizeName(text);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    parts.push(text);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** Una dirección dice lo mismo que la otra: todas sus palabras están en ella
  *  (otro orden, sin la ciudad o el código postal). */
 function sameWords(known: string | null, incoming: string | null) {
@@ -754,10 +771,15 @@ function sameDelivery(known: DeliveryDraft, extra: DeliveryFields) {
 export const PIN_ADDRESS = "Ubicación enviada por WhatsApp";
 
 export function deliveryLabel(delivery: Pick<DeliveryDraft, "barrio" | "direccionEntrega">): string {
+  const written = delivery.direccionEntrega?.split(",")[0]?.trim() || null;
+  // Nombró un lugar, sin número («Ciudad Pacífica», «Unicentro»): se le contesta
+  // con ese nombre, no con el barrio que devuelve el mapa (10/12: preguntó por
+  // Ciudad Pacífica y el bot dijo «Hasta Villa Fatima…»).
+  if (written && delivery.direccionEntrega !== PIN_ADDRESS && !/\d/.test(written)) return written;
   const barrio = delivery.barrio && !/^comuna\s*\d+$/i.test(delivery.barrio.trim()) ? delivery.barrio : null;
   // «hasta Ubicación enviada por WhatsApp no manejamos domicilio» no se entendía.
   if (!barrio && delivery.direccionEntrega === PIN_ADDRESS) return "la ubicación que enviaste";
-  return barrio ?? delivery.direccionEntrega?.split(",")[0] ?? "la entrega";
+  return barrio ?? written ?? "la entrega";
 }
 
 /** Los nombres con que el restaurante puede referirse a una entrega: el que

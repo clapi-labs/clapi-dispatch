@@ -93,7 +93,7 @@ Tres botones (WhatsApp permite máximo 3, con títulos de 20 caracteres):
 
 El servicio **termina al marcar la entrega**: ya no se decide aquí si vuelve y no existe el estado «Volviendo». Si tiene que volver al restaurante, eso es un pendiente aparte, que no lo deja ocupado.
 
-Portería va como opción aparte y no dentro de «entregado», porque es lo que el restaurante necesita saber para avisarle a su cliente.
+Portería va como opción aparte y no dentro de «entregado», porque es lo que el restaurante necesita saber para avisarle a su cliente. Si hay plata por cobrar (efectivo o datáfono), «🏢 En portería» no se ofrece: en portería no hay a quién cobrarle. Si igual lo marca (un botón de un mensaje viejo, o escrito), no se da por entregado: «⚠️ El A-12 es por cobrar ($ 27.000): no lo dejes en portería sin recibir la plata. Cuando el cliente te pague, toca «✅ Entregado».» (`collectsOnDelivery`; A-12, 10/12).
 
 Los botones ya enviados de la lista anterior siguen sirviendo: «Entregado, vuelvo» y «En portería, vuelvo» solo marcan la entrega, y un «Ya volví» viejo no hace nada.
 

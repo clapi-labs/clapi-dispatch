@@ -47,6 +47,8 @@ export type TripWithAssignment = TripRow & {
   /** Con el engine asignando: por qué sigue pendiente, y cuándo se despacha. */
   dispatchNote: string | null;
   dispatchAt: Date | null;
+  /** La moto que el engine eligió y espera a que deba salir (`dispatchAt`). */
+  dispatchCourierName: string | null;
 };
 
 /** Lo que el tablero necesita: los viajes abiertos (sin importar cuándo se
@@ -128,6 +130,8 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
       finishedAt: schema.assignments.finishedAt,
       engineReason: schema.engineEvaluations.reason,
       engineDispatchAt: schema.engineEvaluations.dispatchAt,
+      // Con la tabla escrita a mano: en la lista del SELECT Drizzle deja las columnas sin tabla.
+      engineCourierName: sql<string | null>`(select c.name from couriers c where c.id = engine_evaluations.courier_id)`,
     })
     .from(schema.trips)
     .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
@@ -182,6 +186,7 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
     alertAt: watched(r) ? phaseAlertAt({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config, { notNext: next.get(r.courierId ?? 0) !== r.trip.id }) : null,
     dispatchNote: mode === "auto" && r.trip.status === "pending" ? r.engineReason : null,
     dispatchAt: mode === "auto" && r.trip.status === "pending" ? r.engineDispatchAt : null,
+    dispatchCourierName: mode === "auto" && r.trip.status === "pending" && r.engineDispatchAt ? r.engineCourierName : null,
     blockageKind: blockageOf(r)?.kind ?? null,
     blockageAt: blockageOf(r)?.at ?? null,
     chargeAdjustments: adjustmentsOf(r.trip.id),

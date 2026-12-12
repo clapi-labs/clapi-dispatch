@@ -76,6 +76,8 @@ export type Trip = {
   /** Con el engine asignando: por qué sigue pendiente, y cuándo se despacha. */
   dispatchNote?: string | null;
   dispatchAt?: string | null;
+  /** La moto que el engine eligió y espera a que deba salir (`dispatchAt`). */
+  dispatchCourierName?: string | null;
   pickupLocation?: { lat: number; lng: number } | null;
   /** Nulo: la entrega no tiene punto en el mapa (la central aprobó la
    *  dirección escrita). Se asigna igual, sin Waze ni GPS en la entrega. */

@@ -42,6 +42,12 @@ const draftWith = (...entregas: DeliveryDraft[]): OrderDraft => ({ etapa: "confi
 const MARTA = { nombreCliente: "Marta Ríos", telefonoCliente: "3009998877", detalleDireccion: "Torre 4 apto 902", listoEnMinutos: 10 };
 
 describe("mergeTripFields", () => {
+  it("las notas no se repiten aunque el modelo devuelva la ya guardada con lo nuevo (A-12, 10/12)", () => {
+    const first = mergeTripFields(draftWith(), { origenRestaurante: null, entregas: [fields({ direccionEntrega: ALMENDROS, notas: "Avisar en portería · Efectivo 50.000" })] });
+    const merged = mergeTripFields(first, { origenRestaurante: null, entregas: [fields({ direccionEntrega: ALMENDROS, notas: "Avisar en portería · Efectivo 50.000 · Enviar salsas de piña también" })] });
+    assert.equal(merged.entregas[0].notas, "Avisar en portería · Efectivo 50.000 · Enviar salsas de piña también");
+  });
+
   it("los datos del cliente que el modelo pone en otra entrega a la misma dirección completan la que ya estaba", () => {
     // Lo que devolvió el modelo el 8/11 con «Esta listo en 10 min, Marta Ríos 3009998877 para torre4 apto 902».
     const merged = mergeTripFields(draftWith(pin()), {

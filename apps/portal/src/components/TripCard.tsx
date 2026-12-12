@@ -521,7 +521,7 @@ export const TripCard = memo(function TripCard({
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-dashed lg:h-8 lg:w-8 border-ink-3/40">
               <span className="h-1.5 w-1.5 rounded-full bg-warn" />
             </span>
-            {errand ? "Lo asignas tú" : (trip.dispatchNote ?? "Buscando moto libre…")}
+            {errand ? "Lo asignas tú" : dispatchLine(trip)}
           </div>
         )}
 
@@ -558,3 +558,16 @@ export const TripCard = memo(function TripCard({
     </motion.article>
   );
 });
+
+/**
+ * Qué pasa con un pedido sin moto. El engine espera a propósito a que la moto
+ * elegida deba salir para llegar cuando la comida esté lista, y «Por asignar»
+ * parecía una demora (10/12): se dice a quién y a qué hora se asigna.
+ */
+function dispatchLine(trip: Trip): string {
+  if (trip.dispatchAt && trip.dispatchCourierName && Date.parse(trip.dispatchAt) > Date.now()) {
+    const at = new Date(trip.dispatchAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Bogota" });
+    return `Se asigna a ${trip.dispatchCourierName.trim().split(/\s+/)[0]} a las ${at}`;
+  }
+  return trip.dispatchNote ?? "Buscando moto libre…";
+}
