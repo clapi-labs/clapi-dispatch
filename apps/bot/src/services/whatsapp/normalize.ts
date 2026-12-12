@@ -23,13 +23,17 @@ export function extractIncomingMessages(payload: WaWebhookPayload): IncomingMess
       const { value } = change;
       if (value.statuses?.length) continue;
 
+      // El nombre de perfil, por teléfono o por ID de usuario (con nombre de
+      // usuario puede no venir el teléfono).
       const profileByPhone = new Map<string, string | null>();
       for (const contact of value.contacts ?? []) {
-        profileByPhone.set(contact.wa_id, contact.profile?.name ?? null);
+        const name = contact.profile?.name ?? contact.profile?.username ?? null;
+        if (contact.wa_id) profileByPhone.set(contact.wa_id, name);
+        if (contact.user_id) profileByPhone.set(contact.user_id, name);
       }
 
       for (const message of value.messages ?? []) {
-        const normalized = normalizeOne(message, profileByPhone.get(message.from) ?? null);
+        const normalized = normalizeOne(message, profileByPhone.get(message.from) ?? profileByPhone.get(message.from_user_id ?? "") ?? null);
         if (normalized) out.push(normalized);
       }
     }
@@ -39,11 +43,17 @@ export function extractIncomingMessages(payload: WaWebhookPayload): IncomingMess
 }
 
 function normalizeOne(message: WaMessage, profileName: string | null): IncomingMessage | null {
-  if (typeof message.from !== "string" || message.from.length === 0) return null;
+  // Sin teléfono (la persona tiene nombre de usuario), se identifica por su ID
+  // de usuario: antes estos mensajes se descartaban en silencio (Jesús, 10/12).
+  // `intake` lo cambia por el teléfono si ya se sabe cuál es.
+  const userId = typeof message.from_user_id === "string" && message.from_user_id ? message.from_user_id : null;
+  const phone = typeof message.from === "string" && message.from ? message.from : userId;
+  if (!phone) return null;
 
   const base = {
     waMessageId: message.id,
-    phone: message.from,
+    phone,
+    userId,
     profileName,
     timestamp: new Date(Number(message.timestamp) * 1000),
     replyTo: message.context?.id ?? null,
@@ -71,6 +81,14 @@ function normalizeOne(message: WaMessage, profileName: string | null): IncomingM
 
   // Un contacto compartido es el cliente: su nombre y su teléfono, como si los
   // hubiera escrito («Por ahora leo mensajes de texto» no servía, 3/12).
+  // Tocó «Compartir mi número» (el botón que el bot le manda a quien llega sin
+  // teléfono): es su propio número, no el de un cliente.
+  if (message.type === "contacts" && "contacts" in message && Array.isArray(message.contacts) && message.contacts.some((c) => c.origin === "contact_request")) {
+    const shared = message.contacts.flatMap((c) => c.phones ?? []).find((p) => p.wa_id || p.phone);
+    const sharedPhone = (shared?.wa_id ?? shared?.phone ?? "").replace(/\D/g, "");
+    if (sharedPhone) return { ...base, kind: "unsupported", type: "contact_request", sharedPhone };
+  }
+
   if (message.type === "contacts" && "contacts" in message && Array.isArray(message.contacts)) {
     const text = message.contacts
       .map((c) => {

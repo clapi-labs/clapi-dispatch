@@ -235,6 +235,7 @@ export async function installMocks() {
       sendButtons: async (phone: string, text: string, buttons: { id: string; title: string }[], o?: { replyTo?: string | null }) =>
         record(phone, text, buttons, o?.replyTo ?? null),
       sendList: async (phone: string, text: string, _list: unknown, o?: { replyTo?: string | null }) => record(phone, text, [], o?.replyTo ?? null),
+      sendRequestContact: async (to: string, text: string) => record(to, text, [{ id: "request_contact_info", title: "Compartir mi número" }]),
       sendVideo: async (phone: string, video: { id?: string; link?: string }, caption?: string, o?: { replyTo?: string | null }) =>
         record(phone, caption ?? "", [], o?.replyTo ?? null, video),
       uploadMedia: async (bytes: Buffer, mimeType: string, filename: string) => {

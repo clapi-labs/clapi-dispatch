@@ -6,15 +6,16 @@ import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "
 import { remindWaitingForCentral, withdrawAdvisorQuery } from "@/bot/advisor";
 import { findCourier, findRemovedCourier, handleCourier } from "@/bot/courier";
 import { isBareThanks } from "@/bot/greeting";
-import { say } from "@/bot/messaging";
+import { askForPhone, say } from "@/bot/messaging";
 import { parseCourierButton } from "@/bot/notify";
 import { handleRestaurant } from "@/bot/order";
+import { STATUS_TRIP_PREFIX } from "@/bot/status";
 import { PICK_TRIP_PREFIX } from "@/bot/trip-updates";
 import { mergeTurns } from "@/bot/turns";
 import { recordMessage, upsertConversationOnInbound, type Conversation } from "@/db/queries/conversation";
 import { storeFile, storeIncomingImage } from "@/services/media/store";
 import { simulatedSender } from "@/simulator/inbound";
-import { markRead, markReadAndTyping } from "@/services/whatsapp/client";
+import { isWaUserId, markRead, markReadAndTyping } from "@/services/whatsapp/client";
 import type { IncomingMessage } from "@/services/whatsapp/types";
 
 /**
@@ -91,6 +92,7 @@ function asText(message: IncomingMessage) {
       return `[Imagen]${message.caption ? ` ${message.caption}` : ""}`;
     default:
       if (message.type === "reaction") return `[Reacción] ${message.reaction ?? ""}`.trim();
+      if (message.type === "contact_request") return `[Compartió su número] ${message.sharedPhone ?? ""}`.trim();
       if (message.type === "audio") return "[Audio]";
       if (message.type === "document") {
         const f = message.file;
@@ -119,12 +121,17 @@ function content(message: IncomingMessage): schema.IncomingPayload {
   }
 }
 
-export async function handleIncoming(incoming: IncomingMessage) {
+export async function handleIncoming(received: IncomingMessage) {
+  let incoming = received;
   const receivedAt = new Date();
   // El motorizado va primero: sus botones tienen que funcionar
   // siempre, aunque la central haya tomado su chat. Solo leído: casi nunca
   // se le responde, y un «escribiendo…» sin respuesta confunde.
-  const sender = await findCourier(incoming.phone);
+  // Quien tiene nombre de usuario en WhatsApp puede llegar sin teléfono, solo
+  // con su ID de usuario: si ya se sabe su teléfono, va a su chat de siempre (#38).
+  incoming = await resolveUserId(incoming);
+  // Un ID de usuario no es un teléfono: no se compara con los de la flota.
+  const sender = isWaUserId(incoming.phone) ? null : await findCourier(incoming.phone);
   // Simulador: un número de prueba escribe en nombre de la moto que controla.
   const actingFor = sender ? await simulatedSender(sender, incoming) : null;
   const courier = actingFor ?? sender;
@@ -151,6 +158,22 @@ export async function handleIncoming(incoming: IncomingMessage) {
   // «el último mensaje» de la ráfaga (`isLatest`), así que no deja sin
   // respuesta lo que el restaurante mandó justo antes.
   if (isReaction(message)) return;
+
+  // Compartió su número con el botón: ya se sabe quién es (#38).
+  if (message.kind === "unsupported" && message.type === "contact_request") {
+    await markHandled(conversation.id, messageId);
+    await say(conversation.id, message.phone, PHONE_SHARED_TEXT);
+    return;
+  }
+  // Solo con su ID de usuario y sin saber su teléfono: no se sabe si es una
+  // moto o un restaurante. Se le pide el número con el botón de WhatsApp (una
+  // vez cada tanto: si escribe varias veces seguidas no se le repite), y la
+  // central ve el chat en el portal.
+  if (isWaUserId(message.phone)) {
+    await markHandled(conversation.id, messageId);
+    if (!(await askedForPhoneRecently(conversation.id))) await askForPhone(conversation.id, message.phone, ASK_PHONE_TEXT);
+    return;
+  }
 
   // Con la central al frente del chat nadie interpreta el mensaje: para medir
   // su costo se deduce de qué pedido habla (docs/METRICAS-Y-COSTOS.md). Un
@@ -236,7 +259,7 @@ export async function handleIncoming(incoming: IncomingMessage) {
   // (foto, dirección, pin, «ya no va») o un botón sí se atienden.
   const pressed = pending.some((r) => r.incoming?.kind === "button");
   if (!pressed && !bringsNews(pending) && (await centralSpokeLast(conversation.id))) return;
-  for (const turn of mergeTurns(pending, message, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
+  for (const turn of mergeTurns(pending, message, answersQuestion)) {
     // Se relee en cada turno: el anterior pudo cambiar el borrador o pausar el bot.
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversation.id));
     if (!fresh || fresh.botPaused) return;
@@ -317,6 +340,10 @@ async function claimPending(conversation: Conversation, throughId: number) {
     .orderBy(asc(schema.messages.id));
 }
 
+/** Los botones que responden una pregunta del bot («¿de cuál pedido?»): van
+ *  en su propio turno, no se juntan con lo demás de la ráfaga. */
+const answersQuestion = (id: string) => id.startsWith(PICK_TRIP_PREFIX) || id.startsWith(STATUS_TRIP_PREFIX);
+
 /** Hasta cuánto después de que la central le escribió, lo que conteste el
  *  restaurante se toma como respuesta a la central. */
 export const CENTRAL_TALKING_MS = 10 * 60_000;
@@ -381,7 +408,7 @@ export async function resumePending(conversationId: number, { onlyNews = false }
   }
   const pending = recentOnly(withoutReactions(await claimPending(conversation, last)));
   const sender = { phone: conversation.phone, profileName: conversation.displayName };
-  for (const turn of mergeTurns(pending, sender, (id) => id.startsWith(PICK_TRIP_PREFIX))) {
+  for (const turn of mergeTurns(pending, sender, answersQuestion)) {
     const [fresh] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
     if (!fresh || fresh.botPaused) return;
     const restaurant = await findRestaurantByPhone(conversation.phone);
@@ -432,4 +459,51 @@ export async function resumeAfterCentral(conversationId: number, now = new Date(
     return;
   }
   if (bot.text === ESCALATION_MESSAGE) await say(conversationId, conversation.phone, RESUMED_TEXT);
+}
+
+/** Lo que se le dice a quien llega solo con su ID de usuario de WhatsApp. */
+export const ASK_PHONE_TEXT = "Hola 👋 No me aparece tu número de WhatsApp, así que no sé quién eres. Toca el botón para compartirlo y seguimos 🙏";
+
+/** Cuando lo comparte. */
+export const PHONE_SHARED_TEXT = "Listo, gracias ✅ Ya te reconocí. Escríbeme de nuevo lo que necesitabas 🙏";
+
+/** No se le repite el botón si ya se le mandó hace poco. */
+const ASK_PHONE_EVERY_MS = 10 * 60_000;
+
+async function askedForPhoneRecently(conversationId: number, now = new Date()) {
+  const [last] = await db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(
+      and(
+        eq(schema.messages.conversationId, conversationId),
+        eq(schema.messages.role, "bot"),
+        sql`${schema.messages.text} like ${`${ASK_PHONE_TEXT}%`}`,
+        gt(schema.messages.createdAt, new Date(now.getTime() - ASK_PHONE_EVERY_MS)),
+      ),
+    )
+    .limit(1);
+  return !!last;
+}
+
+/**
+ * El teléfono de quien escribe, si Meta mandó solo su ID de usuario (#38). Se
+ * anota la pareja ID ↔ teléfono cada vez que llegan los dos y cuando comparte
+ * su número con el botón; con eso, sus mensajes sin teléfono van a su chat de
+ * siempre.
+ */
+export async function resolveUserId(message: IncomingMessage): Promise<IncomingMessage> {
+  const userId = message.userId;
+  if (!userId) return message;
+  const shared = message.kind === "unsupported" && message.type === "contact_request" ? message.sharedPhone : undefined;
+  const phone = shared ?? (message.phone !== userId ? message.phone : null);
+  if (phone) {
+    await db
+      .insert(schema.waUserIds)
+      .values({ userId, phone })
+      .onConflictDoUpdate({ target: schema.waUserIds.userId, set: { phone, updatedAt: sql`now()` }, setWhere: sql`${schema.waUserIds.phone} <> ${phone}` });
+    return shared ? { ...message, phone: shared } : message;
+  }
+  const [known] = await db.select({ phone: schema.waUserIds.phone }).from(schema.waUserIds).where(eq(schema.waUserIds.userId, userId)).limit(1);
+  return known ? { ...message, phone: known.phone } : message;
 }

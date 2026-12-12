@@ -185,6 +185,14 @@ describe("viajes del portal (Postgres)", { skip: integrationSkip }, () => {
         assert.equal(row.dispatchAt, at.toISOString());
       });
 
+      it("y a qué moto se le va a asignar, para que «Por asignar» no parezca una demora (10/12)", async () => {
+        const t = await createTrip();
+        const courier = await createCourier({ name: "Jesus Plazas", status: "available" });
+        await db.insert(schema.engineEvaluations).values({ tripId: t.id, status: "waiting", reason: "Se despacha en 5 min", courierId: courier.id, dispatchAt: new Date(Date.now() + 5 * 60_000) });
+        const row = (await list()).find((x) => x.id === t.id)! as unknown as { dispatchCourierName: string | null };
+        assert.equal(row.dispatchCourierName, "Jesus Plazas");
+      });
+
       it("en modo manual no se muestra (el engine no corre)", async () => {
         await setting("engine_config", { mode: "manual" });
         const t = await createTrip();

@@ -70,7 +70,25 @@ async function post(original: Record<string, unknown>): Promise<SendResult> {
   return result;
 }
 
-async function send(payload: Record<string, unknown>): Promise<SendResult> {
+/**
+ * El ID de usuario de WhatsApp (BSUID): país, punto y el identificador
+ * (`US.13491208655302741918`). Quien tiene nombre de usuario llega solo con
+ * esto, sin teléfono; se le escribe con `recipient` en vez de `to` (Meta lo
+ * acepta desde julio de 2026).
+ */
+export function isWaUserId(value: string): boolean {
+  return /^[A-Z]{2}\.[A-Za-z0-9.]+$/.test(value);
+}
+
+/** Un chat identificado solo por el ID de usuario va con `recipient`. */
+function addressed(payload: Record<string, unknown>): Record<string, unknown> {
+  if (typeof payload.to !== "string" || !isWaUserId(payload.to)) return payload;
+  const { to, ...rest } = payload;
+  return { ...rest, recipient_type: "individual", recipient: to };
+}
+
+async function send(original: Record<string, unknown>): Promise<SendResult> {
+  const payload = addressed(original);
   if (env.whatsappSimulated) return simulate(payload);
   if (!env.botActive) return { ok: false, reason: "bot_inactive" };
 
@@ -122,6 +140,12 @@ export function sendButtons(phone: string, text: string, buttons: { id: string; 
       },
     },
   });
+}
+
+/** El botón de WhatsApp para que la persona comparta su número de un toque
+ *  (`request_contact_info`). Al tocarlo llega un mensaje de contacto con su teléfono. */
+export function sendRequestContact(to: string, text: string) {
+  return post({ to, type: "interactive", interactive: { type: "request_contact_info", body: { text }, action: { name: "request_contact_info" } } });
 }
 
 export type ListOption = { button: string; rows: { id: string; title: string }[] };

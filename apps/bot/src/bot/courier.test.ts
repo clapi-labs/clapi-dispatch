@@ -242,6 +242,16 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         assert.match(text, /Para Marta Ríos, Torre 2 apto 301\. Ya puedes avisarle al cliente\./);
       });
 
+      it("con plata por cobrar no se ofrece portería, y si toca un «En portería» viejo no se da por entregado (A-12, 10/12)", async () => {
+        const w = await world();
+        const { trip } = await ticketed(w, { paymentMethod: "efectivo", valueToCollect: 27_000 });
+        await tap(w, `picked:${trip.id}`);
+        assert.deepEqual(toCourier(w).at(-1)!.buttons.map((b) => b.id), [`done:customer:finish:${trip.id}`, `noanswer:${trip.id}`]);
+        await tap(w, `done:gate:finish:${trip.id}`);
+        assert.equal((await getAssignment(trip.id)).deliveredAt, null);
+        assert.match(plain(toCourier(w).at(-1)!.text), new RegExp(`⚠️ El ${trip.code} es por cobrar \\(\\$ ?27\\.000\\): no lo dejes en portería sin recibir la plata`));
+      });
+
       it("el botón de la ficha anterior (deliver:) entrega al cliente", async () => {
         const w = await world();
         const { trip } = await ticketed(w);

@@ -95,13 +95,13 @@ import type { SendResult } from "@/services/whatsapp/client";
 
 type Trip = typeof schema.trips.$inferSelect;
 
-export { deliveryButtons, parseCourierButton, pickupButtons, type CourierButton } from "@/bot/courier-buttons";
+export { collectsOnDelivery, deliveryButtons, parseCourierButton, pickupButtons, type CourierButton } from "@/bot/courier-buttons";
 
 function firstName(name: string | null | undefined) {
   return name?.trim().split(/\s+/)[0] || null;
 }
 
-function cop(n: number) {
+export function cop(n: number) {
   return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
 }
 
@@ -318,7 +318,7 @@ export async function sendCourierTicket(
   if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) });
   const phase = tripPhase({ ...assignment, status: trip.status });
   if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
-  if (!isBeforePickup(phase)) return courierSay(courierId, phone, deliveryTicket(trip), { tripId: trip.id, buttons: deliveryButtons(trip.id, { waiting: phase === "waiting_customer" }) });
+  if (!isBeforePickup(phase)) return courierSay(courierId, phone, deliveryTicket(trip), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) });
   const here = courierId ? await returnsAt(courierId, trip) : [];
   const returnFirst = courierId ? await returnFirstFor(courierId, trip) : null;
   return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName), returnFirst }), {
@@ -429,7 +429,7 @@ export async function notifyPicked(tripId: number, { byGps = false } = {}) {
   await courierSay(row.courier.id, row.courier.phone, deliveryTicket(row.trip, { byGps }), {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
-    buttons: deliveryButtons(tripId),
+    buttons: deliveryButtons(row.trip),
   });
 }
 
@@ -544,7 +544,7 @@ export async function notifyCustomerNoAnswer(tripId: number) {
   await courierSay(row.courier.id, row.courier.phone, "Listo 👍 Ya le avisamos a la central. Espera ahí: la central te dice qué hacer. Si el cliente sale, marca la entrega.", {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
-    buttons: deliveryButtons(tripId, { waiting: true }),
+    buttons: deliveryButtons(row.trip, { waiting: true }),
   });
 }
 
@@ -576,7 +576,7 @@ export async function notifyCustomerComing(tripId: number): Promise<{ courierNam
     row.courier.id,
     row.courier.phone,
     `📢 ${row.trip.code}: el restaurante habló con el cliente y ya sale. Espéralo${waiting ? ` (hasta ${config.customerWaitMinutes} minutos más)` : ""} y marca la entrega.`,
-    { replyTo: await lastBotMessageAbout(tripId, row.courier.phone), tripId, buttons: deliveryButtons(tripId, { waiting }) },
+    { replyTo: await lastBotMessageAbout(tripId, row.courier.phone), tripId, buttons: deliveryButtons(row.trip, { waiting }) },
   );
   return { courierName, undelivered: false };
 }

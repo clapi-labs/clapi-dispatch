@@ -97,10 +97,10 @@ import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
-import { PROMISE_CHANGED_INTRO, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
+import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { createTrip, knownDelivery, knownUnitNear, openTrips, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
+import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage } from "@/services/openai/extract";
@@ -765,6 +765,14 @@ async function respond(ctx: Context) {
     await pickTrip({ conversation, phone: message.phone }, pick, known);
     return;
   }
+  // Eligió por cuál pedido preguntaba (#40): el estado de ese.
+  const asked = buttons.find((id) => id.startsWith(STATUS_TRIP_PREFIX));
+  if (asked) {
+    const trip = await getTrip(Number(asked.slice(STATUS_TRIP_PREFIX.length)));
+    if (trip && trip.conversationId === conversation.id) await answerStatus(conversation, message.phone, trip);
+    else await say(conversation.id, message.phone, "No encuentro ese pedido 🤔 ¿Me dices el código?");
+    return;
+  }
 
   // Un saludo suelto («hola», «buenas tardes»): no pide nada, así que no pasa
   // por el modelo, no suma intentos y no va a la central (#121).
@@ -1395,6 +1403,7 @@ async function respond(ctx: Context) {
     d.ubicadaConPin = false;
     d.unidadEnMapa = !!geocoded.unit;
     d.ubicadaPorNombre = !!geocoded.byName;
+    d.placaDistinta = !!geocoded.otherPlate;
     d.lugarEnMapa = geocoded.place ?? null;
     // Entre varios lugares con ese nombre se tomó el más cercano: que el restaurante lo confirme.
     if (geocoded.guessed) {
@@ -1442,7 +1451,9 @@ async function respond(ctx: Context) {
     const coverage = coverageAt(d.ubicacionEntrega, zones);
     // Ubicada solo por un nombre y fuera de zona: puede ser otro lugar que se
     // llama igual («Santa Clara» de Colseguros). No se dice «no llegamos»: la central lo revisa.
-    if (coverage.kind === "fuera" && d.ubicadaPorNombre && !d.validadaPorAsesor) {
+    // Lo mismo si Google la puso con otra placa: puede estar en otra cuadra
+    // (10/12: «Calle 46 # 120-36» quedó fuera de zona y el restaurante sabía que sí llegamos).
+    if (coverage.kind === "fuera" && (d.ubicadaPorNombre || d.placaDistinta) && !d.validadaPorAsesor) {
       Object.assign(d, { direccionUbicada: null, ubicacionEntrega: null, lugarEnMapa: null, cotizacion: null });
       byNameOutside.push(d);
       continue;
