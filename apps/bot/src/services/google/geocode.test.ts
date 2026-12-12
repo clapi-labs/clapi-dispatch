@@ -632,3 +632,31 @@ describe("buildGeocodeQuery: «C1» por «Cl» en una foto escrita a mano (2/12)
     assert.equal(buildGeocodeQuery("Conjunto Los Pinos Torre C1"), "Conjunto Los Pinos Torre C1, Cali, Valle del Cauca");
   });
 });
+
+describe("interpretGeocode: otra placa de la escrita (Calle 46 # 120-36, 10/12)", () => {
+  const result = (plate: string) => ({
+    status: "OK" as const,
+    results: [
+      {
+        formatted_address: `Cl. 46 #${plate}, Cali, Valle del Cauca, Colombia`,
+        geometry: { location: { lat: 3.4365, lng: -76.4630 }, location_type: "ROOFTOP" },
+        address_components: [
+          { long_name: plate, types: ["street_number"] },
+          { long_name: "Calle 46", types: ["route"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  });
+
+  it("misma calle y cruce pero otro número de casa: se marca, para que fuera de zona lo revise la central", () => {
+    const outcome = interpretGeocode(result("120-82"), "Calle 46 # 120-36");
+    assert.equal(outcome.kind, "found");
+    assert.equal(outcome.kind === "found" && outcome.otherPlate, true);
+  });
+
+  it("la misma placa no se marca", () => {
+    const outcome = interpretGeocode(result("120-36"), "Calle 46 #120-36");
+    assert.equal(outcome.kind === "found" && outcome.otherPlate, undefined);
+  });
+});

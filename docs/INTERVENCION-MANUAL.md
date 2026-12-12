@@ -37,6 +37,7 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 |---|---|
 | Asignar o reasignar | Elige el motorizado (ver abajo) y se le manda el mensaje; al anterior se le avisa que ya no lo lleva |
 | Devolver a despacho | Se lo quita a la moto antes de recoger y lo vuelve a asignar el algoritmo |
+| Pedido sin moto: «Se asigna a X a las HH:MM» | El algoritmo espera a propósito a que la moto elegida deba salir para llegar cuando la comida esté lista. La tarjeta dice a quién y a qué hora se asigna, en vez de solo «Buscando moto» o «Se despacha en N min» (que se quedaba con el número del momento en que se calculó y el pedido parecía quieto, 10/12). Si la central no quiere esperar, lo asigna con «Asignar» |
 | Marcar entrega | Si el motorizado no pudo marcarla: dónde quedó. El servicio termina ahí |
 | Cancelar | Pide el motivo y qué se cobra (ver abajo) |
 | Tomar el chat del restaurante | Le escribe directamente |

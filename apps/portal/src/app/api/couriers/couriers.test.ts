@@ -3,6 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
+import { NEW_RESTAURANT_REASON } from "@dispatch/shared";
 import { db, declareReturnDebt, schema, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
@@ -222,6 +223,14 @@ describe("flota del portal (Postgres)", { skip: integrationSkip }, () => {
       assert.deepEqual([row.name, row.active, row.status, row.deliveriesThisShift], ["Lauri Gómez", true, "offline", 0]);
       assert.equal((await db.select().from(schema.couriers)).length, 1);
       const [chat] = await db.select().from(schema.conversations).where(eq(schema.conversations.phone, "573001234567"));
+      assert.deepEqual([chat.botPaused, chat.escalationReason], [false, null]);
+    });
+
+    it("una moto nueva que escribió antes de que la agregaran: su chat en pausa como «Restaurante nuevo» vuelve al bot (Jhonatan, 10/12)", async () => {
+      await createConversation({ phone: "573001231544", botPaused: true, escalationReason: NEW_RESTAURANT_REASON });
+      const res = await create({ name: "Jhonatan Ruiz", phone: "300 123 1544" });
+      assert.equal(res.status, 201);
+      const [chat] = await db.select().from(schema.conversations).where(eq(schema.conversations.phone, "573001231544"));
       assert.deepEqual([chat.botPaused, chat.escalationReason], [false, null]);
     });
 

@@ -123,3 +123,14 @@ describe("pickAlternative", () => {
     assert.equal(pickAlternative("la segunda", { ...d, direccionAlterna: null }), null);
   });
 });
+
+describe("deliveryLabel: cómo se nombra la entrega en la cotización", () => {
+  it("si nombró un lugar sin número, ese nombre y no el barrio del mapa (Ciudad Pacífica, 10/12)", () => {
+    assert.equal(deliveryLabel({ direccionEntrega: "Ciudad Pacífica", barrio: "Villa Fatima" }), "Ciudad Pacífica");
+  });
+
+  it("con una dirección con número, el barrio", () => {
+    assert.equal(deliveryLabel({ direccionEntrega: "Calle 60a # 119-140", barrio: "Villa Fatima" }), "Villa Fatima");
+    assert.equal(deliveryLabel({ direccionEntrega: "Calle 54 # 94-24", barrio: null }), "Calle 54 # 94-24");
+  });
+});

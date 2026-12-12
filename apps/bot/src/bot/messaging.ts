@@ -4,7 +4,7 @@ import { simulatorEnabled } from "@dispatch/shared/db";
 
 import { withGreeting } from "@/bot/greeting";
 import { recordMessage } from "@/db/queries/conversation";
-import { sendButtons, sendList, sendText, sendVideo, type ListOption, type SendResult, type VideoSource } from "@/services/whatsapp/client";
+import { sendButtons, sendList, sendRequestContact, sendText, sendVideo, type ListOption, type SendResult, type VideoSource } from "@/services/whatsapp/client";
 
 export type OutgoingOptions = {
   /** El wamid que se cita: el mensaje con que el restaurante abrió el pedido. */
@@ -113,5 +113,15 @@ export async function sayVideo(
       sent: result.ok,
     });
   }
+  return result;
+}
+
+/** El botón de WhatsApp para compartir su número, con constancia en el hilo del portal. */
+export async function askForPhone(conversationId: number, to: string, text: string): Promise<SendResult> {
+  const result = await sendRequestContact(to, text);
+  await recordMessage(conversationId, "bot", result.ok ? `${text}\n[Botón] Compartir mi número` : `${text}\n\n⚠️ No se pudo enviar por WhatsApp (${result.reason}).`, {
+    waMessageId: result.ok ? result.messageId : null,
+    sent: result.ok,
+  });
   return result;
 }

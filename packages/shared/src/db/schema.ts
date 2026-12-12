@@ -159,6 +159,19 @@ export const processedMessages = pgTable(
   (t) => [index("processed_messages_processed_at_idx").on(t.processedAt)],
 );
 
+/**
+ * El ID de usuario de WhatsApp (BSUID, `US.1349…`) y el teléfono que le
+ * corresponde. Quien tiene nombre de usuario en WhatsApp llega sin teléfono,
+ * solo con ese ID (10/12: el bot descartaba sus mensajes). Se anota cada vez
+ * que Meta manda los dos, o cuando la persona comparte su número con el botón
+ * que el bot le manda; con esto sus mensajes siguen llegando a su chat de siempre.
+ */
+export const waUserIds = pgTable("wa_user_ids", {
+  userId: text("user_id").primaryKey(),
+  phone: text("phone").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ---------------------------------------------------------------------------
 // Restaurantes — registro liviano, no multi-tenant con login
 // ---------------------------------------------------------------------------

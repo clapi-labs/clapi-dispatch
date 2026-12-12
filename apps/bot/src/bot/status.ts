@@ -324,6 +324,12 @@ function describe(row: Row, withAddress: boolean) {
   }
 }
 
+/** El botón (o la fila de la lista) para elegir por cuál pedido pregunta. */
+export const STATUS_TRIP_PREFIX = "estado:";
+
+/** Las filas de una lista de WhatsApp (Meta permite 10). */
+const MAX_LIST_ROWS = 10;
+
 export async function answerStatus(conversation: Conversation, phone: string, quoted: Trip | null, opts: { complaint?: boolean } = {}) {
   const rows = await load(conversation.id, quoted?.id ?? null);
 
@@ -351,6 +357,24 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
 
   if (rows.length === 1) {
     await say(conversation.id, phone, [describe(rows[0], false), ack].filter(Boolean).join("\n\n"), { replyTo: rows[0].trip.sourceWaMessageId, tripId: rows[0].trip.id });
+    return;
+  }
+
+  // Pregunta en general con dos o más pedidos en curso: «¿Por cuál?», con un
+  // botón por pedido (o una lista, si no caben en 3), y se responde el que elija
+  // (#40). Si pasa a la central (reclamo o pedido sin moto), sigue como antes.
+  const open = rows.filter((r) => r.trip.status !== "delivered");
+  if (!quoted && !ack && open.length >= 2 && open.length <= MAX_LIST_ROWS) {
+    const ordered = [...open].reverse();
+    const lines = ordered.map((r) => `• ${r.trip.code}: ${r.trip.deliveryAddress}`).join("\n");
+    const text = `¿Por cuál pedido preguntas? 🤔\n\n${lines}`;
+    if (ordered.length <= 3) {
+      await say(conversation.id, phone, text, { buttons: ordered.map((r) => ({ id: `${STATUS_TRIP_PREFIX}${r.trip.id}`, title: r.trip.code })) });
+    } else {
+      await say(conversation.id, phone, text, {
+        list: { button: "Elegir pedido", rows: ordered.map((r) => ({ id: `${STATUS_TRIP_PREFIX}${r.trip.id}`, title: `${r.trip.code} · ${r.trip.deliveryAddress}` })) },
+      });
+    }
     return;
   }
 

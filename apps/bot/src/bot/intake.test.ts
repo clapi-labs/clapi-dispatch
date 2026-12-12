@@ -245,6 +245,44 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
     });
   });
 
+  describe("nombres de usuario de WhatsApp: llegan sin teléfono (#38)", () => {
+    const BSUID = "CO.13491208655302741918";
+    const byId = (t: string, phone = BSUID) => ({ ...text(phone, t), userId: BSUID }) as IncomingMessage;
+
+    it("desconocido: se le pide el número con el botón, una vez, y el chat queda para la central", async () => {
+      await intake.handleIncoming(byId("Hola"));
+      await intake.handleIncoming(byId("Hola??"));
+      const sent = sentTo(BSUID);
+      assert.equal(sent.length, 1, "no se le repite el botón");
+      assert.equal(sent[0].text, intake.ASK_PHONE_TEXT);
+      assert.deepEqual(sent[0].buttons.map((b) => b.id), ["request_contact_info"]);
+      assert.equal((await messagesOf((await conversationByPhone(BSUID)).id)).filter((m) => m.role === "restaurant").length, 2, "lo que escribió queda en el portal");
+    });
+
+    it("comparte su número: se anota, se le agradece en su chat de siempre, y lo siguiente sin teléfono va a ese chat", async () => {
+      const w = await world();
+      const shared = { ...text(BSUID, ""), kind: "unsupported", type: "contact_request", sharedPhone: w.courier.phone, userId: BSUID } as unknown as IncomingMessage;
+      await intake.handleIncoming(shared);
+      assert.equal(sentTo(w.courier.phone).at(-1)?.text, intake.PHONE_SHARED_TEXT);
+      const [pair] = await db.select().from(schema.waUserIds);
+      assert.deepEqual([pair.userId, pair.phone], [BSUID, w.courier.phone]);
+      // Sigue escribiendo sin teléfono: es la moto, en su chat.
+      const before = (await messagesOf(w.courierConversation.id)).length;
+      await intake.handleIncoming(byId("hola"));
+      assert.ok((await messagesOf(w.courierConversation.id)).length > before, "el mensaje entra al chat de la moto");
+      assert.equal(sentTo(BSUID).length, 0, "no se le vuelve a pedir el número");
+    });
+
+    it("cuando Meta manda el teléfono y el ID juntos, se anota la pareja", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      await intake.resolveUserId(byId("hola", restaurant.phone!));
+      const [pair] = await db.select().from(schema.waUserIds);
+      assert.deepEqual([pair.userId, pair.phone], [BSUID, restaurant.phone]);
+      const resolved = await intake.resolveUserId(byId("otro"));
+      assert.equal(resolved.phone, restaurant.phone);
+    });
+  });
+
   describe("restaurantes", () => {
     it("con un asesor al frente del chat, el bot escucha y calla: ni responde ni marca leído", async () => {
       const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });

@@ -1828,6 +1828,16 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal((await c.conversation()).draft, null);
         assert.equal((await allTrips()).length, 0);
       });
+
+      it("fuera de zona pero Google la puso con otra placa: no se rechaza, la revisa la central (Calle 46 # 120-36, 10/12)", async () => {
+        await registered();
+        await createServiceZone({ name: "Ciudad Jardín", ring, barrioCode: null, fareAdjustment: 0 });
+        geocodes.set("Calle 10 # 5-20", { kind: "found", location: OUTSIDE, neighborhood: "Lejos", otherPlate: true });
+        const c = chat();
+        await c.say("pedido", understood([complete()]));
+        assert.doesNotMatch(c.reply, /no manejamos domicilio/);
+        await assertEscalated(c, /^Consulta de dirección:/, "kept");
+      });
     });
 
     describe("horario por zona", () => {
@@ -2242,7 +2252,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("dos", understood([complete({ direccionEntrega: "Calle 10 # 5-20" }), complete({ direccionEntrega: "Calle lejos", nombreCliente: "Luis" })]));
         await assertNotEscalated(c);
-        assert.match(c.reply, /hasta Lejos no manejamos domicilio/);
+        assert.match(c.reply, /hasta Calle lejos no manejamos domicilio/);
         assert.match(c.reply, /Serían \$ ?5\.000/);
         assert.equal((await c.draft())?.entregas.length, 1);
         await c.press(order.CONFIRM_BUTTON_ID);
@@ -2324,6 +2334,22 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       if (Object.keys(patch).length) await db.update(schema.assignments).set(patch).where(eq(schema.assignments.tripId, trip.id));
       return trip;
     }
+
+    it("con dos pedidos en curso, «¿qué pasó con mi domicilio?» pregunta por cuál, con un botón por pedido (#40)", async () => {
+      await registered();
+      const c = chat();
+      const first = await placeOrder(c, { direccionEntrega: "Calle 10 # 5-20" });
+      const second = await placeOrder(c, { direccionEntrega: "Carrera 80 # 12-30", nombreCliente: "Ana", telefonoCliente: "3007654321" });
+      await c.say("qué pasó con mi domicilio", understood([], { query: "estado" }));
+      assert.match(c.reply, /^¿Por cuál pedido preguntas\? 🤔/);
+      assert.deepEqual(c.replyButtons.map((b) => [b.id, b.title]), [
+        [`estado:${first.id}`, first.code],
+        [`estado:${second.id}`, second.code],
+      ]);
+      await c.press(`estado:${second.id}`);
+      assert.equal(c.reply, `✅ ${second.code}: confirmado, ya estamos buscando el domiciliario 🛵`);
+      await assertNotEscalated(c);
+    });
 
     it("va a recoger: lo dice con el tiempo estimado, no un «confirmado» fijo", async () => {
       await registered();
@@ -2750,7 +2776,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       geocodes.set("Clínica Farallones", { kind: "found", location: FAR, neighborhood: "Farallones" });
       const c = chat();
       await c.say("¿Qué vale el domicilio aquí a la Clínica Farallones?", understood([delivery({ direccionEntrega: "Clínica Farallones" })], { intent: "cotizar" }));
-      assert.match(c.reply, /Hasta Farallones el domicilio vale \$ ?8\.000/);
+      assert.match(c.reply, /Hasta Clínica Farallones el domicilio vale \$ ?8\.000/);
       assert.equal(c.replyButtons.length, 0);
       assert.equal((await allTrips()).length, 0);
     });

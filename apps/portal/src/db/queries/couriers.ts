@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { and, desc, eq, gte, isNotNull, isNull, like, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 
 import {
   courierRoute,
@@ -16,7 +16,7 @@ import {
   schema,
   simulatorEnabled,
 } from "@dispatch/shared/db";
-import { REMOVED_COURIER_REASON_PREFIX, routeLineText } from "@dispatch/shared";
+import { NEW_RESTAURANT_REASON_PREFIX, REMOVED_COURIER_REASON_PREFIX, routeLineText } from "@dispatch/shared";
 
 /** "300 123 4567" → "573001234567": el formato en que WhatsApp identifica el
  *  número, para que el bot reconozca al motorizado cuando escriba. */
@@ -148,8 +148,8 @@ const samePhone = (column: typeof schema.couriers.phone | typeof schema.conversa
 /**
  * Dar de alta. Si ese número ya estuvo en la flota y la central lo quitó, se
  * reactiva su ficha (historial, vehículo, consentimiento y GPS) en vez de
- * crear otra, y su chat, si quedó en la central porque escribió pidiendo
- * volver, vuelve al bot.
+ * crear otra. Su chat, si quedó en la central porque escribió antes de estar
+ * en la flota, vuelve al bot.
  */
 export async function createCourier(input: { name: string; phone: string; lat?: number; lng?: number }) {
   const phone = toWaId(input.phone);
@@ -169,19 +169,26 @@ export async function createCourier(input: { name: string; phone: string; lat?: 
     .where(and(eq(schema.couriers.active, false), eq(schema.couriers.simulated, false), samePhone(schema.couriers.phone, phone)))
     .orderBy(desc(schema.couriers.createdAt))
     .limit(1);
-  if (!former) {
-    const [courier] = await db.insert(schema.couriers).values(values).returning();
-    return courier;
-  }
-  const [courier] = await db
-    .update(schema.couriers)
-    .set({ ...values, active: true, deliveriesThisShift: 0 })
-    .where(eq(schema.couriers.id, former.id))
-    .returning();
+  const [courier] = former
+    ? await db
+        .update(schema.couriers)
+        .set({ ...values, active: true, deliveriesThisShift: 0 })
+        .where(eq(schema.couriers.id, former.id))
+        .returning()
+    : await db.insert(schema.couriers).values(values).returning();
+  // Su chat vuelve al bot si quedó en la central porque escribió antes de estar
+  // en la flota: pidiendo volver, o como un número desconocido («Restaurante
+  // nuevo», 10/12: Jhonatan escribió antes de que lo agregaran y su chat siguió
+  // en pausa después de agregarlo).
   await db
     .update(schema.conversations)
     .set({ botPaused: false, escalationReason: null })
-    .where(and(samePhone(schema.conversations.phone, phone), like(schema.conversations.escalationReason, `${REMOVED_COURIER_REASON_PREFIX}%`)));
+    .where(
+      and(
+        samePhone(schema.conversations.phone, phone),
+        or(like(schema.conversations.escalationReason, `${REMOVED_COURIER_REASON_PREFIX}%`), like(schema.conversations.escalationReason, `${NEW_RESTAURANT_REASON_PREFIX}%`)),
+      ),
+    );
   return courier;
 }
 

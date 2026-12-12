@@ -37,8 +37,10 @@ describe("los botones caben en WhatsApp", () => {
     );
   });
 
+  const paid = { id: 12, paymentMethod: "transferencia", valueToCollect: null };
+
   it("al entregar: «Entregado», «En portería», «Cliente no contesta»; el pedido termina ahí", () => {
-    const buttons = deliveryButtons(12);
+    const buttons = deliveryButtons(paid);
     fitsWhatsApp(buttons);
     assert.deepEqual(
       buttons.map((b) => parseCourierButton(b.id)),
@@ -51,7 +53,17 @@ describe("los botones caben en WhatsApp", () => {
   });
 
   it("esperando a un cliente que no contesta, sin esa opción", () => {
-    assert.equal(deliveryButtons(12, { waiting: true }).length, 2);
+    assert.equal(deliveryButtons(paid, { waiting: true }).length, 2);
+  });
+
+  it("con plata por cobrar no se ofrece «En portería» (A-12, 10/12)", () => {
+    for (const trip of [
+      { id: 12, paymentMethod: "efectivo", valueToCollect: 27_000 },
+      { id: 12, paymentMethod: "datafono", valueToCollect: null },
+      { id: 12, paymentMethod: null, valueToCollect: 40_000 },
+    ]) {
+      assert.deepEqual(deliveryButtons(trip).map((b) => parseCourierButton(b.id)), [{ kind: "delivered", tripId: 12, place: "customer" }, { kind: "no_answer", tripId: 12 }], JSON.stringify(trip));
+    }
   });
 
   it("cerrar un pendiente", () => {

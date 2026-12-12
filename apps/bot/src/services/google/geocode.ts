@@ -33,6 +33,10 @@ export type GeocodeOutcome =
       guessed?: boolean;
       /** Lo encontró Places, no Geocoding (se cobra aparte). */
       fromPlaces?: boolean;
+      /** Google devolvió otra placa de la escrita («120-82» por «120-36»): el
+       *  punto puede estar en otra cuadra. Si cae fuera de zona no se rechaza,
+       *  lo revisa la central (Calle 46 # 120-36, 10/12). */
+      otherPlate?: boolean;
     }
   | { kind: "not_found" }
   | { kind: "failed" }
@@ -370,7 +374,26 @@ export function interpretGeocode(data: GoogleGeocodeResponse, address = ""): Geo
   if (otherPlace) return { kind: "not_found" };
   const sub = best.address_components?.find((c) => c.types.includes("neighborhood") || c.types.includes("sublocality"))?.long_name ?? null;
   const neighborhood = expected ? (sub ? `${sub}, ${expected.label}` : expected.label) : sub;
-  return { kind: "found", location: best.geometry.location, neighborhood, ...(namesAUnit(best) ? { unit: true } : {}) };
+  return {
+    kind: "found",
+    location: best.geometry.location,
+    neighborhood,
+    ...(namesAUnit(best) ? { unit: true } : {}),
+    ...(differentPlate(best, address) ? { otherPlate: true } : {}),
+  };
+}
+
+/** «120-36» de «Calle 46 # 120-36» (o de la placa de Google, «120-36»). */
+const PLATE_RE = /(\d{1,3})\s*[a-z]?\s*-\s*(\d{1,3})(?!\d)/u;
+
+/** La placa que devolvió Google no es la escrita: mismo cruce y otro número de casa. */
+function differentPlate(r: GoogleGeocodeResult, address: string): boolean {
+  const written = /#\s*(.+)$/u.exec(plain(address))?.[1];
+  const wrote = written ? PLATE_RE.exec(written) : null;
+  const plate = (r.address_components ?? []).find((c) => c.types.includes("street_number"))?.long_name;
+  const got = plate ? PLATE_RE.exec(plain(plate)) : null;
+  if (!wrote || !got) return false;
+  return wrote[1] !== got[1] || wrote[2] !== got[2];
 }
 
 /**

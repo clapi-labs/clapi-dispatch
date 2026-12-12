@@ -81,10 +81,18 @@ export const pickupButtons = (tripId: number) => [
 
 /** Cómo quedó la entrega. El servicio termina al marcarla: ya no se decide
  *  aquí si vuelve. Mientras espera a un cliente que no contesta, sin esa opción. */
-export const deliveryButtons = (tripId: number, { waiting = false } = {}) => [
-  { id: `${DONE_PREFIX}customer:finish:${tripId}`, title: "✅ Entregado" },
-  { id: `${DONE_PREFIX}gate:finish:${tripId}`, title: "🏢 En portería" },
-  ...(waiting ? [] : [{ id: `${NO_ANSWER_PREFIX}${tripId}`, title: "Cliente no contesta" }]),
+/** Hay que cobrarle al cliente al entregar: en efectivo o con datáfono. */
+export function collectsOnDelivery(trip: { paymentMethod: string | null; valueToCollect: number | null }): boolean {
+  if (trip.paymentMethod === "transferencia") return false;
+  return trip.paymentMethod === "efectivo" || trip.paymentMethod === "datafono" || (trip.valueToCollect ?? 0) > 0;
+}
+
+/** Sin «En portería» si hay que cobrar: en portería no hay a quién cobrarle
+ *  (A-12, 10/12: cobraba $27.000 y quedó en portería). */
+export const deliveryButtons = (trip: { id: number; paymentMethod: string | null; valueToCollect: number | null }, { waiting = false } = {}) => [
+  { id: `${DONE_PREFIX}customer:finish:${trip.id}`, title: "✅ Entregado" },
+  ...(collectsOnDelivery(trip) ? [] : [{ id: `${DONE_PREFIX}gate:finish:${trip.id}`, title: "🏢 En portería" }]),
+  ...(waiting ? [] : [{ id: `${NO_ANSWER_PREFIX}${trip.id}`, title: "Cliente no contesta" }]),
 ];
 
 /** Un encargo termina con un solo toque: no hay «Voy en camino», «Recogí» ni
