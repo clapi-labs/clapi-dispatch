@@ -298,8 +298,7 @@ export function singleTicket(trip: Trip, courierName?: string | null) {
     unlocated(trip)
       ? UNLOCATED_DELIVERY_NOTE
       : `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, street)}\n*Ruta en Google Maps:* ${mapsLink(trip.deliveryLocation ?? null, street)}`,
-    // Con cobro no hay «En portería» (deliveryButtons): no se le ofrece.
-    collectsOnDelivery(trip) ? "Cuando lo entregues, toca «Entregado»." : "Cuando lo entregues, toca «Entregado» o «En portería».",
+    "Cuando lo entregues, toca «Entregado» o «En portería».",
   ]);
 }
 

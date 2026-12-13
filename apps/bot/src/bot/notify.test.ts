@@ -111,8 +111,8 @@ describe("mensaje único: todo el servicio de una vez", () => {
     assert.doesNotMatch(sinPunto, /waze\.com/);
   });
 
-  it("con cobro no ofrece «En portería»; sin cobro sí", () => {
-    assert.match(notify.singleTicket(trip({ paymentMethod: "efectivo", valueToCollect: 30_000 }), "Pedro"), /toca «Entregado»\.$/);
+  it("«En portería» sale siempre, con o sin cobro", () => {
+    assert.match(notify.singleTicket(trip({ paymentMethod: "efectivo", valueToCollect: 30_000 }), "Pedro"), /toca «Entregado» o «En portería»\.$/);
     assert.match(notify.singleTicket(trip({ paymentMethod: "transferencia" }), "Pedro"), /toca «Entregado» o «En portería»\.$/);
   });
 

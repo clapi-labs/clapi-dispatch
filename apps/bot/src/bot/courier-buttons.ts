@@ -87,11 +87,11 @@ export function collectsOnDelivery(trip: { paymentMethod: string | null; valueTo
   return trip.paymentMethod === "efectivo" || trip.paymentMethod === "datafono" || (trip.valueToCollect ?? 0) > 0;
 }
 
-/** Sin «En portería» si hay que cobrar: en portería no hay a quién cobrarle
- *  (A-12, 10/12: cobraba $27.000 y quedó en portería). */
+/** «En portería» sale siempre (decisión del 13/12): qué marca es cosa del
+ *  domiciliario, el sistema no interviene. */
 export const deliveryButtons = (trip: { id: number; paymentMethod: string | null; valueToCollect: number | null }, { waiting = false } = {}) => [
   { id: `${DONE_PREFIX}customer:finish:${trip.id}`, title: "✅ Entregado" },
-  ...(collectsOnDelivery(trip) ? [] : [{ id: `${DONE_PREFIX}gate:finish:${trip.id}`, title: "🏢 En portería" }]),
+  { id: `${DONE_PREFIX}gate:finish:${trip.id}`, title: "🏢 En portería" },
   ...(waiting ? [] : [{ id: `${NO_ANSWER_PREFIX}${trip.id}`, title: "Cliente no contesta" }]),
 ];
 
