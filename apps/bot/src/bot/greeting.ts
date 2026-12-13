@@ -180,6 +180,28 @@ export function isBareThanks(text: string, { strict = false } = {}): boolean {
   return keys.test(words) && words.split(" ").every((w) => allowed.has(w) || GREETING_WORDS.has(w));
 }
 
+// Aceptar lo que se le mostró, con palabras: «Si», «Okk», «Perfecto», «Todo
+// está bien», «Ya puede pasar el domi» (12/12: no tocaban el botón y el pedido
+// no salía). Se comparan sin letras repetidas, como el mensaje: «correcto» queda «corecto».
+const squeeze = (w: string) => w.replace(/(\p{L})\1+/gu, "$1");
+const YES_WORDS = new Set(
+  [
+    "si", "ok", "okey", "okay", "oki", "dale", "listo", "lista", "perfecto", "perfecta", "correcto", "correcta", "confirmo", "confirmado",
+    "confirmada", "claro", "vale", "de", "una", "acuerdo", "todo", "esta", "bien", "asi", "es", "ya", "puede", "pueden", "pasar", "enviar",
+    "mandar", "envialo", "mandalo", "envien", "manden", "el", "la", "domi", "moto", "domiciliario", "por", "favor", "porfa", "porfavor",
+    "gracias", "senor", "senora", "y", "pues", "bueno", "super", "exacto", "eso",
+  ].map(squeeze),
+);
+const YES_KEYS = /\b(si|ok|okey|okay|oki|dale|listo|lista|perfect[oa]|corect[oa]|confirm(o|ad[oa])|claro|vale|de una|de acuerdo|esta bien|asi es|exacto|pueden? pasar|envialo|mandalo|envien|manden)\b/;
+
+/** «Sí», «okk», «perfecto, correcto», «ya puede pasar el domi»: acepta, sin
+ *  datos nuevos. Solo cuenta con el resumen del pedido ya mostrado. */
+export function isPlainYes(text: string): boolean {
+  const words = squeeze(plain(text));
+  if (!words || words.length > 60) return false;
+  return YES_KEYS.test(words) && words.split(" ").every((w) => YES_WORDS.has(w));
+}
+
 // Las formas de preguntar con quién se habla.
 const WHO_PATTERNS = [
   /\bquien (eres|es usted|sos|habla|me (habla|escribe|responde|contesta)|esta (hablando|escribiendo|respondiendo))\b/,

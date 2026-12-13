@@ -33,11 +33,24 @@ const PATTERNS: RegExp[] = [
  *  «le cancela al domi»: pagar, no cancelar. */
 const PAYING = /cancel\w*\s+(?:\S+\s+){0,3}?(?:efectivo|tarjeta|transferencia|nequi|daviplata|bancolombia|billete|datafono|\$|\d)|cancel\w*\s+(?:al|el)\s+(?:domi|domiciliario|valor|total)\b|cancel\w*\s+(?:cuando|contra)\b/;
 
+/** «Cancelar sólo los artículos agotados» (nota de un ticket): no es el pedido. */
+const NOT_THE_ORDER = /cancel\w*\s+(?:(?:solo|solamente|unicamente)\s+)?(?:(?:los|las|el|la)\s+)?(?:articulos?|productos?|items?|platos?|agotad[oa]s?)\b/;
+
+/**
+ * «Te cancelo por transferencia» (B-10, 12/12): «cancelar» como pagar, o una
+ * nota del ticket. Ni el modelo ni el texto lo cuentan como cancelar el pedido.
+ */
+export function mentionsCancelNotAsOrder(raw: string | null | undefined): boolean {
+  if (!raw?.trim()) return false;
+  const text = norm(raw);
+  return PAYING.test(text) || NOT_THE_ORDER.test(text);
+}
+
 /** Si el texto pide, sin duda, cancelar un pedido. */
 export function looksLikeCancelRequest(raw: string | null | undefined): boolean {
   if (!raw?.trim()) return false;
   const text = norm(raw);
-  if (PAYING.test(text)) return false;
+  if (PAYING.test(text) || NOT_THE_ORDER.test(text)) return false;
   return PATTERNS.some((p) => p.test(text));
 }
 
