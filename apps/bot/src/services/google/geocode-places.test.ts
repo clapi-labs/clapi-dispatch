@@ -263,3 +263,63 @@ describe("resolveGeocode: cuando Google no responde", () => {
     assert.equal(google.asked.length, 1);
   });
 });
+
+describe("resolveGeocode: la placa y el conjunto no coinciden (13/12)", () => {
+  // Geocoding ubicó la Calle 50 # 96-44 en Villa Fátima; el Conjunto Salamanca queda en Valle del Lili.
+  const VILLA_FATIMA = { lat: 3.3489, lng: -76.5137 };
+  const SALAMANCA = { lat: 3.3735, lng: -76.5235 };
+  const street: GoogleGeocodeResponse = {
+    status: "OK",
+    results: [
+      {
+        types: ["street_address"],
+        formatted_address: "Cl. 50 #96-44, Villa Fatima, Cali, Valle del Cauca, Colombia",
+        geometry: { location: VILLA_FATIMA, location_type: "ROOFTOP" },
+        address_components: [
+          { long_name: "96-44", types: ["street_number"] },
+          { long_name: "Calle 50", types: ["route"] },
+          { long_name: "Villa Fatima", types: ["neighborhood"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  };
+  const places = (at: { lat: number; lng: number } | null): NonNullable<Parameters<typeof resolveGeocode>[2]>["places"] => async () => ({
+    kind: "response",
+    data: { places: at ? [{ displayName: { text: "Conjunto Residencial Salamanca" }, formattedAddress: "Cl. 50 #96-44, Valle del Lili, Cali", location: { latitude: at.lat, longitude: at.lng } }] : [] },
+  });
+  const written = "Calle 50 #96-44, Conjunto residencial salamanca";
+
+  it("el conjunto queda lejos del punto de Geocoding: vale el conjunto y se confirma (❓)", async () => {
+    const google = fakeGoogle(() => street);
+    const { outcome } = await resolveGeocode(written, google.request, { places: places(SALAMANCA) });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.deepEqual(outcome.location, SALAMANCA);
+    assert.equal(outcome.guessed, true);
+  });
+
+  it("coinciden: vale la placa, con el nombre del conjunto", async () => {
+    const google = fakeGoogle(() => street);
+    const { outcome } = await resolveGeocode(written, google.request, { places: places({ lat: VILLA_FATIMA.lat + 0.001, lng: VILLA_FATIMA.lng }) });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.deepEqual(outcome.location, VILLA_FATIMA);
+    assert.equal(outcome.guessed, undefined);
+    assert.equal(outcome.placeChecked, true);
+  });
+
+  it("Places no lo conoce, o la dirección no nombra un conjunto: vale la placa sin más", async () => {
+    const google = fakeGoogle(() => street);
+    let asked = 0;
+    const counting: NonNullable<Parameters<typeof resolveGeocode>[2]>["places"] = async (...args) => {
+      asked++;
+      return places(null)!(...args);
+    };
+    const unknown = await resolveGeocode(written, google.request, { places: counting });
+    assert.deepEqual(unknown.outcome.kind === "found" && unknown.outcome.location, VILLA_FATIMA);
+    assert.equal(asked, 1);
+    await resolveGeocode("Calle 50 #96-44, Valle del Lili", google.request, { places: counting });
+    assert.equal(asked, 1, "sin conjunto no se consulta Places");
+  });
+});
