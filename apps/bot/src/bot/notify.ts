@@ -291,6 +291,7 @@ export function singleTicket(trip: Trip, courierName?: string | null) {
         : `*Está listo:* ya, desde las ${hour(trip.readyAt)}.`,
     `*Llévalo a:* ${trip.deliveryAddress}`,
     customer ? `*Cliente:* ${customer}` : null,
+    feeLine(trip),
     moneyLine(trip),
     trip.paymentMethod === "datafono" && "*Pide el datáfono en el restaurante.*",
     trip.notes && `*Indicaciones:* ${trip.notes}`,
