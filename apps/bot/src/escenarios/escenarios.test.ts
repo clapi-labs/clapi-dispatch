@@ -359,8 +359,8 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       assert.equal((await db.select().from(schema.demandRejections)).length, 1, "queda para la central");
     }));
 
-  it("otro pedido se lleva la moto entre la cotización y el «sí»: se le muestra el tiempo nuevo", () =>
-    scenario("El tiempo cambia antes del «sí» → «El tiempo cambió»", async (log) => {
+  it("otro pedido se lleva la moto entre la cotización y el «sí» y el tiempo sube un rango: se confirma igual", () =>
+    scenario("El tiempo sube un rango antes del «sí» → confirma con el tiempo nuevo", async (log) => {
       const r = await restaurant("Empanadas Cinco", BASE);
       const otro = await restaurant("Pizza Sur", km(-2.0));
       const m = await moto("Elena", km(2.9));
@@ -369,6 +369,25 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       assert.match(c.last, /10 - 15 minutos/);
       // Mientras el restaurante lo piensa, la moto recoge un pedido que va lejos al norte.
       await carrying(m, otro, km(4.0));
+      await c.confirma();
+      log.push(...c.log);
+      // 12/12: subir un rango ya no obliga a tocar «Confirmar» otra vez.
+      assert.doesNotMatch(c.last, /El tiempo cambió mientras confirmabas/);
+      const trips = await tripsOf(r.id);
+      assert.equal(trips.length, 1, "se crea con el primer «sí»");
+      assert.ok((trips[0].promisedPickupMin ?? 0) > 15, "con el tiempo nuevo, no el que se mostró");
+    }));
+
+  it("otro pedido se lleva la moto entre la cotización y el «sí» y el tiempo sube mucho: se le muestra el tiempo nuevo", () =>
+    scenario("El tiempo sube mucho antes del «sí» → «El tiempo cambió»", async (log) => {
+      const r = await restaurant("Empanadas Siete", BASE);
+      const otro = await restaurant("Pizza Norte", km(-3.0));
+      const m = await moto("Elena", km(2.9));
+      const c = chat(r);
+      await c.pide(CLIENTE, 0);
+      assert.match(c.last, /10 - 15 minutos/);
+      // Esta vez el pedido que recoge va mucho más lejos.
+      await carrying(m, otro, km(6.0));
       await c.confirma();
       log.push(...c.log);
       assert.match(c.last, /El tiempo cambió mientras confirmabas/);
