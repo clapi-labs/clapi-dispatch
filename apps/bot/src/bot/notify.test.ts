@@ -25,6 +25,11 @@ import {
   type World,
 } from "@/test-support/bot-env";
 
+/** Prueba del flujo por pasos («Recogí», mensaje 2, recordatorios): desde el 13/12 el
+ *  domiciliario recibe un solo mensaje. El flujo y sus pruebas siguen en la rama
+ *  `flujo/domiciliario-por-pasos`. */
+const SOLO_PASOS = "flujo por pasos (rama flujo/domiciliario-por-pasos)";
+
 /**
  * Los mensajes que el bot le manda al motorizado y al restaurante, y lo que
  * corre el tick (`notify.ts`): el formato de los mensajes 1 y 2, los
@@ -84,6 +89,35 @@ describe("returnFirstText: la sugerencia de devolverse", () => {
 
   it("sin nada a bordo antes de la recogida, nada", () => {
     assert.equal(notify.returnFirstText({ aboard: [], restaurant: "Pizza Nona", readyAt: null, minutes: 2, now }), null);
+  });
+});
+
+describe("mensaje único: todo el servicio de una vez", () => {
+  it("lleva dónde recoger con su mapa, a dónde llevarlo con Waze y Google Maps a la entrega, y el cliente", () => {
+    const text = notify.singleTicket(trip(), "Pedro Gómez");
+    assert.match(text, /^🛵 \*Pedro, tienes un nuevo pedido A-07\*/);
+    assert.match(text, /\*Recoge en:\* Pizza Nona · Calle 5 # 38-10\nhttps:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=3\.45,-76\.53/);
+    assert.match(text, /\*Llévalo a:\* Calle 10 # 5-20 · Torre 2 apto 301/);
+    assert.match(text, /\*Cliente:\* Marta Ríos · 300 123 4567/);
+    assert.match(text, /\*Ruta en Waze:\* https:\/\/waze\.com\/ul\?ll=3\.46,-76\.52&navigate=yes/);
+    assert.match(text, /\*Ruta en Google Maps:\* https:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=3\.46,-76\.52/);
+    assert.ok(!text.includes("waze.com/ul?ll=3.45"), "Waze solo a la entrega");
+    assert.ok(!text.includes("Recogí"));
+  });
+
+  it("sin punto de entrega en el mapa, busca la calle sin torre ni apto; sin punto aprobado por la central, lo avisa", () => {
+    const sinPunto = notify.singleTicket(trip({ deliveryLocation: null, kind: "delivery" }), "Pedro");
+    assert.ok(sinPunto.includes(notify.UNLOCATED_DELIVERY_NOTE));
+    assert.doesNotMatch(sinPunto, /waze\.com/);
+  });
+
+  it("con cobro no ofrece «En portería»; sin cobro sí", () => {
+    assert.match(notify.singleTicket(trip({ paymentMethod: "efectivo", valueToCollect: 30_000 }), "Pedro"), /toca «Entregado»\.$/);
+    assert.match(notify.singleTicket(trip({ paymentMethod: "transferencia" }), "Pedro"), /toca «Entregado» o «En portería»\.$/);
+  });
+
+  it("con datáfono le dice que lo pida en el restaurante", () => {
+    assert.ok(notify.singleTicket(trip({ paymentMethod: "datafono" }), "Pedro").includes("Pide el datáfono en el restaurante."));
   });
 });
 
@@ -280,7 +314,23 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   after(closeTestDatabase);
 
   describe("moto asignada (notifyAssigned)", () => {
-    it("el motorizado recibe el mensaje 1 con sus tres botones de recogida", async () => {
+    it("el motorizado recibe un solo mensaje con todo y los botones de entrega; tocar «Recogí» o el GPS no mandan otro", async () => {
+      const w = await world();
+      const { trip: t } = await assignedTrip(w);
+      await notify.notifyAssigned(t.id);
+      const tickets = toCourier(w);
+      assert.equal(tickets.length, 1);
+      const text = plain(tickets[0].text);
+      assert.match(text, /^🛵 \*Pedro, tienes un nuevo pedido A-\d+\*/);
+      assert.match(text, /\*Recoge en:\* Pizza Nona · Calle 5 # 38-10/);
+      assert.match(text, /\*Llévalo a:\*/);
+      assert.ok(tickets[0].buttons.some((b) => b.id === `done:customer:finish:${t.id}`));
+      assert.ok(!tickets[0].buttons.some((b) => b.id.startsWith("picked:") || b.id.startsWith("pickdebt:")));
+      await notify.notifyPicked(t.id, { byGps: true });
+      assert.equal(toCourier(w).length, 1, "no hay mensaje 2");
+    });
+
+    it("el motorizado recibe el mensaje 1 con sus tres botones de recogida", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await assignedTrip(w);
       await notify.notifyAssigned(t.id);
@@ -339,7 +389,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.equal(outbox.length, 1);
     });
 
-    it("si recoge donde ya tiene un datáfono pendiente, se le dice que aproveche y la plata entra en su ruta", async () => {
+    it("si recoge donde ya tiene un datáfono pendiente, se le dice que aproveche y la plata entra en su ruta", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       await debtWithDeliveredTrip(w, "datafono");
       const { debt: owed } = await debtWithDeliveredTrip(w, "plata");
@@ -383,7 +433,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.match(rest[0], /^🛵 \*Pedro, tienes un nuevo pedido/);
     });
 
-    it("lo ya recogido solo deja la entrega en la lista", async () => {
+    it("lo ya recogido solo deja la entrega en la lista", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const first = await ticketed(w);
       await new Promise((r) => setTimeout(r, 15));
@@ -407,7 +457,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.match(route, /^🧭 \*Tu ruta:\*\n1\. ➡️ /);
     });
 
-    it("también va en lo que se le contesta después (por ejemplo, el mensaje 2)", async () => {
+    it("también va en lo que se le contesta después (por ejemplo, el mensaje 2)", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const first = await ticketed(w);
       await ticketed(w);
@@ -440,7 +490,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       return { first, second, text: plain(toCourier(w)[0].text) };
     }
 
-    it("se le dice por qué conviene: mismo restaurante, ya está listo y cuánto se demora el que lleva", async () => {
+    it("se le dice por qué conviene: mismo restaurante, ya está listo y cuánto se demora el que lleva", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { first, text } = await returnFirst(w, "R C C");
       assert.match(
@@ -451,7 +501,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.match(text, new RegExp(`Si ya estás por entregar ${first.trip.code}, entrégalo primero y luego vienes\\.`));
     });
 
-    it("sin los minutos del engine (asignado a mano), la sugerencia va sin el número", async () => {
+    it("sin los minutos del engine (asignado a mano), la sugerencia va sin el número", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { text } = await returnFirst(w, "R C C", null);
       assert.match(text, /Te conviene devolverte por él y entregar los dos seguidos\./);
@@ -465,7 +515,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   });
 
   describe("«Recogí», «Voy en camino», cambios y quitarle el pedido", () => {
-    it("el mensaje 2 cita el mensaje 1 de ese pedido y trae los botones de entrega", async () => {
+    it("el mensaje 2 cita el mensaje 1 de ese pedido y trae los botones de entrega", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await assignedTrip(w);
       await notify.notifyAssigned(t.id);
@@ -515,7 +565,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.equal(outbox.length, 0);
     });
 
-    it("la ficha que se reenvía va en la fase en que está el pedido", async () => {
+    it("la ficha que se reenvía va en la fase en que está el pedido", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t, assignment } = await ticketed(w);
       const send = (a: Parameters<typeof notify.sendCourierTicket>[3]) => notify.sendCourierTicket(w.courier.phone, t, "Pedro", { ...a, courierId: w.courier.id });
@@ -586,7 +636,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   });
 
   describe("remindCouriers(): recordatorios (una vez por asignación)", () => {
-    it("a quien no ha confirmado después de seenReminderMinutes: «¿ya vas por el pedido?», con «Voy en camino» y «Recogí»", async () => {
+    it("a quien no ha confirmado después de seenReminderMinutes: «¿ya vas por el pedido?», con «Voy en camino» y «Recogí»", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(4) });
@@ -597,7 +647,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.ok((await getAssignment(t.id)).seenReminderAt);
     });
 
-    it("cita el mensaje 1 del pedido", async () => {
+    it("cita el mensaje 1 del pedido", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await assignedTrip(w);
       await notify.notifyAssigned(t.id);
@@ -617,7 +667,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.equal((await getAssignment(t.id)).seenReminderAt, null);
     });
 
-    it("respeta lo que configure la agencia", async () => {
+    it("respeta lo que configure la agencia", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       await setBotConfig({ seenReminderMinutes: 1 });
       const { trip: t } = await ticketed(w);
@@ -625,7 +675,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), [t.id]);
     });
 
-    it("solo lo recuerda una vez: el siguiente tick no repite el mismo aviso", async () => {
+    it("solo lo recuerda una vez: el siguiente tick no repite el mismo aviso", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(4) });
@@ -634,7 +684,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.equal(toCourier(w).length, 1);
     });
 
-    it("dos ticks a la vez no lo mandan dos veces (se reclama con un UPDATE condicional)", async () => {
+    it("dos ticks a la vez no lo mandan dos veces (se reclama con un UPDATE condicional)", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(4) });
@@ -650,7 +700,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), []);
     });
 
-    it("con la comida para dentro de un rato no lo molesta todavía (espera hasta readyLeadMinutes antes)", async () => {
+    it("con la comida para dentro de un rato no lo molesta todavía (espera hasta readyLeadMinutes antes)", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w, { readyAt: new Date(Date.now() + 30 * 60_000) });
       await setAssignment(t.id, { assignedAt: minutesAgo(5) });
@@ -660,7 +710,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), [t.id]);
     });
 
-    it("«ya está listo»: a quien confirmó pero no ha recogido, pasados pickupLateMinutes, con los tres botones de recogida", async () => {
+    it("«ya está listo»: a quien confirmó pero no ha recogido, pasados pickupLateMinutes, con los tres botones de recogida", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(11), seenAt: minutesAgo(8) });
@@ -672,7 +722,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), [], "una sola vez");
     });
 
-    it("cuenta desde readyAt cuando es posterior a la asignación, y desde la asignación si se asignó tarde", async () => {
+    it("cuenta desde readyAt cuando es posterior a la asignación, y desde la asignación si se asignó tarde", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       // Lista hace 5 min, asignada hace 20: todavía falta (listo + 10).
       const early = await ticketed(w, { readyAt: minutesAgo(5) });
@@ -683,7 +733,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), [early.trip.id]);
     });
 
-    it("asignada tarde (la comida ya estaba lista): cuenta desde la asignación, no antes", async () => {
+    it("asignada tarde (la comida ya estaba lista): cuenta desde la asignación, no antes", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w, { readyAt: minutesAgo(30) });
       await setAssignment(t.id, { assignedAt: minutesAgo(5), seenAt: minutesAgo(4) });
@@ -692,7 +742,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.remindCouriers(), [t.id]);
     });
 
-    it("en el punto de recogida solo corre el «ya está listo», no el «¿ya vas?»", async () => {
+    it("en el punto de recogida solo corre el «ya está listo», no el «¿ya vas?»", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(11), atPickupAt: minutesAgo(1) });
@@ -700,7 +750,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.match(toCourier(w)[0].text, /ya está listo en Pizza Nona/);
     });
 
-    it("si pasaron los dos plazos, primero «¿ya vas?», luego «ya está listo», y después nada", async () => {
+    it("si pasaron los dos plazos, primero «¿ya vas?», luego «ya está listo», y después nada", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t } = await ticketed(w);
       await setAssignment(t.id, { assignedAt: minutesAgo(15) });
@@ -727,7 +777,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
     });
 
     describe("con paradas previas (no ir todavía no es demora)", () => {
-      it("al segundo pedido no se le recuerda mientras no le toque recogerlo", async () => {
+      it("al segundo pedido no se le recuerda mientras no le toque recogerlo", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const first = await ticketed(w);
         await new Promise((r) => setTimeout(r, 15));
@@ -755,7 +805,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
         assert.equal(outbox.length, 0);
       });
 
-      it("cada motorizado se evalúa por su cuenta", async () => {
+      it("cada motorizado se evalúa por su cuenta", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const lone = await createCourier({ name: "Luis Pérez", status: "available" });
         await ticketed(w);

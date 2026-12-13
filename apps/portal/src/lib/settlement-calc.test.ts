@@ -26,11 +26,11 @@ describe("byDay (semana lunes 16 – domingo 22 de nov de 2026, hora de Colombia
     assert.ok(days.every((d) => d.deliveredCount === 0 && d.total === 0 && d.agencyShare === 0));
   });
 
-  it("reparte por día de Colombia: las 11 p. m. del lunes (04:00 UTC del martes) son del lunes", () => {
+  it("reparte por jornada de Colombia: hasta la 1:30 a. m. del martes (06:30 UTC) es del lunes", () => {
     const days = byDay(
       [
-        row("A", 5_000, "2026-11-17T04:00:00Z"), // lunes 23:00 Colombia
-        row("A", 7_000, "2026-11-17T05:00:00Z"), // martes 00:00 Colombia
+        row("A", 5_000, "2026-11-17T06:29:00Z"), // martes 01:29 Colombia: jornada del lunes
+        row("A", 7_000, "2026-11-17T06:30:00Z"), // martes 01:30 Colombia
       ],
       "2026-11-18",
     );
@@ -38,12 +38,12 @@ describe("byDay (semana lunes 16 – domingo 22 de nov de 2026, hora de Colombia
     assert.deepEqual([days[1].deliveredCount, days[1].total], [1, 7_000]);
   });
 
-  it("el cambio de semana: el domingo 23:59 es de esta semana; el lunes 00:00 no", () => {
+  it("el cambio de semana: hasta el lunes 1:29 a. m. es de esta semana; desde la 1:30 no", () => {
     const days = byDay(
       [
-        row("A", 1_000, "2026-11-23T04:59:59Z"), // domingo 22, 23:59:59 Colombia
-        row("A", 9_000, "2026-11-23T05:00:00Z"), // lunes 23: otra semana
-        row("A", 3_000, "2026-11-16T04:59:59Z"), // domingo 15: semana anterior
+        row("A", 1_000, "2026-11-23T06:29:59Z"), // lunes 23, 01:29:59 Colombia: jornada del domingo 22
+        row("A", 9_000, "2026-11-23T06:30:00Z"), // lunes 23, 01:30: otra semana
+        row("A", 3_000, "2026-11-16T06:29:59Z"), // jornada del domingo 15: semana anterior
       ],
       "2026-11-18",
     );
@@ -60,7 +60,7 @@ describe("byDay (semana lunes 16 – domingo 22 de nov de 2026, hora de Colombia
 
 describe("onDay", () => {
   it("deja solo los viajes de ese día de Colombia, y por moto agrega bien", () => {
-    const rows = [row("A", 5_000, "2026-11-18T10:00:00Z"), row("B", 6_000, "2026-11-19T03:00:00Z", 2), row("A", 7_000, "2026-11-19T05:00:00Z")];
+    const rows = [row("A", 5_000, "2026-11-18T10:00:00Z"), row("B", 6_000, "2026-11-19T03:00:00Z", 2), row("A", 7_000, "2026-11-19T06:30:00Z")];
     const wed = onDay(rows, "2026-11-18");
     assert.equal(wed.length, 2, "las 03:00 UTC son las 22:00 del miércoles en Colombia");
     const body = summarize(wed);

@@ -1,11 +1,11 @@
-import { and, eq, gte, inArray, isNotNull, lt, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, lt, type SQL } from "drizzle-orm";
 
 import { courierAdjustmentsOfWeek, db, getDuesStart, schema, weekPayments } from "@dispatch/shared/db";
 import { duesStatus } from "@dispatch/shared/domain/weekly-dues";
 
 import { AGENCY_RATE, byDay, onDay, summarize, type DeliveredRow } from "@/lib/settlement-calc";
 import type { CourierAdjustment, Settlement, SettlementRow } from "@/lib/types";
-import { bogotaDate, weekRange } from "@/lib/week";
+import { bogotaDate, dayStart, weekRange } from "@/lib/week";
 
 /**
  * El cierre, desde los viajes entregados y los cancelados con cobro (hora de
@@ -124,8 +124,8 @@ async function withDues(rows: SettlementRow[], week: string, now = new Date()): 
 
 export async function getSettlement(filter: SettlementFilter = {}): Promise<Settlement> {
   if (!filter.semana && !filter.dia) {
-    // Sin filtros: solo hoy. Sin tope superior, como siempre (algo «de hoy» más tarde sigue siendo de hoy).
-    return summarize(await chargedBetween(sql`date_trunc('day', now() at time zone 'America/Bogota') at time zone 'America/Bogota'`));
+    // Sin filtros: solo la jornada de hoy (hasta la 1:30 a. m. sigue la de ayer). Sin tope superior, como siempre (algo «de hoy» más tarde sigue siendo de hoy).
+    return summarize(await chargedBetween(dayStart(bogotaDate(Date.now()))));
   }
 
   const anchor = filter.dia ?? filter.semana ?? bogotaDate(Date.now());

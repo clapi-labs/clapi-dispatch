@@ -24,7 +24,8 @@ export default function ArqueoPage() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [today, setToday] = useState(() => bogotaDate(Date.now()));
   const [week, setWeek] = useState(() => weekStart(bogotaDate(Date.now())));
-  const [tab, setTab] = useState<Tab>("semana");
+  // Abre en el día de hoy: la semana completa confundía con lo del día.
+  const [tab, setTab] = useState<Tab>(() => bogotaDate(Date.now()));
   // Se sube al marcar o quitar «Pagó»: recarga la semana con el cambio.
   const [reload, setReload] = useState(0);
   const [unpaying, setUnpaying] = useState<SettlementRow | null>(null);
@@ -39,7 +40,7 @@ export default function ArqueoPage() {
   const data = loaded.data;
   const loading = loaded.key !== key;
 
-  // «Hoy» puede cambiar con la pantalla abierta (pasa la medianoche de Colombia).
+  // «Hoy» puede cambiar con la pantalla abierta (termina la jornada a la 1:30 a. m.).
   useEffect(() => {
     const id = setInterval(() => setToday(bogotaDate(Date.now())), 60_000);
     return () => clearInterval(id);
