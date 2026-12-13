@@ -215,7 +215,7 @@ Los cortes, los márgenes y, si hace falta, el tiempo por parada se ajustarán c
 
 ### Cupo por moto
 
-Issue #162, desde la versión `2026.12.3`. Una moto lleva **hasta 5 pedidos** (`MAX_PEDIDOS`), igual con demanda alta que con baja. Antes eran 3 en pico y 2 en valle: con mucha demanda, una moto que tenía todo de camino quedaba fuera por el número y el pedido terminaba en una moto lejana o sin moto.
+Issue #162, desde la versión `2026.12.3`. Una moto lleva **hasta 3 pedidos** (`MAX_PEDIDOS`), igual con demanda alta que con baja. El 13/12, en operación real, se volvió a 3 por decisión de la central (con 5 una moto llegó a cargar de más). Antes de #162 eran 3 en pico y 2 en valle: con mucha demanda, una moto que tenía todo de camino quedaba fuera por el número y el pedido terminaba en una moto lejana o sin moto.
 
 El 5 es un tope, no una meta. Lo que manda son los tiempos: una moto recibe otro pedido solo si pasa todas las reglas de siempre (no retrasa de más lo que lleva, no da una vuelta grande con otra moto cerca, no hace esperar la comida por encima de la que llega primero; ver «Rutas sin vueltas raras»). Que una lleve 3 y otra 0 está bien si así todo llega antes; la equidad solo decide cuando los tiempos son parecidos. Los regresos al restaurante no ocupan cupo.
 
