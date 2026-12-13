@@ -4,11 +4,15 @@
  * servidor corre en UTC y no se puede depender de la zona de la máquina.
  *
  * Una fecha de calendario va como texto `YYYY-MM-DD`. La semana va de lunes
- * a domingo. Los límites de un día son [medianoche de Colombia, medianoche
- * siguiente), es decir, 05:00 UTC de ese día y 05:00 UTC del siguiente.
+ * a domingo. El día es la jornada de la agencia: va de la 1:30 a. m. de
+ * Colombia a la 1:30 a. m. siguiente (06:30 UTC a 06:30 UTC). Lo que pasa
+ * entre la medianoche y la 1:30 es del día anterior: el servicio de la noche
+ * sigue siendo de ese día.
  */
 
 const BOGOTA_OFFSET_MS = 5 * 3600_000;
+/** La jornada termina a la 1:30 a. m.: hasta esa hora sigue siendo el día anterior. */
+export const JORNADA_CUTOFF_MS = 90 * 60_000;
 const DAY_MS = 86400_000;
 
 export const DAY_NAMES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"] as const;
@@ -45,15 +49,16 @@ export function addDays(ymd: string, days: number): string {
   return fromDayNumber(dayNumber(ymd) + days);
 }
 
-/** La fecha de calendario de Colombia a la que pertenece un instante. */
+/** La jornada (fecha de Colombia) a la que pertenece un instante: hasta la
+ *  1:30 a. m. es todavía la del día anterior. */
 export function bogotaDate(instant: Date | number): string {
   const ms = typeof instant === "number" ? instant : instant.getTime();
-  return fromDayNumber(Math.floor((ms - BOGOTA_OFFSET_MS) / DAY_MS));
+  return fromDayNumber(Math.floor((ms - BOGOTA_OFFSET_MS - JORNADA_CUTOFF_MS) / DAY_MS));
 }
 
-/** El instante (UTC) en que empieza ese día en Colombia: 00:00 de Bogotá. */
+/** El instante (UTC) en que empieza esa jornada: la 1:30 a. m. de Bogotá. */
 export function dayStart(ymd: string): Date {
-  return new Date(dayNumber(ymd) * DAY_MS + BOGOTA_OFFSET_MS);
+  return new Date(dayNumber(ymd) * DAY_MS + BOGOTA_OFFSET_MS + JORNADA_CUTOFF_MS);
 }
 
 /** 0 = lunes … 6 = domingo. */
@@ -72,9 +77,9 @@ export type WeekDay = {
   date: string;
   /** 0 = lunes … 6 = domingo. */
   index: number;
-  /** Desde (incluido), medianoche de Colombia. */
+  /** Desde (incluido), la 1:30 a. m. de Colombia. */
   from: Date;
-  /** Hasta (excluido), la medianoche siguiente. */
+  /** Hasta (excluido), la 1:30 a. m. siguiente. */
   to: Date;
 };
 
@@ -83,9 +88,9 @@ export type WeekRange = {
   start: string;
   /** El domingo. */
   end: string;
-  /** Lunes 00:00 de Colombia (incluido). */
+  /** Lunes 1:30 a. m. de Colombia (incluido). */
   from: Date;
-  /** Lunes siguiente 00:00 de Colombia (excluido): el domingo 23:59:59.999 queda dentro. */
+  /** Lunes siguiente 1:30 a. m. de Colombia (excluido): la noche del domingo queda dentro. */
   to: Date;
   days: WeekDay[];
 };

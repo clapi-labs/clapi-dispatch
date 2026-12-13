@@ -1,4 +1,4 @@
-import { addDays, bogotaDate, dayStart, weekStart } from "./week";
+import { addDays, bogotaDate, dayStart, JORNADA_CUTOFF_MS, weekStart } from "./week";
 
 /**
  * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): cada moto le
@@ -14,7 +14,8 @@ const DEADLINE_HOUR = 6;
 
 /** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 06:00 de Colombia. */
 export function duesDeadline(ymd: string): Date {
-  return new Date(dayStart(addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY)).getTime() + DEADLINE_HOUR * 3600_000);
+  // `dayStart` es la 1:30 a. m. (inicio de la jornada): el plazo sigue contando desde la medianoche.
+  return new Date(dayStart(addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY)).getTime() - JORNADA_CUTOFF_MS + DEADLINE_HOUR * 3600_000);
 }
 
 /** El lunes de la última semana cuyo plazo ya venció en `now`. */

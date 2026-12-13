@@ -2,6 +2,7 @@ import { and, desc, eq, gte, isNotNull, ne, or, sql } from "drizzle-orm";
 
 import { courierRoutesFor, db, getBotConfig, getEngineConfig, openTripCondition, routeKm, schema, tripChargeHistory, type CourierRouteStop } from "@dispatch/shared/db";
 import { isTripOpen, phaseAlertAt, tripBlockage, type DeliveryPlace } from "@dispatch/shared";
+import { bogotaDate, dayStart } from "@/lib/week";
 
 export type TripRow = typeof schema.trips.$inferSelect;
 export type AssignmentRow = typeof schema.assignments.$inferSelect;
@@ -52,7 +53,7 @@ export type TripWithAssignment = TripRow & {
 };
 
 /** Lo que el tablero necesita: los viajes abiertos (sin importar cuándo se
- *  crearon) y los que se movieron hoy, hora de Colombia — no toda la historia,
+ *  crearon) y los que se movieron en la jornada de hoy (hora de Colombia; hasta la 1:30 a. m. sigue la de ayer) — no toda la historia,
  *  que crece cada día y se pedía completa en cada actualización. El arqueo
  *  saca sus cifras aparte. Con el domiciliario asignado si lo hay: `leftJoin`
  *  porque un viaje recién creado todavía no tiene fila en `assignments`. El
@@ -141,7 +142,7 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
       or(
         eq(schema.trips.status, "pending"),
         openTripCondition(),
-        gte(schema.trips.updatedAt, sql`date_trunc('day', now() at time zone 'America/Bogota') at time zone 'America/Bogota'`),
+        gte(schema.trips.updatedAt, dayStart(bogotaDate(Date.now()))),
       ),
     )
     .orderBy(desc(schema.trips.createdAt));

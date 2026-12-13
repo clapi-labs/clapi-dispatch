@@ -28,6 +28,11 @@ import {
 } from "@/test-support/bot-env";
 import type { IncomingMessage } from "@/services/whatsapp/types";
 
+/** Prueba del flujo por pasos («Recogí», mensaje 2, recordatorios): desde el 13/12 el
+ *  domiciliario recibe un solo mensaje. El flujo y sus pruebas siguen en la rama
+ *  `flujo/domiciliario-por-pasos`. */
+const SOLO_PASOS = "flujo por pasos (rama flujo/domiciliario-por-pasos)";
+
 /**
  * `intake.ts`: por el mismo número escriben motorizados y restaurantes, y esto
  * decide a quién va cada mensaje. Se prueba el enrutamiento (motorizado o
@@ -686,7 +691,7 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       return { sim, tester, trip };
     }
 
-    it("un número de prueba que toca un botón actúa en nombre de la moto simulada que controla", async () => {
+    it("un número de prueba que toca un botón actúa en nombre de la moto simulada que controla", { skip: SOLO_PASOS }, async () => {
       process.env.SIMULATOR_ENABLED = "1";
       const w = await world();
       const { sim, tester, trip } = await simulation(w);

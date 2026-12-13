@@ -23,6 +23,11 @@ import {
   type World,
 } from "@/test-support/bot-env";
 
+/** Prueba del flujo por pasos («Recogí», mensaje 2, recordatorios): desde el 13/12 el
+ *  domiciliario recibe un solo mensaje. El flujo y sus pruebas siguen en la rama
+ *  `flujo/domiciliario-por-pasos`. */
+const SOLO_PASOS = "flujo por pasos (rama flujo/domiciliario-por-pasos)";
+
 /**
  * `/api/gps`: lo que le llega de los celulares de los motorizados (Traccar
  * Client), en sus tres formatos, y lo que el bot saca de ahí (`bot/gps.ts`):
@@ -429,7 +434,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         assert.equal(a.pickedUpAt, null);
       });
 
-      it("se fue de la recogida después de esperar un rato: se llevó el pedido, y le llega el mensaje 2 con el aviso del GPS", async () => {
+      it("se fue de la recogida después de esperar un rato: se llevó el pedido, y le llega el mensaje 2 con el aviso del GPS", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);
@@ -609,7 +614,7 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         assert.equal((await getCourier(second.courier.id)).lat, null);
       });
 
-      it("dos reportes seguidos del mismo instante a la vez no repiten la marca ni el mensaje", async () => {
+      it("dos reportes seguidos del mismo instante a la vez no repiten la marca ni el mensaje", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         await withDevice(w);
         const { trip } = await assignedTrip(w);

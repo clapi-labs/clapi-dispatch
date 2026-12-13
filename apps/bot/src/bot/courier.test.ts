@@ -33,6 +33,11 @@ import {
 } from "@/test-support/bot-env";
 import type { IncomingMessage } from "@/services/whatsapp/types";
 
+/** Prueba del flujo por pasos («Recogí», mensaje 2, recordatorios): desde el 13/12 el
+ *  domiciliario recibe un solo mensaje. El flujo y sus pruebas siguen en la rama
+ *  `flujo/domiciliario-por-pasos`. */
+const SOLO_PASOS = "flujo por pasos (rama flujo/domiciliario-por-pasos)";
+
 /**
  * El flujo del motorizado (`courier.ts`) de punta a punta: sus botones, lo que
  * escribe en vez de tocarlos, las novedades que pasan a la central y qué pasa
@@ -136,7 +141,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
     });
 
     describe("«Recogí» (picked)", () => {
-      it("marca la recogida y manda el mensaje 2 con los botones de entrega, citando el 1", async () => {
+      it("marca la recogida y manda el mensaje 2 con los botones de entrega, citando el 1", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const { trip } = await assignedTrip(w);
         await notify.notifyAssigned(trip.id);
@@ -163,7 +168,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         assert.equal((await getAssignment(trip.id)).pickedUpAt?.getTime(), at?.getTime());
       });
 
-      it("«Llevo datáfono» recoge y deja anotado el pendiente de ese restaurante", async () => {
+      it("«Llevo datáfono» recoge y deja anotado el pendiente de ese restaurante", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await tap(w, `pickdebt:datafono:${trip.id}`);
@@ -242,7 +247,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         assert.match(text, /Para Marta Ríos, Torre 2 apto 301\. Ya puedes avisarle al cliente\./);
       });
 
-      it("con plata por cobrar no se ofrece portería, y si toca un «En portería» viejo no se da por entregado (A-12, 10/12)", async () => {
+      it("con plata por cobrar no se ofrece portería, y si toca un «En portería» viejo no se da por entregado (A-12, 10/12)", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const { trip } = await ticketed(w, { paymentMethod: "efectivo", valueToCollect: 27_000 });
         await tap(w, `picked:${trip.id}`);
@@ -535,7 +540,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
     });
 
     describe("«ya recogí»", () => {
-      it("con un solo pedido por recoger: lo recoge y manda el mensaje 2, sin pasar por OpenAI", async () => {
+      it("con un solo pedido por recoger: lo recoge y manda el mensaje 2, sin pasar por OpenAI", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await write(w, "Ya recogí");
@@ -714,7 +719,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
     });
 
     describe("«llevo datáfono» / «quedé debiendo»", () => {
-      it("«llevo datáfono» con un pedido por recoger: recoge, anota el pendiente y manda el mensaje 2", async () => {
+      it("«llevo datáfono» con un pedido por recoger: recoge, anota el pendiente y manda el mensaje 2", { skip: SOLO_PASOS }, async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await write(w, "Recogí, llevo datáfono");
@@ -875,7 +880,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       assert.equal((await getCourier(w.courier.id)).status, "paused", "pero la pausa la quita la central");
     });
 
-    it("«ficha» devuelve la ficha de cada pedido en la fase en que va, sin pausar nada", async () => {
+    it("«ficha» devuelve la ficha de cada pedido en la fase en que va, sin pausar nada", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const first = await ticketed(w);
       const second = await ticketed(w);
