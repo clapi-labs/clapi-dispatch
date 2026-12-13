@@ -86,6 +86,7 @@ import {
   helpText,
   isBareGreeting,
   isBareThanks,
+  isPlainYes,
   onlyAsksWhoIAm,
   stillOnOrderText,
   sure,
@@ -1185,7 +1186,10 @@ async function respond(ctx: Context) {
     draft = removeDeliveries(draft, keepOne.length ? keepOne : [...new Set([...(fields.quitar ?? []), ...dropLastOf(text, draft.entregas)])]).draft;
     // Vale solo si lo que acepta es el pedido completo que ya se le mostró
     // (paso 5): dar los datos o el tiempo no es confirmar.
-    confirms = pressedConfirm || extraction.confirms;
+    // «Si», «Perfecto», «Ya puede pasar el domi» con el resumen ya mostrado es
+    // aceptar, aunque el modelo no lo marque (12/12: el pedido no salía).
+    const saysYes = onlyText && !message.replyTo && before.etapa === "cotizado" && !!before.resumenMostrado && isPlainYes(text);
+    confirms = pressedConfirm || extraction.confirms || saysYes;
   }
 
   // Lo que queda es pedir o cotizar: fuera de horario no se recibe. Las
@@ -1274,6 +1278,16 @@ async function respond(ctx: Context) {
   if (!deliveries.length) {
     if (!progressed && countFields(known) <= (restaurant ? 1 : 0) && conversation.failedAttempts === 0) {
       await save(ctx, draft);
+      // Con pedidos en curso, lo que no trae dirección ni pide una moto habla
+      // de ellos («Listo», «A-66», «Ya puede pasar el domi»): se responde su
+      // estado, no «para hacer el pedido envíame…» (30 veces el 12/12).
+      if (reads && !pins.length && !imageIds.length && intent !== "pedir" && intent !== "cotizar") {
+        const about = (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ?? (await tripFromCodeInText(conversation.id, text));
+        if (about || (await openTrips(conversation.id)).length) {
+          await answerStatus(conversation, message.phone, about);
+          return;
+        }
+      }
       // Quiere pedir: de una los datos del pedido, sin hacerle creer que
       // primero hay que cotizar. Si solo pregunta el precio, la dirección.
       const reply =
