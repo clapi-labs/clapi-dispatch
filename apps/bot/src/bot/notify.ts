@@ -283,7 +283,12 @@ export function singleTicket(trip: Trip, courierName?: string | null) {
   return paragraphs([
     `🛵 *${first ? `${first}, tienes` : "Tienes"} un nuevo pedido ${trip.code}*`,
     `*Recoge en:* ${pickup}\n${mapsLink(trip.pickupLocation ?? null, trip.pickupAddress ?? trip.originRestaurantName)}`,
-    trip.readyAt && trip.readyAt.getTime() > Date.now() ? `*Está listo a las:* ${hour(trip.readyAt)}` : null,
+    // Siempre, según lo que dijo el restaurante: así sabe a qué hora llegar.
+    !trip.readyAt
+      ? "*Está listo:* el restaurante no dijo la hora."
+      : trip.readyAt.getTime() > Date.now()
+        ? `*Está listo a las:* ${hour(trip.readyAt)}`
+        : `*Está listo:* ya, desde las ${hour(trip.readyAt)}.`,
     `*Llévalo a:* ${trip.deliveryAddress}`,
     customer ? `*Cliente:* ${customer}` : null,
     moneyLine(trip),
