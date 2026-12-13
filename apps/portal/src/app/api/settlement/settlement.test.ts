@@ -6,9 +6,8 @@ import { eq } from "drizzle-orm";
 import { db, schema, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
-import { addDays, bogotaDate, weekRange } from "@/lib/week";
+import { addDays, bogotaDate, dayStart, weekRange } from "@/lib/week";
 import { assignedTrip, botCalls, createCourier, installMocks, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
-import { bogotaDate, dayStart } from "@/lib/week";
 
 /**
  * El arqueo (`GET /api/settlement`): el cierre del día desde los viajes
