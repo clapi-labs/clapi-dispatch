@@ -33,6 +33,8 @@ export type GeocodeOutcome =
       guessed?: boolean;
       /** Lo encontró Places, no Geocoding (se cobra aparte). */
       fromPlaces?: boolean;
+      /** Places confirmó que el conjunto que nombra la dirección está en ese punto. */
+      placeChecked?: boolean;
       /** Google devolvió otra placa de la escrita («120-82» por «120-36»): el
        *  punto puede estar en otra cuadra. Si cae fuera de zona no se rechaza,
        *  lo revisa la central (Calle 46 # 120-36, 10/12). */
@@ -71,6 +73,21 @@ const pinpoints = (r: GoogleGeocodeResult) => !r.types || r.types.some((t) => PL
 /** Dos resultados de la misma dirección a más de esto: hay dos lugares con esa
  *  placa (pasó con «Cl 52 # 3-29», en Salomia y a 4 km). No se elige: decide la central. */
 const AMBIGUOUS_M = 500;
+/** Si el conjunto que nombra la dirección queda a más de esto del punto de
+ *  Geocoding, el punto de Geocoding es de otra parte. */
+const PLACE_MISMATCH_M = 800;
+const NAMED_PLACE_RE = /\b(?:conjunto|conj|unidad|residencial|urbanizacion|urb|condominio|edificio|edif|ciudadela|parcelacion|agrupacion)\b/;
+
+/**
+ * La dirección, además de la vía y la placa, nombra un conjunto o edificio
+ * («Calle 50 # 96-44, Conjunto residencial Salamanca»). Ese nombre sirve para
+ * comprobar el punto: Geocoding ubicó esa placa 2,8 km al sur, en Villa
+ * Fátima, y el pedido iba a Valle del Lili (13/12).
+ */
+export function namesAPlace(address: string): boolean {
+  const clean = plain(addressForMap(address));
+  return NAMED_PLACE_RE.test(clean) && nameTokens(clean).size > 0;
+}
 
 type GoogleGeocodeResult = {
   formatted_address?: string;
@@ -530,6 +547,17 @@ export async function resolveGeocode(
       via = i === 0 ? null : candidate;
       // Sin vía ni placa escritas, el punto sale de un nombre.
       const byName = i > 0 || !WRITTEN_STREET_RE.test(plain(clean));
+      // Con vía y placa y además el nombre del conjunto: Places lo comprueba.
+      // Si el conjunto queda lejos del punto, vale el conjunto y el
+      // restaurante lo confirma (❓); si coincide, se nombra el conjunto.
+      if (!byName && namesAPlace(clean)) {
+        const check = await placesStep(clean, near, places);
+        if (check?.kind === "found" && haversineKm(check.location, outcome.location) * 1000 > PLACE_MISMATCH_M) {
+          console.warn(`[geocode] «${clean}»: Geocoding y Places difieren ${haversineKm(check.location, outcome.location).toFixed(1)} km; vale el conjunto`);
+          return { outcome: { ...check, guessed: true }, attempts, via: clean };
+        }
+        if (check?.kind === "found") return { outcome: { ...outcome, place: outcome.place ?? check.place, placeChecked: true }, attempts, via };
+      }
       return { outcome: byName ? { ...outcome, byName } : outcome, attempts, via };
     }
     if (i === 0 && !placeNameVariants(clean).length) {

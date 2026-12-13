@@ -2,7 +2,7 @@ import { canonicalAddress, haversineKm } from "@dispatch/shared";
 import { addressId, findAddress, markForReview, recordAddressLookup, rememberAddress, resolvedAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
 
 import { env } from "@/env";
-import { addressForMap, isGenericPlaceOnly, requestedMunicipality, type GeocodeOutcome, type LatLng } from "@/services/google/geocode";
+import { addressForMap, isGenericPlaceOnly, namesAPlace, requestedMunicipality, type GeocodeOutcome, type LatLng } from "@/services/google/geocode";
 
 /**
  * El directorio de direcciones en el bot (docs/DIRECCIONES-Y-ZONAS.md,
@@ -34,6 +34,10 @@ export async function knownAddress(address: string, near: LatLng | null): Promis
     if (!row?.location) return null;
     // «Santa Clara» hay en varios barrios: el guardado sirve solo cerca de este restaurante.
     if (row.kind === "name" && near && haversineKm(row.location, near) > NAME_NEAR_KM) return null;
+    // Una placa que Geocoding ubicó sin comprobar el conjunto que se nombra
+    // ahora: se vuelve a ubicar con la comprobación (13/12: la Calle 50 # 96-44
+    // quedó guardada en Villa Fátima y se reusó).
+    if (row.source === "google" && !row.place && !row.byName && namesAPlace(address)) return null;
     return {
       kind: "found",
       location: row.location,
