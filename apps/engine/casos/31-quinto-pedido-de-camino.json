@@ -1,6 +1,6 @@
 {
-  "nombre": "Hora pico: quinto pedido del mismo restaurante",
-  "descripcion": "Ana va al Restaurante A a recoger 4 pedidos para la misma zona. Entra un quinto del mismo restaurante, también de camino. El tope es 5 y ninguno se retrasa: lo recoge Ana.",
+  "nombre": "Hora pico: moto con más pedidos que el tope no recibe otro",
+  "descripcion": "Ana va al Restaurante A a recoger 4 pedidos para la misma zona. Entra un quinto del mismo restaurante, también de camino. El tope es 3 pedidos por moto (decisión de la central, 13/12): Ana ya lo superó con lo que lleva, así que no recibe otro aunque ninguno se retrase, y lo toma la moto libre más cercana.",
   "config": {
     "modo": "pico"
   },
@@ -101,8 +101,8 @@
   "esperado": [
     {
       "pedido": 1,
-      "moto": "Ana",
-      "por": "Recoge los cinco juntos y los entrega en la misma zona, sin desvío"
+      "moto": "Beto",
+      "por": "Ana ya está sobre el tope de 3 pedidos; el pedido va a la moto libre más cercana"
     }
   ]
 }

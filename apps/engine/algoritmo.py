@@ -55,7 +55,7 @@ DEFAULTS = {
     "F_RUTA_LIBRE": 50.0,
     # Tope de pedidos por moto (#162), igual con demanda alta o baja. Lo que manda son los tiempos: una
     # moto recibe otro solo si se cumplen todas las reglas de retraso, desvío y espera de la comida.
-    "MAX_PEDIDOS": {"pico": 5, "valle": 5},
+    "MAX_PEDIDOS": {"pico": 3, "valle": 3},
 
     # F_equidad
     "S_EQUIDAD": 2.0,             # escala de F_carga, en entregas
