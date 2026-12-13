@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, max, ne, or, sql } from "drizzle-orm";
 
 import {
   assignTripTo,
@@ -19,6 +19,7 @@ import {
   type EngineConfig,
 } from "@dispatch/shared/db";
 import { customerWaitEndsAt, modeForDemand, tripPhase, type DemandLevel, type DemandMetrics, type RouteStop } from "@dispatch/shared";
+import { bogotaDate, dayStart } from "@dispatch/shared/domain/week";
 
 import { buildEvaluarRequest, type SnapshotCourier, type SnapshotTrip } from "@/dispatch/engine-request";
 import { env } from "@/env";
@@ -139,7 +140,11 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
   if (!couriers.length) return [];
   const ids = couriers.map((c) => c.id);
 
-  const [active, delivered, routes, botConfig, returns] = await Promise.all([
+  // La equidad mide la jornada de hoy (hasta la 1:30 a. m. sigue la de ayer):
+  // el contador de la moto no vuelve a 0 cada día y el que más días llevaba
+  // perdía pedidos frente a los nuevos (13/12).
+  const today = dayStart(bogotaDate(Date.now()));
+  const [active, delivered, routes, botConfig, returns, todays] = await Promise.all([
     db
       .select({ courierId: schema.assignments.courierId, trip: schema.trips, assignment: schema.assignments })
       .from(schema.assignments)
@@ -154,7 +159,21 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     db.select().from(schema.courierRoutes).where(inArray(schema.courierRoutes.courierId, ids)),
     getBotConfig(),
     openReturnStops(ids),
+    // Los viajes que le asignaron hoy, sin los cancelados antes de recogerlos: lo mismo que «Viajes hoy» en Flota.
+    db
+      .select({ courierId: schema.assignments.courierId, trips: sql<number>`count(*)::int` })
+      .from(schema.assignments)
+      .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
+      .where(
+        and(
+          inArray(schema.assignments.courierId, ids),
+          gte(schema.assignments.assignedAt, today),
+          or(ne(schema.trips.status, "cancelled"), isNotNull(schema.assignments.pickedUpAt)),
+        ),
+      )
+      .groupBy(schema.assignments.courierId),
   ]);
+  const tripsToday = new Map(todays.map((r) => [r.courierId, r.trips]));
   const lastDelivered = new Map(delivered.map((d) => [d.courierId, d.last]));
   const route = new Map(routes.map((r) => [r.courierId, r.stops]));
 
@@ -165,8 +184,9 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     locationUpdatedAt: c.locationUpdatedAt,
     locationMoving: c.locationMoving,
     isAdmin: c.isAdmin,
-    deliveriesThisShift: c.deliveriesThisShift,
-    shiftStartedAt: c.shiftStartedAt,
+    deliveriesThisShift: tripsToday.get(c.id) ?? 0,
+    // El turno empieza con la jornada: sin entregas hoy, todas esperan desde el mismo momento.
+    shiftStartedAt: c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today,
     lastDeliveredAt: lastDelivered.get(c.id) ?? null,
     route: route.get(c.id) ?? null,
     returns: returns.get(c.id) ?? [],

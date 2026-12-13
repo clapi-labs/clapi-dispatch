@@ -836,6 +836,54 @@ export function foldTicket<F extends DeliveryFields>(entregas: F[]): F[] {
   return [owner];
 }
 
+// Palabras que no dicen de qué lugar se habla.
+const PLACE_FILLER = new Set(["el", "la", "los", "las", "de", "del", "y", "barrio", "conjunto", "unidad", "parque", "parques", "urbanizacion", "villa", "ciudad", "calle", "carrera"]);
+const placeWords = (s: string | null | undefined) =>
+  new Set(
+    normalizeName(s ?? "")
+      .split(" ")
+      .filter((w) => w.length >= 4 && !/\d/.test(w) && !PLACE_FILLER.has(w)),
+  );
+
+/**
+ * Un mensaje de texto con UN pedido que el modelo partió en dos (12/12):
+ * «Calle 45 # 83d-37 / Parques del Caney» salió como El Caney y Parques del
+ * Caney, dos domicilios. Una entrega sin número en la dirección, sin teléfono
+ * ni valor, es un trozo de otra con número si nombra el mismo lugar (comparten
+ * una palabra) o si esa otra es la única que trae al cliente. Su nombre se suma
+ * a la dirección de la otra. Dos direcciones con número nunca se juntan.
+ */
+export function foldPieces<F extends DeliveryFields>(entregas: F[]): F[] {
+  if (entregas.length < 2) return entregas;
+  const numbered = entregas.filter((e) => e.direccionEntrega && /\d/.test(e.direccionEntrega));
+  if (!numbered.length) return entregas;
+  const withCustomer = entregas.filter((e) => e.nombreCliente || e.telefonoCliente);
+  const out = entregas.map((e) => ({ ...e }));
+  const owners = new Map(entregas.map((e, i) => [e, out[i]]));
+  const kept: F[] = [];
+  for (const [i, piece] of entregas.entries()) {
+    const address = piece.direccionEntrega?.trim() ?? "";
+    const isPiece = !!address && !/\d/.test(address) && !piece.telefonoCliente && piece.valorACobrar == null;
+    const words = placeWords([address, piece.barrio].filter(Boolean).join(" "));
+    const target = isPiece
+      ? (numbered.find((n) => [...placeWords([n.direccionEntrega, n.barrio].filter(Boolean).join(" "))].some((w) => words.has(w))) ??
+        (withCustomer.length === 1 && numbered.includes(withCustomer[0]) && !piece.nombreCliente ? withCustomer[0] : undefined))
+      : undefined;
+    if (!target) {
+      kept.push(out[i]);
+      continue;
+    }
+    const owner = owners.get(target)!;
+    if (!normalizeName(owner.direccionEntrega ?? "").includes(normalizeName(address))) owner.direccionEntrega = `${owner.direccionEntrega}, ${address}`;
+    if (piece.detalleDireccion && !owner.detalleDireccion) owner.detalleDireccion = piece.detalleDireccion;
+    if (piece.nombreCliente && !owner.nombreCliente) owner.nombreCliente = piece.nombreCliente;
+    if (piece.listoEnMinutos != null && owner.listoEnMinutos == null) owner.listoEnMinutos = piece.listoEnMinutos;
+    if (piece.esConjunto) owner.esConjunto = true;
+    if (piece.notas) owner.notas = [owner.notas, piece.notas].filter(Boolean).join(" · ");
+  }
+  return kept;
+}
+
 /**
  * La respuesta a «¿a cuál va?» escrita en vez de con el botón: «la segunda»,
  * «la 1», «la de Las Palmas», «la de la avenida». 1, 2 o `null` si no queda claro.

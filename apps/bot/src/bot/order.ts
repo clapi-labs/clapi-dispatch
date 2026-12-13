@@ -16,6 +16,7 @@ import {
   PIN_ADDRESS,
   DRAFT_DROPPED_TEXT,
   deliveryLabel,
+  foldPieces,
   foldTicket,
   emptyDelivery,
   emptyDraft,
@@ -39,6 +40,7 @@ import {
   removeDeliveries,
   separateDoor,
   pickupPromise,
+  promiseGotMuchWorse,
   promiseGotWorse,
   servedPlaceText,
   shouldStaySilentAfterQuote,
@@ -147,6 +149,10 @@ const NOTHING_TO_DROP_TEXT = "Listo 👍 Cuando necesites un domi, aquí estoy."
 const BARE_NO = /^\s*(?:no\s+(?:hay|tiene|aplica|lleva)|ninguno|ninguna)\s*[.!]*\s*$/i;
 /** Solo la puerta: «1-202», «T1-202», «3-1106», «C202», «Portería 3». */
 const DOOR_ANSWER = /^\s*(?:(?:(?:t|torre|bloque|bl|int|interior)\.?\s*)?[a-z]?\d{1,3}[a-z]?\s*[-–]\s*[a-z]?\d{2,4}[a-z]?|[a-z]\d{2,4}|(?:en\s+)?porter[ií]a(?:\s+\d{1,2})?)\s*\.?\s*$/i;
+/** La puerta con sus palabras (12/12: el bot volvía a pedir torre y apto): «apto 202 torre c»,
+ *  «Torre 3 apto 1102», «casa 14», «piso 2», «casa primer piso», «interior 5». */
+const DOOR_PART = String.raw`(?:(?:torre|t|bloque|bl|apto|apartamento|apt|ap|casa|piso|interior|int|edificio|edif|local)(?![a-z])\.?\s*(?:n[°º.o]?\s*)?#?\s*(?:[a-z]?\d{1,4}[a-z]?|[a-z])(?![a-z])|(?:casa\s+)?(?:primer|segundo|tercer|cuarto|1er|2do|3er|\d)\w*\s+piso)`;
+const DOOR_WORDS = new RegExp(String.raw`^\s*(?:en\s+)?(?:la\s+|el\s+)?${DOOR_PART}(?:\s*[,y-]?\s*${DOOR_PART}){0,2}\s*\.?\s*$`, "i");
 /** Un número solo («502»): es la puerta solo si es lo único que falta. */
 const DOOR_NUMBER = /^\s*\d{3,4}\s*$/;
 
@@ -338,6 +344,21 @@ async function lastBotSaid(conversationId: number, text: string) {
     .limit(1);
   return last?.text === text;
 }
+
+/** Lo último que dijo el bot fue un precio: «Ya no lo quiero» habla de esa cotización. */
+async function lastBotQuoted(conversationId: number) {
+  const [last] = await db
+    .select({ text: schema.messages.text })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "bot")))
+    .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
+    .limit(1);
+  return !!last?.text && QUOTE_SAID.test(last.text);
+}
+const QUOTE_SAID = /Serían \$|Serían \d+ domicilios|el domicilio vale \$|Los domicilios quedan así/;
+
+/** «Ya no lo quiero», «olvídalo»: habla de una sola cosa. «Ya no los quiero», «nada», «todo»: de todo. */
+const DROPS_EVERYTHING = /\b(los|las|todo|todos|todas|nada|ninguno|ninguna|pedido|pedidos)\b/i;
 
 async function escalate(ctx: Context, reason: string) {
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
@@ -871,6 +892,15 @@ async function respond(ctx: Context) {
     // cotizando. No hay viaje que cancelar: se borra y se le confirma, sin
     // pasar por el modelo. Si cita un pedido ya creado, es cancelar ese (abajo).
     if (!imageIds.length && !message.replyTo && before.entregas.length > 0 && looksLikeDropDraft(text)) {
+      // Con varias entregas, «Ya no lo quiero» es la última que cotizó, no las
+      // demás (Delicias, 12/12: borró dos pedidos por descartar un precio).
+      if (before.entregas.length > 1 && !DROPS_EVERYTHING.test(text)) {
+        const gone = before.entregas[before.entregas.length - 1];
+        const rest = removeDeliveries(draft, [before.entregas.length]).draft;
+        await save(ctx, { ...rest, etapa: "recibiendo", resumenMostrado: null, tiempoMostrado: null, soloPrecio: false });
+        await say(conversation.id, message.phone, `Listo, quité el domicilio a ${deliveryLabel(gone)} 👍 Sigo con ${listEs(rest.entregas.map(deliveryLabel))}.`);
+        return;
+      }
       await save(ctx, null);
       await say(conversation.id, message.phone, DRAFT_DROPPED_TEXT);
       return;
@@ -886,7 +916,9 @@ async function respond(ctx: Context) {
       before.entregas.length === 0 &&
       looksLikeDropDraft(text) &&
       !looksLikeCancelRequest(text) &&
-      (!(await openTrips(conversation.id)).length || (await lastBotSaid(conversation.id, ESCALATION_MESSAGE)))
+      // O después de un precio: descarta esa cotización, no un pedido en la
+      // calle (Delicias, 12/12: con tres abiertos terminó en «¿cuál cancelo?»).
+      (!(await openTrips(conversation.id)).length || (await lastBotSaid(conversation.id, ESCALATION_MESSAGE)) || (await lastBotQuoted(conversation.id)))
     ) {
       await say(conversation.id, message.phone, NOTHING_TO_DROP_TEXT);
       return;
@@ -902,6 +934,8 @@ async function respond(ctx: Context) {
     // varias fotos seguidas son varios pedidos, y uno sin nombre ni teléfono
     // no es un trozo del otro.
     if (images.length === 1 && !before.entregas.length) extraction.fields.entregas = foldTicket(extraction.fields.entregas);
+    // En texto, un barrio o un conjunto suelto es parte de la dirección con número (12/12: dos motos para un pedido).
+    else if (!images.length && !before.entregas.length) extraction.fields.entregas = foldPieces(extraction.fields.entregas);
     // Con una foto, el tiempo solo vale si el restaurante lo escribió en este
     // turno: de un ticket sin texto el modelo tomaba la hora de la factura («Hora
     // 20:18») y anotaba «lista en 32 min» (A-88, 2/12). Mejor preguntar que
@@ -1143,13 +1177,14 @@ async function respond(ctx: Context) {
     }
     // A la que se le estaban pidiendo la torre y el apto: «es una casa», «no es
     // unidad», «Casa»; o, si es lo único que falta, «no hay», «no tiene». Y la
-    // puerta escrita sola («1-202», «Portería 3») es la puerta (pruebas del 2/12:
-    // el bot insistía y terminó pasando el chat a un asesor).
+    // puerta escrita sola («1-202», «Portería 3», «apto 202 torre c»), también
+    // junto a la foto del pedido («EN PORTERIA», 12/12), es la puerta (pruebas
+    // del 2/12: el bot insistía y terminó pasando el chat a un asesor).
     const doorPending = draft.entregas.filter((e) => missingFields(e, []).includes("detalleDireccion"));
     const onlyDoorLeft = doorPending.length === 1 && missingFields(doorPending[0], config.requiredFields).length === 1;
     if (saysNotAUnit(text) || (onlyDoorLeft && BARE_NO.test(text))) {
       for (const d of doorPending) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
-    } else if (doorPending.length === 1 && !images.length && (DOOR_ANSWER.test(text) || (onlyDoorLeft && DOOR_NUMBER.test(text)))) {
+    } else if (doorPending.length === 1 && images.length <= 1 && (DOOR_ANSWER.test(text) || DOOR_WORDS.test(text) || (onlyDoorLeft && DOOR_NUMBER.test(text)))) {
       doorPending[0].detalleDireccion = text.trim().replace(/^en\s+/i, "").replace(/^./, (c) => c.toUpperCase());
     }
     // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
@@ -1576,12 +1611,18 @@ async function respond(ctx: Context) {
   const shown = draft.tiempoMostrado ?? null;
   // Lo que calcula ahora el engine queda en el viaje, para compararlo con la llegada real (#163).
   const timing = shown ? await pickupTiming(restaurant, pickupLocation, quoted, now) : null;
+  // Si subió poco (un rango), se confirma con el tiempo nuevo y se le dice al confirmar.
+  let promised = shown;
+  let retell = false;
   if (shown) {
     if (timing?.promise.kind === "full") {
       await rejectForDemand(ctx, draft, restaurant, timing.arrivalMin, timing.promise.retryMin);
       return;
     }
-    if (timing && promiseGotWorse(shown, timing.promise)) {
+    if (timing && promiseGotWorse(shown, timing.promise) && !promiseGotMuchWorse(shown, timing.promise)) {
+      promised = timing.promise;
+      retell = true;
+    } else if (timing && promiseGotWorse(shown, timing.promise)) {
       draft.tiempoMostrado = timing.promise;
       await save(ctx, draft);
       const reply = quoteMessage(draft, { config, restaurant, intro: PROMISE_CHANGED_INTRO, pickupLine: promiseText(timing.promise) });
@@ -1613,7 +1654,7 @@ async function respond(ctx: Context) {
       d.cotizacion!.precio,
       restaurant ? null : { address: draft.origenRestaurante!, location: pickupLocation },
       restaurant,
-      shown?.kind === "ok" ? { minutes: shown.minutes, from: now, estimatedMin: timing?.arrivalMin ?? null } : null,
+      promised?.kind === "ok" ? { minutes: promised.minutes, from: now, estimatedMin: timing?.arrivalMin ?? null } : null,
     );
     // El restaurante siempre queda confirmado y con un tiempo, haya moto
     // libre o no: la espera por eficiencia del despacho no es suya. Con moto
@@ -1621,13 +1662,13 @@ async function respond(ctx: Context) {
     // y quién va llega después (notifyAssigned).
     // Si el tiempo ya se le dijo antes de confirmar, no se repite: solo quién va.
     if (await dispatchTrip(trip.id)) {
-      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown });
+      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown && !retell });
     } else {
       // Sin moto todavía: el engine espera a propósito (que la moto llegue
       // justo cuando la comida esté lista), o la asigna la central. No es una
       // demora por la que pedir disculpas, y no hay moto de la cual decir que
       // viene lejos.
-      const estimate = shown ? null : estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, noCourierYet: true, now: message.timestamp });
+      const estimate = shown && !retell ? null : estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, noCourierYet: true, now: message.timestamp });
       await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation }), {
         replyTo: trip.sourceWaMessageId,
         tripId: trip.id,

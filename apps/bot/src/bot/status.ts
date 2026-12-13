@@ -330,6 +330,33 @@ export const STATUS_TRIP_PREFIX = "estado:";
 /** Las filas de una lista de WhatsApp (Meta permite 10). */
 const MAX_LIST_ROWS = 10;
 
+/** Cuánto tiempo atrás cuenta una respuesta igual como «ya se le dijo». */
+const REPEAT_WINDOW_MS = 15 * 60_000;
+
+/** Pregunta otra vez por un pedido y la respuesta sería la misma. */
+export function repeatedStatusReason(code: string): string {
+  return `Pregunta otra vez por el ${code} y sigue igual. Llama al domiciliario y confírmale al restaurante.`;
+}
+
+export const REPEATED_STATUS_ACK = "Sigue igual que hace un momento 🙏 Ya le pedí a la central que lo revise y te confirmamos.";
+
+/** La respuesta ya se le dio hace poco, con las mismas palabras. */
+async function saidRecently(conversationId: number, text: string, now: number) {
+  const [same] = await db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .where(
+      and(
+        eq(schema.messages.conversationId, conversationId),
+        eq(schema.messages.role, "bot"),
+        eq(schema.messages.text, text),
+        gt(schema.messages.createdAt, new Date(now - REPEAT_WINDOW_MS)),
+      ),
+    )
+    .limit(1);
+  return !!same;
+}
+
 export async function answerStatus(conversation: Conversation, phone: string, quoted: Trip | null, opts: { complaint?: boolean } = {}) {
   const rows = await load(conversation.id, quoted?.id ?? null);
 
@@ -356,7 +383,16 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
   }
 
   if (rows.length === 1) {
-    await say(conversation.id, phone, [describe(rows[0], false), ack].filter(Boolean).join("\n\n"), { replyTo: rows[0].trip.sourceWaMessageId, tripId: rows[0].trip.id });
+    const text = [describe(rows[0], false), ack].filter(Boolean).join("\n\n");
+    // La misma frase otra vez no le sirve (Los Weros, 12/12: «A-79» seis veces,
+    // seis veces lo mismo): si sigue abierto, lo revisa la central.
+    const trip = rows[0].trip;
+    if (!ack && trip.status !== "delivered" && trip.status !== "cancelled" && (await saidRecently(conversation.id, text, now))) {
+      await updateConversation(conversation.id, { botPaused: true, escalationReason: repeatedStatusReason(trip.code), failedAttempts: 0 });
+      await say(conversation.id, phone, REPEATED_STATUS_ACK, { replyTo: trip.sourceWaMessageId, tripId: trip.id });
+      return;
+    }
+    await say(conversation.id, phone, text, { replyTo: trip.sourceWaMessageId, tripId: trip.id });
     return;
   }
 
