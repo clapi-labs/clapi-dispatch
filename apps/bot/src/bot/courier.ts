@@ -19,7 +19,7 @@ import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, par
 import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
-import { collectsOnDelivery, cop, courierSay, deliveryButtons, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
+import { courierSay, deliveryButtons, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { classifyCourierMessage } from "@/services/openai/courier";
 import type { IncomingMessage } from "@/services/whatsapp/types";
@@ -209,19 +209,6 @@ async function handleDebtText(courier: Courier, conversation: Conversation, phon
 }
 
 async function markDelivered(tripId: number, place: DeliveryPlace, courier?: { id: number; phone: string }) {
-  // En portería con plata por cobrar: no se da por entregado (un botón de un
-  // mensaje viejo, o escrito). Que cobre y toque «Entregado».
-  if (place === "gate" && courier) {
-    const [trip] = await db.select().from(schema.trips).where(eq(schema.trips.id, tripId)).limit(1);
-    if (trip && collectsOnDelivery(trip)) {
-      const value = trip.valueToCollect ? ` (${cop(trip.valueToCollect)})` : "";
-      await courierSay(courier.id, courier.phone, `⚠️ El ${trip.code} es por cobrar${value}: no lo dejes en portería sin recibir la plata. Cuando el cliente te pague, toca «✅ Entregado».`, {
-        tripId,
-        buttons: deliveryButtons(trip),
-      });
-      return;
-    }
-  }
   if (!(await deliverTrip(tripId, { place }))) return; // doble toque, o la central ya lo marcó
   await notifyDelivered(tripId);
 }
