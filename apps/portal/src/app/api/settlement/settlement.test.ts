@@ -8,6 +8,7 @@ import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/sha
 
 import { addDays, bogotaDate, weekRange } from "@/lib/week";
 import { assignedTrip, botCalls, createCourier, installMocks, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
+import { bogotaDate, dayStart } from "@/lib/week";
 
 /**
  * El arqueo (`GET /api/settlement`): el cierre del día desde los viajes
@@ -33,11 +34,8 @@ beforeEach(async () => {
   resetMocks();
 });
 
-/** La medianoche de Colombia de hoy, en UTC (05:00). */
-function bogotaMidnight() {
-  const shifted = new Date(Date.now() - 5 * 3600_000);
-  return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) + 5 * 3600_000);
-}
+/** El inicio de la jornada de hoy (1:30 a. m. de Colombia): donde empieza «hoy» para el tablero y el arqueo. */
+const bogotaMidnight = () => dayStart(bogotaDate(Date.now()));
 
 type Body = {
   total: number;
@@ -68,7 +66,7 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
   });
 
   describe("solo cuentan los viajes entregados hoy, hora de Colombia", () => {
-    it("lo entregado un minuto antes de la medianoche de Colombia es de ayer; un minuto después, de hoy", async () => {
+    it("lo entregado un minuto antes de la 1:30 a. m. de Colombia es de ayer; un minuto después, de hoy", async () => {
       const courier = await createCourier({ status: "available" });
       const midnight = bogotaMidnight();
       await delivered(courier.id, 5_000, new Date(midnight.getTime() - 60_000));
@@ -77,7 +75,7 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
       assert.deepEqual([body.deliveredCount, body.total], [1, 7_000]);
     });
 
-    it("el límite exacto: la medianoche misma ya es de hoy", async () => {
+    it("el límite exacto: la 1:30 a. m. misma ya es de hoy", async () => {
       const courier = await createCourier({ status: "available" });
       await delivered(courier.id, 6_000, bogotaMidnight());
       assert.equal((await settle()).deliveredCount, 1);
@@ -94,7 +92,7 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
     it("y a las 11 p. m. de ayer en Colombia (4 a. m. UTC de hoy) ya es de ayer, aunque en UTC sea «hoy»", async () => {
       const courier = await createCourier({ status: "available" });
       const midnight = bogotaMidnight();
-      const elevenPmYesterday = new Date(midnight.getTime() - 3600_000);
+      const elevenPmYesterday = new Date(midnight.getTime() - 150 * 60_000);
       assert.equal(elevenPmYesterday.getUTCHours(), 4, "las 23:00 de Colombia son las 04:00 UTC");
       await delivered(courier.id, 4_000, elevenPmYesterday);
       assert.equal((await settle()).deliveredCount, 0);
