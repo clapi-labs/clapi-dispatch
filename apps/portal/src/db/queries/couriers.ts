@@ -18,6 +18,8 @@ import {
 } from "@dispatch/shared/db";
 import { NEW_RESTAURANT_REASON_PREFIX, REMOVED_COURIER_REASON_PREFIX, routeLineText } from "@dispatch/shared";
 
+import { bogotaDate, dayStart } from "@/lib/week";
+
 /** "300 123 4567" → "573001234567": el formato en que WhatsApp identifica el
  *  número, para que el bot reconozca al motorizado cuando escriba. */
 function toWaId(phone: string) {
@@ -54,7 +56,7 @@ export async function listCouriers(): Promise<
 > {
   const a = schema.assignments;
   const simulator = simulatorEnabled();
-  const [couriers, stats, controls, withGps, debts, owed] = await Promise.all([
+  const [couriers, stats, controls, withGps, debts, owed, today] = await Promise.all([
     db.select().from(schema.couriers).where(eq(schema.couriers.active, true)).orderBy(desc(schema.couriers.createdAt)),
     db
       .select({
@@ -70,7 +72,22 @@ export async function listCouriers(): Promise<
     db.select({ id: schema.courierProfiles.courierId }).from(schema.courierProfiles).where(isNotNull(schema.courierProfiles.gpsDeviceId)),
     openReturnDebtCounts(),
     owedWeeks(),
+    // Los viajes de la jornada de hoy (hasta la 1:30 a. m. sigue la de ayer): los que le
+    // asignaron, sin los cancelados antes de recogerlos.
+    db
+      .select({ courierId: a.courierId, trips: sql<number>`count(*)::int` })
+      .from(a)
+      .innerJoin(schema.trips, eq(schema.trips.id, a.tripId))
+      .where(
+        and(
+          isNotNull(a.courierId),
+          gte(a.assignedAt, dayStart(bogotaDate(Date.now()))),
+          or(ne(schema.trips.status, "cancelled"), isNotNull(a.pickedUpAt)),
+        ),
+      )
+      .groupBy(a.courierId),
   ]);
+  const tripsToday = new Map(today.map((r) => [r.courierId, r.trips]));
   const gps = new Set(withGps.map((r) => r.id));
   const routes = await courierRoutesFor(couriers.filter((c) => c.status !== "offline").map((c) => c.id));
   const byCourier = new Map(stats.map((r) => [r.courierId, r]));
@@ -89,6 +106,9 @@ export async function listCouriers(): Promise<
         : null;
     return {
       ...c,
+      // «Viajes hoy» en Flota. El contador de la moto no vuelve a 0 cada día y sigue
+      // siendo el que usa el engine para la equidad.
+      deliveriesThisShift: tripsToday.get(c.id) ?? 0,
       seenStats,
       hasGps: gps.has(c.id),
       // A quién puede asignarle la central: con el simulador, a las simuladas y,
