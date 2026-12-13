@@ -38,24 +38,25 @@ describe("fechas de calendario", () => {
   });
 });
 
-describe("día de Colombia de un instante (UTC−5)", () => {
-  it("las 23:59:59.999 de Colombia siguen siendo de ese día; la medianoche ya es del siguiente", () => {
-    assert.equal(bogotaDate(Date.parse("2026-11-19T04:59:59.999Z")), "2026-11-18");
-    assert.equal(bogotaDate(Date.parse("2026-11-19T05:00:00.000Z")), "2026-11-19");
+describe("jornada de Colombia de un instante (UTC−5, corte a la 1:30 a. m.)", () => {
+  it("hasta la 1:29:59.999 a. m. de Colombia sigue siendo el día anterior; la 1:30 ya es el siguiente", () => {
+    assert.equal(bogotaDate(Date.parse("2026-11-19T06:29:59.999Z")), "2026-11-18");
+    assert.equal(bogotaDate(Date.parse("2026-11-19T06:30:00.000Z")), "2026-11-19");
   });
 
-  it("la 1 a. m. UTC todavía es el día anterior en Colombia", () => {
-    assert.equal(bogotaDate(Date.parse("2026-11-19T01:00:00Z")), "2026-11-18");
-    assert.equal(bogotaDate(new Date("2026-11-18T05:00:00Z")), "2026-11-18");
+  it("la medianoche y las 23:59 de Colombia son de la misma jornada", () => {
+    assert.equal(bogotaDate(Date.parse("2026-11-19T04:59:59Z")), "2026-11-18", "23:59");
+    assert.equal(bogotaDate(Date.parse("2026-11-19T05:00:00Z")), "2026-11-18", "00:00");
+    assert.equal(bogotaDate(Date.parse("2026-11-19T06:00:00Z")), "2026-11-18", "01:00");
   });
 
-  it("el cambio de año también se mide en Colombia", () => {
-    assert.equal(bogotaDate(Date.parse("2027-01-01T04:59:59Z")), "2026-12-31");
-    assert.equal(bogotaDate(Date.parse("2027-01-01T05:00:00Z")), "2027-01-01");
+  it("el cambio de año también se mide así", () => {
+    assert.equal(bogotaDate(Date.parse("2027-01-01T06:29:59Z")), "2026-12-31");
+    assert.equal(bogotaDate(Date.parse("2027-01-01T06:30:00Z")), "2027-01-01");
   });
 
-  it("el inicio de un día es 05:00 UTC", () => {
-    assert.equal(dayStart("2026-11-18").toISOString(), "2026-11-18T05:00:00.000Z");
+  it("el inicio de una jornada es 06:30 UTC (1:30 a. m. de Colombia)", () => {
+    assert.equal(dayStart("2026-11-18").toISOString(), "2026-11-18T06:30:00.000Z");
   });
 });
 
@@ -82,10 +83,10 @@ describe("semana de lunes a domingo", () => {
     for (const d of week.days) assert.equal(d.to.getTime() - d.from.getTime(), 86400_000);
   });
 
-  it("de lunes 00:00 a domingo 23:59:59.999 de Colombia, sin desfase por UTC", () => {
+  it("del lunes 1:30 a. m. al lunes siguiente 1:30 a. m. de Colombia: la noche del domingo es del domingo", () => {
     const week = weekRange("2026-11-18");
-    assert.equal(week.from.toISOString(), "2026-11-16T05:00:00.000Z");
-    assert.equal(week.to.toISOString(), "2026-11-23T05:00:00.000Z");
+    assert.equal(week.from.toISOString(), "2026-11-16T06:30:00.000Z");
+    assert.equal(week.to.toISOString(), "2026-11-23T06:30:00.000Z");
     assert.equal(bogotaDate(week.to.getTime() - 1), "2026-11-22", "el último milisegundo es del domingo");
     assert.equal(bogotaDate(week.to), "2026-11-23", "y el siguiente ya es de otra semana");
     assert.equal(bogotaDate(week.from.getTime() - 1), "2026-11-15", "un milisegundo antes del lunes es domingo de la semana anterior");

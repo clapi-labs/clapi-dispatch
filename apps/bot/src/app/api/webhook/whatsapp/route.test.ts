@@ -23,6 +23,11 @@ import {
   type World,
 } from "@/test-support/bot-env";
 
+/** Prueba del flujo por pasos («Recogí», mensaje 2, recordatorios): desde el 13/12 el
+ *  domiciliario recibe un solo mensaje. El flujo y sus pruebas siguen en la rama
+ *  `flujo/domiciliario-por-pasos`. */
+const SOLO_PASOS = "flujo por pasos (rama flujo/domiciliario-por-pasos)";
+
 /**
  * El webhook de WhatsApp (`/api/webhook/whatsapp`): lo que Meta le manda al bot.
  * Se llama a la ruta tal cual, con una `Request` firmada como Meta, contra la
@@ -291,7 +296,7 @@ describe("/api/webhook/whatsapp (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(marked.length, 1);
     });
 
-    it("dos entregas idénticas llegando a la vez: una sola gana", async () => {
+    it("dos entregas idénticas llegando a la vez: una sola gana", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip } = await assignedTrip(w);
       const payload = messages(textMessage(w.courier.phone, "wamid.carrera", "ya recogí"));
@@ -306,7 +311,7 @@ describe("/api/webhook/whatsapp (Postgres)", { skip: integrationSkip }, () => {
       assert.deepEqual(await processedIds(), ["wamid.carrera"]);
     });
 
-    it("el mismo id dos veces dentro de una misma entrega: una sola vez", async () => {
+    it("el mismo id dos veces dentro de una misma entrega: una sola vez", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       await assignedTrip(w);
       await deliver(messages(textMessage(w.courier.phone, "wamid.doble", "ya recogí"), textMessage(w.courier.phone, "wamid.doble", "ya recogí")));

@@ -68,7 +68,7 @@ import {
   type PhaseInput,
 } from "@dispatch/shared";
 
-import { debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
+import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
 import { confirmedText, courierAssignedText, estimatePickup } from "@/bot/status";
 import { conversationForOutbound } from "@/db/queries/conversation";
@@ -177,6 +177,12 @@ function wazeLink(location: { lat: number; lng: number } | null, address: string
   return location ? `https://waze.com/ul?ll=${location.lat},${location.lng}&navigate=yes` : `https://waze.com/ul?q=${encodeURIComponent(`${address}, Cali`)}&navigate=yes`;
 }
 
+function mapsLink(location: { lat: number; lng: number } | null, address: string) {
+  return location
+    ? `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}`
+    : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${address}, Cali`)}`;
+}
+
 /** La calle y el apartamento, por separado. */
 const addressParts = (address: string) => address.split(" · ");
 
@@ -261,6 +267,36 @@ export function deliveryTicket(trip: Trip, { byGps = false } = {}) {
   ]);
 }
 
+/**
+ * Todo el servicio en un solo mensaje (cambio de emergencia del 13/12; el flujo
+ * por pasos, con «Recogí» y el mensaje 2, quedó en la rama
+ * `flujo/domiciliario-por-pasos`): dónde recoger (solo nombre, dirección y
+ * mapa), a dónde llevarlo con Waze y Google Maps, el cliente y el cobro. Un
+ * solo toque lo cierra: «Entregado» o, si no hay que cobrar, «En portería».
+ */
+export function singleTicket(trip: Trip, courierName?: string | null) {
+  const first = firstName(courierName);
+  const pickup = trip.pickupAddress ? `${trip.originRestaurantName} · ${trip.pickupAddress}` : trip.originRestaurantName;
+  const customer = [trip.customerName, trip.customerPhone && formatPhone(trip.customerPhone)].filter(Boolean).join(" · ");
+  // Solo la calle: la torre y el apto («· Torre 4 apto 302») confunden la búsqueda.
+  const street = addressParts(trip.deliveryAddress)[0];
+  return paragraphs([
+    `🛵 *${first ? `${first}, tienes` : "Tienes"} un nuevo pedido ${trip.code}*`,
+    `*Recoge en:* ${pickup}\n${mapsLink(trip.pickupLocation ?? null, trip.pickupAddress ?? trip.originRestaurantName)}`,
+    trip.readyAt && trip.readyAt.getTime() > Date.now() ? `*Está listo a las:* ${hour(trip.readyAt)}` : null,
+    `*Llévalo a:* ${trip.deliveryAddress}`,
+    customer ? `*Cliente:* ${customer}` : null,
+    moneyLine(trip),
+    trip.paymentMethod === "datafono" && "*Pide el datáfono en el restaurante.*",
+    trip.notes && `*Indicaciones:* ${trip.notes}`,
+    unlocated(trip)
+      ? UNLOCATED_DELIVERY_NOTE
+      : `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, street)}\n*Ruta en Google Maps:* ${mapsLink(trip.deliveryLocation ?? null, street)}`,
+    // Con cobro no hay «En portería» (deliveryButtons): no se le ofrece.
+    collectsOnDelivery(trip) ? "Cuando lo entregues, toca «Entregado»." : "Cuando lo entregues, toca «Entregado» o «En portería».",
+  ]);
+}
+
 /** WhatsApp no acepta más de 1.024 caracteres en un mensaje con botones: lo
  *  que pidió el restaurante se recorta antes que el resto de la ficha. */
 const ERRAND_REQUEST_IN_TICKET = 600;
@@ -318,38 +354,8 @@ export async function sendCourierTicket(
   if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) });
   const phase = tripPhase({ ...assignment, status: trip.status });
   if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
-  if (!isBeforePickup(phase)) return courierSay(courierId, phone, deliveryTicket(trip), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) });
-  const here = courierId ? await returnsAt(courierId, trip) : [];
-  const returnFirst = courierId ? await returnFirstFor(courierId, trip) : null;
-  return courierSay(courierId, phone, pickupTicket(trip, courierName, { sameTrip: sameTripReturnText(here.map((r) => r.reason), trip.originRestaurantName), returnFirst }), {
-    tripId: trip.id,
-    buttons: pickupButtons(trip.id),
-  });
-}
-
-/** La sugerencia de devolverse por este pedido, si su ruta lo pone antes de
- *  entregar lo que ya lleva. Los minutos son los que calculó el engine. */
-async function returnFirstFor(courierId: number, trip: Trip): Promise<string | null> {
-  const route = await courierRoute(courierId);
-  const aboard = aboardBefore(route, trip.id);
-  if (!aboard.length) return null;
-  const lines = aboard.flatMap((id) => {
-    const line = route.find((s) => s.tipo === "C" && s.pedido === id)?.line;
-    return line && line.tipo !== "B" ? [{ code: line.code, restaurant: line.restaurant }] : [];
-  });
-  const [evaluation] = await db
-    .select({ response: schema.engineEvaluations.response })
-    .from(schema.engineEvaluations)
-    .where(and(eq(schema.engineEvaluations.tripId, trip.id), eq(schema.engineEvaluations.courierId, courierId)))
-    .limit(1);
-  const motos = (evaluation?.response as { motos?: { id?: unknown; retraso_a_bordo_min?: unknown }[] } | null)?.motos ?? [];
-  const delay = motos.find((m) => String(m.id) === String(courierId))?.retraso_a_bordo_min;
-  return returnFirstText({
-    aboard: lines,
-    restaurant: trip.originRestaurantName,
-    readyAt: trip.readyAt,
-    minutes: typeof delay === "number" ? delay : null,
-  });
+  // Un solo mensaje en cualquier fase: ya no hay «Recogí» ni segundo mensaje.
+  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) });
 }
 
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
@@ -423,14 +429,8 @@ export async function notifyErrandCreated(tripId: number) {
 
 /** Tocó «Recogí» (o el GPS lo vio salir con el pedido): mensaje 2, citando el
  *  primero. Al restaurante no se le dice nada: el siguiente aviso es la entrega. */
-export async function notifyPicked(tripId: number, { byGps = false } = {}) {
-  const row = await loadTrip(tripId);
-  if (!row?.courier) return;
-  await courierSay(row.courier.id, row.courier.phone, deliveryTicket(row.trip, { byGps }), {
-    replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
-    tripId,
-    buttons: deliveryButtons(row.trip),
-  });
+export async function notifyPicked(_tripId: number, _opts: { byGps?: boolean } = {}) {
+  // Con el mensaje único ya tiene la dirección desde que se le asignó: no hay mensaje 2.
 }
 
 /**
@@ -459,44 +459,8 @@ export async function notifyGoing(tripId: number, opts: { old?: boolean } = {}) 
  * ticks a la vez no lo mandan dos veces. Devuelve los viajes recordados.
  */
 export async function remindCouriers(): Promise<number[]> {
-  const config = await getBotConfig();
-  const now = Date.now();
-  const firstStops = new Map<number, { tipo: string; pedido: number } | undefined>();
-  const candidates = await db
-    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
-    .from(schema.assignments)
-    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
-    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
-    // Un encargo no tiene «Voy en camino» ni recogida que recordar.
-    .where(and(eq(schema.trips.status, "en_route"), eq(schema.trips.kind, "delivery"), isNull(schema.assignments.pickedUpAt)));
-
-  const reminded: number[] = [];
-  for (const { trip, assignment, courier } of candidates) {
-    // Tiene otras paradas antes de esta recogida: no ir todavía no es demora.
-    if (!firstStops.has(courier.id)) firstStops.set(courier.id, (await courierRoute(courier.id))[0]);
-    const first = firstStops.get(courier.id);
-    if (first?.tipo === "B" || first?.pedido !== trip.id) continue;
-
-    const times = { assignedAt: assignment.assignedAt, readyAt: trip.readyAt };
-    const going = !assignment.seenAt && !assignment.atPickupAt && !assignment.seenReminderAt && now >= goingReminderAt(times, config).getTime();
-    const pickup = !assignment.pickupReminderAt && now >= pickupLateAt(times, config).getTime();
-    if (!going && !pickup) continue;
-
-    const [claimed] = await db
-      .update(schema.assignments)
-      .set(going ? { seenReminderAt: new Date() } : { pickupReminderAt: new Date() })
-      .where(and(eq(schema.assignments.tripId, trip.id), isNull(going ? schema.assignments.seenReminderAt : schema.assignments.pickupReminderAt)))
-      .returning({ tripId: schema.assignments.tripId });
-    if (!claimed) continue;
-
-    await courierSay(courier.id, courier.phone, going ? goingReminderText(trip, courier.name) : pickupReminderText(trip, courier.name), {
-      replyTo: await lastBotMessageAbout(trip.id, courier.phone),
-      tripId: trip.id,
-      buttons: going ? [goingButton(trip.id), pickedButton(trip.id)] : pickupButtons(trip.id),
-    });
-    reminded.push(trip.id);
-  }
-  return reminded;
+  // Sus botones («Voy en camino», «Recogí») no existen en el mensaje único.
+  return [];
 }
 
 /**

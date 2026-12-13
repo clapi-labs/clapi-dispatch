@@ -24,6 +24,7 @@ import {
   restoreMocks,
   setAssignment,
 } from "@/test-support/portal-env";
+import { bogotaDate, dayStart } from "@/lib/week";
 
 /**
  * Viajes desde el portal: el tablero (`GET /api/trips`), asignar o pasar a otra
@@ -57,11 +58,8 @@ beforeEach(async () => {
 
 const setting = (key: string, value: unknown) => db.insert(schema.settings).values({ key, value }).onConflictDoUpdate({ target: schema.settings.key, set: { value } });
 
-/** La medianoche de Colombia (UTC−5) de hoy: donde empieza «hoy» para el tablero y el arqueo. */
-function bogotaMidnight() {
-  const shifted = new Date(Date.now() - 5 * 3600_000);
-  return new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) + 5 * 3600_000);
-}
+/** El inicio de la jornada de hoy (1:30 a. m. de Colombia): donde empieza «hoy» para el tablero y el arqueo. */
+const bogotaMidnight = () => dayStart(bogotaDate(Date.now()));
 
 type Listed = Awaited<ReturnType<typeof import("@/db/queries/trips")["listTrips"]>>[number];
 const list = async () => (await (await trips.GET()).json()) as (Omit<Listed, "createdAt"> & { createdAt: string; alertAt: string | null; blockageAt: string | null; dispatchAt: string | null })[];
@@ -102,7 +100,7 @@ describe("viajes del portal (Postgres)", { skip: integrationSkip }, () => {
       assert.ok(ids.includes(stuck.id), "abierto hace 3 días");
     });
 
-    it("lo que se movió después de la medianoche de Colombia entra, aunque ya sea «mañana» en UTC", async () => {
+    it("lo que se movió después de la 1:30 a. m. de Colombia entra; justo antes, todavía es de ayer", async () => {
       const midnight = bogotaMidnight();
       const justAfter = await createTrip({ status: "delivered" });
       await db.update(schema.trips).set({ updatedAt: new Date(midnight.getTime() + 1_000) }).where(eq(schema.trips.id, justAfter.id));
