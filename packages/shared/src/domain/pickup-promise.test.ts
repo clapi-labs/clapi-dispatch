@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { pickupPromise, promiseGotWorse } from "./pickup-promise";
+import { pickupPromise, promiseGotMuchWorse, promiseGotWorse } from "./pickup-promise";
 
 /** El tiempo que se le dice al restaurante antes de confirmar (#160). */
 describe("pickupPromise", () => {
@@ -60,5 +60,17 @@ describe("promiseGotWorse", () => {
   it("igual o mejor no empeora", () => {
     assert.equal(promiseGotWorse(ok(15), ok(15)), false);
     assert.equal(promiseGotWorse(ok(20), ok(10)), false);
+  });
+});
+
+describe("promiseGotMuchWorse (12/12)", () => {
+  const ok = (minutes: number) => ({ kind: "ok" as const, minutes, food: false });
+
+  it("subir un rango no obliga a confirmar otra vez; más, o ya no se puede, sí", () => {
+    assert.equal(promiseGotMuchWorse(ok(15), ok(20)), false);
+    assert.equal(promiseGotMuchWorse(ok(10), ok(15)), false);
+    assert.equal(promiseGotMuchWorse(ok(15), ok(25)), true);
+    assert.equal(promiseGotMuchWorse(ok(15), { kind: "full", retryMin: 10 }), true);
+    assert.equal(promiseGotMuchWorse(ok(20), ok(15)), false);
   });
 });

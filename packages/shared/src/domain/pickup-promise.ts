@@ -51,6 +51,20 @@ export function pickupPromise({ arrivalMin, free, readyInMin }: { arrivalMin: nu
   return { kind: "ok", minutes: ceil5(t), food: false };
 }
 
+/** Cuánto puede subir el tiempo entre mostrarlo y confirmar sin volver a preguntar. */
+export const PROMISE_SLACK_MIN = 5;
+
+/**
+ * Si el tiempo empeoró tanto que hay que preguntar otra vez antes de pedir la
+ * moto. Subir un rango (15 → 20) no: se confirma y se le dice el tiempo nuevo
+ * (12/12: 7 restaurantes tuvieron que tocar «Confirmar» dos veces).
+ */
+export function promiseGotMuchWorse(shown: PickupPromise, now: PickupPromise): boolean {
+  if (!promiseGotWorse(shown, now)) return false;
+  if (shown.kind === "full" || now.kind === "full") return true;
+  return now.minutes - shown.minutes > PROMISE_SLACK_MIN;
+}
+
 /** Si el tiempo nuevo es peor que el que se le mostró: hay que decírselo antes de confirmar. */
 export function promiseGotWorse(shown: PickupPromise, now: PickupPromise): boolean {
   if (now.kind === "full") return true;
