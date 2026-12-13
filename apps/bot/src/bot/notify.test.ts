@@ -116,6 +116,10 @@ describe("mensaje único: todo el servicio de una vez", () => {
     assert.match(notify.singleTicket(trip({ paymentMethod: "transferencia" }), "Pedro"), /toca «Entregado» o «En portería»\.$/);
   });
 
+  it("dice cuánto cobra él por el domicilio", () => {
+    assert.match(notify.singleTicket(trip({ deliveryFee: 7_000 }), "Pedro"), /💵 \*Tu domicilio:\* \$ 7\.000, te lo paga el restaurante\./);
+  });
+
   it("siempre dice cuándo está listo según el restaurante", () => {
     assert.match(notify.singleTicket(trip({ readyAt: new Date(Date.now() + 15 * 60_000) }), "Pedro"), /\*Está listo a las:\* \d{1,2}:\d{2}/);
     assert.match(notify.singleTicket(trip({ readyAt: new Date(Date.now() - 5 * 60_000) }), "Pedro"), /\*Está listo:\* ya, desde las \d{1,2}:\d{2}/);
