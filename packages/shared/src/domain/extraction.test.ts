@@ -8,6 +8,7 @@ import {
   ambiguousAddress,
   DRAFT_TTL_MS,
   emptyDelivery,
+  foldPieces,
   missingFields,
   DEFAULT_REQUIRED_FIELDS,
   emptyDraft,
@@ -321,5 +322,30 @@ describe("missingFields: la puerta sin número no basta (3/12)", () => {
   });
   it("con número, o la portería, está completa", () => {
     for (const door of ["Torre 3 apto 702", "C202", "Portería"]) assert.ok(!missingFields({ ...base, detalleDireccion: door, esConjunto: true }, DEFAULT_REQUIRED_FIELDS).includes("detalleDireccion"), door);
+  });
+});
+
+describe("foldPieces: un pedido de texto partido en dos (12/12)", () => {
+  it("el barrio suelto que nombra el mismo lugar va con la dirección con número", () => {
+    const out = foldPieces([fields({ direccionEntrega: "Calle 45 # 83d-37", barrio: "El Caney" }), fields({ direccionEntrega: "Parques del Caney" })]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].direccionEntrega, "Calle 45 # 83d-37, Parques del Caney");
+  });
+
+  it("el conjunto sin cliente va con la única entrega que trae al cliente", () => {
+    const out = foldPieces([fields({ direccionEntrega: "Cra 96 # 53-172", telefonoCliente: "3001234567", nombreCliente: "Ana" }), fields({ direccionEntrega: "Avril Santa Catalina", detalleDireccion: "apto 104" })]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].direccionEntrega, "Cra 96 # 53-172, Avril Santa Catalina");
+    assert.equal(out[0].detalleDireccion, "apto 104");
+  });
+
+  it("dos direcciones con número, dos barrios o un barrio con su propio cliente siguen separados", () => {
+    assert.equal(foldPieces([fields({ direccionEntrega: "Calle 5 # 10-20" }), fields({ direccionEntrega: "Cra 80 # 2-15" })]).length, 2);
+    assert.equal(foldPieces([fields({ direccionEntrega: "Ciudad Jardín" }), fields({ direccionEntrega: "Pance" })]).length, 2);
+    assert.equal(
+      foldPieces([fields({ direccionEntrega: "Calle 5 # 10-20", telefonoCliente: "3001112233" }), fields({ direccionEntrega: "Pance", telefonoCliente: "3004445566" })]).length,
+      2,
+    );
+    assert.equal(foldPieces([fields({ direccionEntrega: "Calle 5 # 10-20", barrio: "San Fernando" }), fields({ direccionEntrega: "Pance" })]).length, 2);
   });
 });
