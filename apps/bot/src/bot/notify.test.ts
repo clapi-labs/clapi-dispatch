@@ -117,7 +117,7 @@ describe("mensaje único: todo el servicio de una vez", () => {
   });
 
   it("dice cuánto cobra él por el domicilio", () => {
-    assert.match(notify.singleTicket(trip({ deliveryFee: 7_000 }), "Pedro"), /💵 \*Tu domicilio:\* \$ 7\.000, te lo paga el restaurante\./);
+    assert.match(notify.singleTicket(trip({ deliveryFee: 7_000 }), "Pedro"), /💵 \*Tu domicilio:\* \$\s7\.000, te lo paga el restaurante\./);
   });
 
   it("siempre dice cuándo está listo según el restaurante", () => {
