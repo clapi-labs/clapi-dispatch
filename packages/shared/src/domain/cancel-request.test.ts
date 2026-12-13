@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { cancelReason, cancelReceivedText, looksLikeCancelRequest, looksLikeDropDraft } from "./cancel-request";
+import { cancelReason, cancelReceivedText, looksLikeCancelRequest, looksLikeDropDraft, mentionsCancelNotAsOrder } from "./cancel-request";
 
 describe("looksLikeCancelRequest", () => {
   it("reconoce que pide cancelar un pedido ya creado", () => {
@@ -41,6 +41,27 @@ describe("looksLikeCancelRequest", () => {
   it("quitar una entrega del pedido que se está armando, o un mensaje normal, no", () => {
     for (const text of ["quita la 2", "el de Pance ya no va", "cancela la 2", "Necesito un domi", "¿ya llegó el A-57?", "", null]) {
       assert.equal(looksLikeCancelRequest(text), false, String(text));
+    }
+  });
+});
+
+describe("mentionsCancelNotAsOrder (B-10, 12/12)", () => {
+  it("pagar o una nota del ticket no es cancelar el pedido, aunque el modelo lo marque", () => {
+    for (const text of [
+      "Te cancelo por transferencia",
+      "Calle 10 # 5-20, Marta, te cancelo por transferencia",
+      "el cliente cancela en efectivo",
+      "Cancelar sólo los artículos agotados",
+      "cancelar los productos agotados",
+    ]) {
+      assert.equal(mentionsCancelNotAsOrder(text), true, text);
+      assert.equal(looksLikeCancelRequest(text), false, text);
+    }
+  });
+
+  it("pedir cancelar sí cuenta", () => {
+    for (const text of ["cancela el pedido", "cancélame el B-10", "el cliente canceló", "Cancelar"]) {
+      assert.equal(mentionsCancelNotAsOrder(text), false, text);
     }
   });
 });

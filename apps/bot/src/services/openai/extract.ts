@@ -6,6 +6,7 @@ import {
   fixPaymentMethod,
   looksLikeCancelRequest,
   looksLikeErrand,
+  mentionsCancelNotAsOrder,
   mergeDebtClaim,
   parseDebtClaim,
   rescuePriceQuestion,
@@ -224,7 +225,8 @@ export async function interpretMessage(
     // Basta con que uno de los dos lo vea: un encargo tomado como domicilio crea un viaje al revés.
     const errandByModel = raw.encargo === true;
     const errandByText = looksLikeErrand(messageText);
-    const cancelByModel = raw.cancelar === true;
+    // «Te cancelo por transferencia» es pagar: el modelo lo tomaba como cancelar (B-10, 12/12).
+    const cancelByModel = raw.cancelar === true && !mentionsCancelNotAsOrder(messageText);
     const cancelByText = looksLikeCancelRequest(messageText);
 
     return {

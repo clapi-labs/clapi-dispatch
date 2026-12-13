@@ -11,6 +11,7 @@ import {
   helpText,
   isBareGreeting,
   isBareThanks,
+  isPlainYes,
   onlyAsksWhoIAm,
   salutation,
   startOfCaliDay,
@@ -163,5 +164,19 @@ describe("isBareThanks: un gracias o un ok que no pide nada", () => {
   it("con un pedido a medio armar, solo agradecer: «dale», «ok» o un 👍 pueden ser confirmar", () => {
     assert.equal(isBareThanks("muchas gracias", { strict: true }), true);
     for (const t of ["dale", "ok", "👍", "listo gracias", "perfecto gracias"]) assert.equal(isBareThanks(t, { strict: true }), false, t);
+  });
+});
+
+describe("isPlainYes: aceptar con palabras (12/12)", () => {
+  it("acepta sin datos nuevos", () => {
+    for (const text of ["Si", "Sí", "siii", "Okk", "ok 👍", "Perfecto", "Correcto", "Perfecto, correcto", "Todo esta bien", "Todo está bien", "Ya puede pasar el domi", "Dale", "Listo", "Confirmo", "de una"]) {
+      assert.equal(isPlainYes(text), true, text);
+    }
+  });
+
+  it("con datos, dudas o un no, no es aceptar", () => {
+    for (const text of ["", "No", "si pero cambia la dirección", "Calle 10 # 5-20", "listo en 15", "¿cuánto vale?", "gracias", "Hola", "ya no", "todo bien?"]) {
+      assert.equal(isPlainYes(text), false, text);
+    }
   });
 });

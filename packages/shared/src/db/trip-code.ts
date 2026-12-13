@@ -31,12 +31,18 @@ export async function nextTripCode(): Promise<string> {
   return formatTripCode(Number(rows[0].n));
 }
 
+/** «B 30» suelto: una letra que no es palabra y dos cifras (ver abajo). */
+const SPACED = /(?<![\p{L}\d#-])([b-df-np-tv-xz])\s(\d{2})(?![\p{L}\d-])/giu;
+const ADDRESS_HINT = /#|\b(?:calle|cll?|carrera|cra|kr|kra|cr|avenida|av|diagonal|dg|transversal|tv|manzana|mz|casa|apto|torre|barrio)\b/i;
+
 /**
  * Los códigos de pedido que menciona un texto, ya normalizados: «¿ya llegó el
  * B-12?», «el b12 ya está listo», «pedido B 12», «#B12» → `B-12`.
  *
- * Letra y cifras van pegadas o con guion; con un espacio solo cuentan después
- * de «pedido» o «#», porque «a 20 minutos» o «y 15» no son códigos. También
+ * Letra y cifras van pegadas o con guion; con un espacio cuentan después de
+ * «pedido» o «#», porque «a 20 minutos» o «y 15» no son códigos. Sueltos con
+ * espacio («B 30», «b 79 pedido listo», 12/12) solo con una letra que no es
+ * palabra (no a, e, o, u, y) y si el texto no parece una dirección. También
  * reconoce los códigos del formato anterior (`B1005`) de los pedidos viejos.
  * Quien llama confirma que el pedido exista y sea de esa conversación.
  */
@@ -50,5 +56,6 @@ export function tripCodesInText(text: string): string[] {
     /(?:#|pedido\s+(?:n[°º.o]?\s*)?#?)\s*([a-z])\s*-?\s*(\d{2}|\d{4,6})(?![\p{L}\d])/giu,
   ];
   for (const pattern of patterns) for (const match of text.matchAll(pattern)) add(match[1], match[2]);
+  if (!ADDRESS_HINT.test(text)) for (const match of text.matchAll(SPACED)) add(match[1], match[2]);
   return [...found];
 }
