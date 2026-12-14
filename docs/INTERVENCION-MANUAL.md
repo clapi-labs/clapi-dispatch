@@ -1,6 +1,6 @@
 # Intervención manual
 
-Qué hace la central (el despachador) cuando algo sale del flujo normal: novedades de los motorizados, acciones sobre motos y pedidos, cancelaciones, encargos y las alertas al celular.
+Qué hace la central (el despachador) cuando algo sale del flujo normal: novedades de los motorizados, acciones sobre motos y pedidos, cancelaciones, encargos, crear un servicio a mano cuando el bot se traba y las alertas al celular.
 
 ## La idea
 
@@ -41,6 +41,7 @@ En el portal, cada motorizado y cada pedido tienen un menú.
 | Marcar entrega | Si el motorizado no pudo marcarla: dónde quedó. El servicio termina ahí |
 | Cancelar | Pide el motivo y qué se cobra (ver abajo) |
 | Tomar el chat del restaurante | Le escribe directamente |
+| Crear un servicio a mano | Desde el chat que tiene tomado, cuando el bot se trabó: crea el viaje y le confirma al restaurante (ver «Crear un servicio a mano») |
 
 **Pausa general:** Botón «Pausar operación» del portal (`settings.business`), por ejemplo por lluvia. El bot no le responde a nadie y no entran pedidos nuevos; lo que está en curso sigue (el despacho asigna los pendientes, salen los avisos y los botones del motorizado funcionan). En Conversaciones todos los chats se escriben directo, sin intervenir, y al reanudar vuelven al bot
 
@@ -105,6 +106,30 @@ A veces el restaurante no pide llevar su comida a un cliente, sino que le compre
 Un encargo no tiene recordatorios, GPS, botones de datáfono o plata, ruta, ni alertas de pedido bloqueado: lo sigue la central por el chat.
 
 Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
+
+## Crear un servicio a mano
+
+A veces el bot se traba con un restaurante: junta una consulta de precio con un pedido y cuenta dos domicilios donde hay uno («Serían 2 domicilios» cuando la señora solo preguntó cuánto valía a otra dirección), no entiende la dirección o repite lo que ya le dieron. La central no tiene que pelear con el bot: toma el chat y crea el servicio ella.
+
+1. En **Conversaciones**, abrir el chat del restaurante y tocar **Intervenir**. Junto a **«Devolver al bot»** aparece **«Crear servicio»** (solo en chats de restaurantes, y no durante la pausa general).
+2. Se abre una hoja (en el celular sube desde abajo, a pantalla casi completa) con lo que pide el bot en un pedido normal:
+   - **Dirección de entrega** \* y, aparte, torre, apto o casa.
+   - **Teléfono del cliente** \* (10 dígitos; acepta espacios y el 57) y su nombre (opcional).
+   - **¿En cuánto está lista la comida?**: fichas «Ya está», 5, 10, 15, 20 y 30 min. Sin ficha, no se sabe.
+   - **Valor del domicilio** \*, con **«Ubicar y cotizar»**: pone la dirección en el mapa (la misma ubicación que usa el bot) y sugiere lo que dice la tabla por km, con la zona, los km y si queda fuera o cerca del borde de las zonas de servicio. La sugerencia no pisa un valor que la central ya escribió, y se cambia. Si el mapa no la ubica, o el bot no responde, se escribe el valor y el domiciliario va con la dirección tal cual (el restaurante lo sabe por la nota de siempre).
+   - **Pago del cliente** (efectivo, transferencia o datáfono; con efectivo o datáfono, el valor que cobra el domiciliario) y una **nota para el domiciliario**.
+3. Abajo de la hoja, **«Del chat con el restaurante»** trae los últimos mensajes del restaurante. **«Usar»** lee el mensaje y rellena lo que encuentra: el ticket con etiquetas (`Cliente:`, `Teléfono:`, `Dirección:`, `Pago:`, con o sin los asteriscos de WhatsApp), un celular suelto o una frase como «es la dirección carrera 12 número 34.56». No inventa: lo que no encuentra se escribe a mano. **«Copiar»** copia el mensaje, el texto se puede seleccionar para pegar solo un pedazo y los tickets largos se abren con **«Ver todo»**. Lo que se escribe se pierde si se cierra la hoja, así que tocar fuera de ella no la cierra.
+4. **«Crear y confirmar»**:
+   - Crea el viaje igual al que deja el bot al confirmar: **pendiente**, con código de la serie, la recogida registrada del restaurante, el valor y los datos de la central. Con la dirección ubicada guarda también el punto, el barrio, los km y, si el valor es el de la tabla, su desglose (Viajes lo explica igual que a los del bot).
+   - **Despacha y confirma como el bot**: si hay una moto libre queda asignada en el acto y el restaurante recibe un solo mensaje con quién va; si no, «Listo, servicio confirmado ✅» con el tiempo, y quién va llega cuando se asigne.
+   - **Devuelve el chat al bot y le borra el borrador**, en la misma transacción. El pedido mal contado que tenía el bot no puede volver a confirmarse. Para otro servicio de la misma conversación, se vuelve a tomar el chat.
+   - Con dos toques seguidos, o si otra persona ya devolvió el chat, solo se crea uno (el otro recibe «Este chat ya no está contigo» y no gasta un código de la serie).
+
+**Qué se necesita.** El restaurante tiene que estar registrado con su **dirección de recogida** (Restaurantes); si no, la hoja lo dice y no crea nada: el domiciliario no sabría dónde recoger. Un número nuevo se registra primero. Cada vez se crea **un** servicio; si eran dos domicilios, se crean dos veces.
+
+**Si el bot no responde**, el servicio se crea igual y queda en Viajes: lo que no sale es el WhatsApp al restaurante (como en los demás cambios del portal).
+
+Código: la hoja en `apps/portal/src/components/ManualServiceDialog.tsx` (el botón, en `Composer` de `conversaciones/page.tsx`), las acciones `quote` y `service` de `POST /api/conversations/:id`, la ayuda de ubicar y cotizar en `apps/portal/src/lib/service-quote.ts` (que le pregunta al bot por `/api/internal/geocode` y `/api/internal/quote`, porque el portal no tiene la llave de Google), validar y leer los mensajes en `packages/shared/src/domain/manual-service.ts`, crear el viaje en `packages/shared/src/db/manual-service.ts` y el aviso del bot en `notifyServiceCreated` (`apps/bot/src/bot/notify.ts`, `serviceCreated` en `/api/internal/notify`). Pruebas: `packages/shared/src/domain/manual-service.test.ts`, `apps/portal/src/app/api/servicio-manual.test.ts` y `apps/bot/src/bot/servicio-manual.test.ts`.
 
 ## Alertas al celular
 

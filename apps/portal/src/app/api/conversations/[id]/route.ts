@@ -1,8 +1,10 @@
-import { createErrandTrip, dismissErrand } from "@dispatch/shared/db";
+import { createErrandTrip, createManualService, dismissErrand, restaurantOfChat } from "@dispatch/shared/db";
+import { parseManualService } from "@dispatch/shared/domain/manual-service";
 
 import { getThread, getThreadPage, resumeBot, takeOver, type ThreadQuery } from "@/db/queries/conversations";
 import { callBot } from "@/lib/bot";
 import { readJsonObject } from "@/lib/json";
+import { locateAndQuote, quoteAt, savedQuote } from "@/lib/service-quote";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +49,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
  *   en Viajes) y el bot le confirma al restaurante; con `create: false` no crea
  *   nada. En los dos casos el chat vuelve al bot. 409 si el chat ya no esperaba
  *   esa decisión.
+ * - `quote`: ayuda del servicio manual: ubica la dirección y dice lo que valdría
+ *   el domicilio. No cambia nada.
+ * - `service`: la central creó el servicio a mano porque el bot se trabó. Crea
+ *   el viaje (pendiente, lo despacha el engine), devuelve el chat al bot y el
+ *   bot le confirma al restaurante. 409 si el chat ya no estaba tomado por la
+ *   central; 422 si no es un restaurante con su recogida registrada.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const conversationId = Number((await params).id);
@@ -74,6 +82,33 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (!result.ok) return Response.json({ error: "Este chat ya no espera un encargo" }, { status: 409 });
     // El viaje ya quedó: si el WhatsApp no sale, igual está en Viajes.
     await callBot("/api/internal/notify", { errandCreated: [result.value.id] });
+    return Response.json({ ok: true, tripId: result.value.id, code: result.value.code });
+  }
+  if (body.action === "quote") {
+    const address = typeof body.address === "string" ? body.address.replace(/\s+/g, " ").trim().slice(0, 200) : "";
+    if (!address) return Response.json({ error: "Falta la dirección de entrega" }, { status: 400 });
+    const restaurant = await restaurantOfChat(conversationId);
+    if (!restaurant?.knownPickupLocation) return Response.json({ error: "Este restaurante no tiene recogida registrada" }, { status: 422 });
+    return Response.json(await locateAndQuote(restaurant, { address, detail: null }));
+  }
+  if (body.action === "service") {
+    const parsed = parseManualService(body);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+    const input = parsed.value;
+    // El desglose del precio, solo si hay punto y el bot responde: si no, el precio es el que puso la central.
+    const restaurant = input.location ? await restaurantOfChat(conversationId) : null;
+    const quote = restaurant && input.location ? await quoteAt(restaurant, input.location) : null;
+    const result = await createManualService(conversationId, input, quote ? savedQuote(quote) : null);
+    if (!result.ok) {
+      const error = {
+        not_paused: "Este chat ya no está contigo: otra persona lo devolvió al bot o ya se creó el servicio",
+        not_restaurant: "Este chat no es de un restaurante registrado",
+        no_pickup: "Este restaurante no tiene la dirección de recogida registrada: agrégala en Restaurantes",
+      }[result.reason];
+      return Response.json({ error, reason: result.reason }, { status: result.reason === "not_paused" ? 409 : 422 });
+    }
+    // El viaje ya quedó: si el WhatsApp no sale, igual está en Viajes.
+    await callBot("/api/internal/notify", { serviceCreated: [result.value.id] });
     return Response.json({ ok: true, tripId: result.value.id, code: result.value.code });
   }
   if (body.action === "address" && Array.isArray(body.respuestas)) {

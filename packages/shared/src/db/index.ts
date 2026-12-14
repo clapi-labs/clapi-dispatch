@@ -2,6 +2,7 @@ export { db, schema } from "./client";
 export * from "./schema";
 export * from "./trip-lifecycle";
 export * from "./errands";
+export * from "./manual-service";
 export * from "./fares";
 export * from "./fare-rules";
 export * from "./restaurants";

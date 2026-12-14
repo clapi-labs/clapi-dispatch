@@ -9,6 +9,7 @@ import {
   ImageOff,
   MessagesSquare,
   MoreVertical,
+  PackagePlus,
   Pin,
   RotateCcw,
   SendHorizontal,
@@ -26,6 +27,7 @@ import { ErrandPanel } from "@/components/ErrandPanel";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { ImageViewer } from "@/components/ImageViewer";
 import { KINDS, KindChip } from "@/components/KindChip";
+import { ManualServiceDialog } from "@/components/ManualServiceDialog";
 import { MessageMenu } from "@/components/MessageMenu";
 import { conversationName as name, needsHelp, phoneFromHash, sendErrorText, TAKEOVER_REASON } from "@/lib/chat";
 import { copyText } from "@/lib/clipboard";
@@ -346,12 +348,15 @@ function Composer({
   inputRef,
   onSent,
   onResume,
+  onService,
 }: {
   conversationId: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   onSent: () => void;
   /** Con "Devolver al bot" en el pie; sin él, nada. */
   onResume: (() => void) | null;
+  /** Con "Crear servicio" al lado: solo en el chat de un restaurante que la central tiene tomado. */
+  onService: (() => void) | null;
 }) {
   const [draftText, setDraftText] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -420,9 +425,16 @@ function Composer({
       {sendError && <p className="mb-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{sendError}</p>}
       {/* Flota sobre el hilo, a la altura del botón de enviar; el hilo le deja espacio abajo. */}
       {onResume && (
-        <button type="button" onClick={onResume} className={`absolute bottom-full right-3 z-10 mb-2 flex lg:right-5 ${INTERVENE}`}>
-          <RotateCcw size={13} /> Devolver al bot
-        </button>
+        <div className="absolute bottom-full right-3 z-10 mb-2 flex gap-2 lg:right-5">
+          {onService && (
+            <button type="button" onClick={onService} className={`flex ${INTERVENE}`}>
+              <PackagePlus size={13} /> Crear servicio
+            </button>
+          )}
+          <button type="button" onClick={onResume} className={`flex ${INTERVENE}`}>
+            <RotateCcw size={13} /> Devolver al bot
+          </button>
+        </div>
       )}
       <div className="flex items-end gap-2">
         {!recording && <AttachButton upload={upload} />}
@@ -686,6 +698,8 @@ export default function ConversacionesPage() {
 
   const [menu, setMenu] = useState<{ message: ChatMessage; anchor: DOMRect | null } | null>(null);
   const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
+  // El servicio manual: la hoja para crearlo desde el chat de un restaurante tomado.
+  const [creatingService, setCreatingService] = useState(false);
   const [viewing, setViewing] = useState<{ src: string; caption: string; width: number | null; height: number | null } | null>(null);
   const openImage = useCallback((message: ChatMessage) => {
     if (message.media?.status !== "stored") return;
@@ -947,6 +961,7 @@ export default function ConversacionesPage() {
                   inputRef={inputRef}
                   onSent={afterSend}
                   onResume={selected.botPaused && !businessPaused ? () => void act("resume") : null}
+                  onService={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setCreatingService(true) : null}
                 />
               ) : (
                 <div className="flex items-center justify-center gap-2 border-t border-line bg-surface px-3 pb-3 pt-2 text-sm text-ink-3 lg:px-5">
@@ -979,6 +994,25 @@ export default function ConversacionesPage() {
       )}
 
       {viewing && <ImageViewer {...viewing} onClose={() => setViewing(null)} />}
+
+      {creatingService && selected && selected.botPaused && (
+        <ManualServiceDialog
+          key={`servicio-${selected.id}`}
+          conversationId={selected.id}
+          restaurantName={selected.restaurantName ?? name(selected)}
+          messages={thread}
+          onClose={() => setCreatingService(false)}
+          onDone={(created) => {
+            setCreatingService(false);
+            setNotice(created.code ? `Servicio ${created.code} creado` : "Servicio creado");
+            // Optimista: el chat ya volvió al bot.
+            intervenedIds.current.delete(selected.id);
+            setList((prev) => prev.map((c) => (c.id === selected.id ? { ...c, botPaused: false, escalationReason: null } : c)));
+            loadList();
+            loadThread(selected.id);
+          }}
+        />
+      )}
 
       {forwarding && (
         <ForwardDialog

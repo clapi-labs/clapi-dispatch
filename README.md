@@ -22,7 +22,7 @@ Cada tema vive en un solo documento; los demás lo enlazan. Lo que falta por hac
 | [`docs/PRUEBAS.md`](docs/PRUEBAS.md) | **Qué está probado:** por área, en automático, en staging y en producción, con su evidencia |
 | [`docs/BOT.md`](docs/BOT.md) | La conversación con los restaurantes: flujo, dirección, horario, mensajes por servicio y decisiones |
 | [`docs/FLUJO-DOMICILIARIO.md`](docs/FLUJO-DOMICILIARIO.md) | Todo lo del domiciliario: turno, activación, mensajes y botones, lo que escribe, pendientes de regreso, encargos, GPS y recordatorios |
-| [`docs/INTERVENCION-MANUAL.md`](docs/INTERVENCION-MANUAL.md) | Lo que hace la central: novedades, acciones sobre motos y pedidos, cancelar, encargos y alertas al celular |
+| [`docs/INTERVENCION-MANUAL.md`](docs/INTERVENCION-MANUAL.md) | Lo que hace la central: novedades, acciones sobre motos y pedidos, cancelar, encargos, crear un servicio a mano y alertas al celular |
 | [`docs/DIRECCIONES-Y-ZONAS.md`](docs/DIRECCIONES-Y-ZONAS.md) | Cómo se ubican las direcciones, el precio del domicilio, la distancia por calle y las zonas de servicio |
 | [`docs/ALGORITMO.md`](docs/ALGORITMO.md) | El engine de asignación: el bot y el engine, contrato, modos, demanda y pruebas |
 | [`docs/CAPACIDAD.md`](docs/CAPACIDAD.md) | Cuánto aguanta: conversaciones a 500 chats al día, imágenes y la prueba de carga del despacho |

@@ -18,6 +18,7 @@
     "./domain/demand": "./src/domain/demand.ts",
     "./domain/promise-report": "./src/domain/promise-report.ts",
     "./domain/errand": "./src/domain/errand.ts",
+    "./domain/manual-service": "./src/domain/manual-service.ts",
     "./domain/trip-cancel": "./src/domain/trip-cancel.ts",
     "./domain/week": "./src/domain/week.ts",
     "./domain/weekly-dues": "./src/domain/weekly-dues.ts",

@@ -72,6 +72,7 @@ import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingBu
 import { say } from "@/bot/messaging";
 import { confirmedText, courierAssignedText, estimatePickup } from "@/bot/status";
 import { conversationForOutbound } from "@/db/queries/conversation";
+import { dispatchTrip } from "@/dispatch/engine";
 import { env } from "@/env";
 import type { SendResult } from "@/services/whatsapp/client";
 
@@ -430,6 +431,31 @@ export async function notifyErrandCreated(tripId: number) {
   if (!row || row.trip.kind !== "errand") return;
   const restaurant = await restaurantConversation(row.trip.conversationId);
   if (restaurant) await say(restaurant.id, restaurant.phone, errandCreatedText(row.trip.code), { tripId });
+}
+
+/**
+ * La central creó el servicio a mano desde el chat (`createManualService`): el
+ * chat ya volvió al bot. Es lo mismo que al confirmar un pedido por el chat: se
+ * despacha en el acto y, con moto, un solo mensaje con quién va; sin moto, la
+ * confirmación sale ya y quién va llega después (`notifyAssigned`). Sin chat
+ * del restaurante no hay a quién avisar, y el viaje queda igual en Viajes.
+ */
+export async function notifyServiceCreated(tripId: number) {
+  const row = await loadTrip(tripId);
+  if (!row || row.trip.kind === "errand" || !row.trip.conversationId) return;
+  if (!row.courier && (await dispatchTrip(tripId))) {
+    await notifyAssigned(tripId, { atConfirmation: true });
+    return;
+  }
+  const restaurant = await restaurantConversation(row.trip.conversationId);
+  if (!restaurant) return;
+  // Si el tick lo asignó justo antes, la confirmación ya dice quién va; el mensaje al domiciliario ya salió.
+  const current = row.courier ? row : await loadTrip(tripId);
+  const courier = current?.courier ?? null;
+  const estimate = estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier, noCourierYet: !courier });
+  await say(restaurant.id, restaurant.phone, confirmedText(row.trip.code, estimate, courier?.name ?? null, cop(row.trip.deliveryFee), { unlocated: !row.trip.deliveryLocation }), {
+    tripId,
+  });
 }
 
 /** Tocó «Recogí» (o el GPS lo vio salir con el pedido): mensaje 2, citando el
