@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.5"
+ENGINE_VERSION = "2026.12.6"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -47,6 +47,8 @@ DEFAULTS = {
     # Si ese pedido ya va en la maleta, el límite es menor: devolverse por otra recogida con comida
     # encima se acepta si le cuesta poco al cliente que espera (a 200 m de entregar, no; recién
     # salido del restaurante, sí). Al domiciliario se le dice como sugerencia, con el porqué.
+    # Cuenta también lo que la ruta lo pone a recoger antes del pedido nuevo y a entregar después:
+    # va en la maleta durante la vuelta aunque al evaluar todavía no lo haya recogido (caso 33).
     "R_MAX_A_BORDO_MIN": 4.0,
     # Desvío máximo de una moto ocupada cuando hay otra libre o con menos desvío que esto: en demanda
     # baja la equidad pesa 60 % y podía dar una vuelta de 10 min teniendo una moto sin desvío al lado.
@@ -282,7 +284,12 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             retrasos = {p["pedido"]: t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
                         if p["tipo"] == "C" and p["pedido"] in entrega_base}
             retraso = max(retrasos.values(), default=0.0)
-            retraso_a_bordo = max((v for k, v in retrasos.items() if k in a_bordo), default=0.0)
+            # Lo que va en la maleta mientras se desvía al pedido nuevo: lo ya recogido y lo que la
+            # ruta recoge antes de la recogida nueva y entrega después de ella.
+            k_nueva = secuencia.index(nueva_r)
+            en_maleta = a_bordo | {p["pedido"] for p in secuencia[:k_nueva] if p["tipo"] == "R"
+                                   and any(q["tipo"] == "C" and q["pedido"] == p["pedido"] for q in secuencia[k_nueva:])}
+            retraso_a_bordo = max((v for k, v in retrasos.items() if k in en_maleta), default=0.0)
             if retraso > c["R_MAX_MIN"] or retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]:
                 continue
             if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6

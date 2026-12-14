@@ -87,7 +87,7 @@ describe("ciclo de vida del viaje (Postgres)", { skip: integrationSkip }, () => 
     it("antes de recoger: el viaje vuelve a pendiente y la moto queda libre", async () => {
       const [c, t] = [await courier(), await trip()];
       await life.assignTripTo(t.id, c.id);
-      await client.db.insert(schema.engineEvaluations).values({ tripId: t.id, status: "decided" });
+      await client.db.insert(schema.engineEvaluations).values({ tripId: t.id, status: "decided", courierId: c.id, engineVersion: "x" });
       assert.deepEqual(await life.returnTripToDispatch(t.id), { courierId: c.id });
       assert.equal(await tripStatus(t.id), "pending");
       assert.equal(await assignmentOf(t.id), undefined);
@@ -96,6 +96,11 @@ describe("ciclo de vida del viaje (Postgres)", { skip: integrationSkip }, () => 
       assert.equal(after.deliveriesThisShift, 0);
       // La decisión del engine ya no vale: que evalúe de nuevo.
       assert.equal((await client.db.select().from(schema.engineEvaluations)).length, 0);
+      // Pero queda en el historial, para revisar después por qué eligió esa moto.
+      const [kept] = await client.db.select().from(schema.engineEvaluationHistory);
+      assert.equal(kept?.tripId, t.id);
+      assert.equal(kept?.courierId, c.id);
+      assert.equal(kept?.archivedBecause, "devuelto");
     });
 
     it("con el pedido ya recogido no se puede devolver", async () => {

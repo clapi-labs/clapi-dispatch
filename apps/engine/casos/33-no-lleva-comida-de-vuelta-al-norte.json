@@ -1,0 +1,57 @@
+{
+  "nombre": "Hora pico: no se devuelve con la comida de otro cliente encima, aunque no la haya recogido todavía",
+  "descripcion": "Ana va a recoger un pedido en el sur (listo en 11 min) para entregarlo más al sur. Entra otro de un restaurante 1,5 km al norte para un cliente también al sur. En kilómetros es casi lo mismo, pero el plan la hace recoger el primero, subir con él en la maleta al restaurante del norte y bajar: el primer cliente espera unos 9 min más con la comida encima. Lo que va en la maleta durante la vuelta cuenta con el límite de 4 min aunque al evaluar todavía no esté recogido (un caso real del 13/12). Lo toma Beto, libre a unos 2 km.",
+  "config": {
+    "modo": "pico"
+  },
+  "motos": [
+    {
+      "id": "Ana",
+      "lat": 3.364,
+      "lon": -76.516,
+      "entregas": 6,
+      "min_sin_pedido": 0,
+      "pedidos_en_curso": [
+        {
+          "restaurante": [
+            3.36,
+            -76.516
+          ],
+          "cliente": [
+            3.346,
+            -76.531
+          ],
+          "listo_en": 11
+        }
+      ]
+    },
+    {
+      "id": "Beto",
+      "lat": 3.3895,
+      "lon": -76.524,
+      "entregas": 6,
+      "min_sin_pedido": 5
+    }
+  ],
+  "pedidos": [
+    {
+      "nombre": "Restaurante del norte → cliente al sur",
+      "restaurante": [
+        3.373,
+        -76.52
+      ],
+      "cliente": [
+        3.352,
+        -76.532
+      ],
+      "listo_en": 17
+    }
+  ],
+  "esperado": [
+    {
+      "pedido": 1,
+      "moto": "Beto",
+      "por": "Con Ana, el pedido que recoge primero iría en la maleta unos 9 min más mientras sube al norte"
+    }
+  ]
+}
