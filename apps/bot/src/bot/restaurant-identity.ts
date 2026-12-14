@@ -1,5 +1,4 @@
 import {
-  decideKnownNumber,
   decideUnknownNumber,
   exactScores,
   looksLikeName,
@@ -41,16 +40,10 @@ export async function recognizeRestaurant(input: {
   const { byPhone, profileName, reviewed } = input;
   const saidName = input.saidName && looksLikeName(input.saidName) ? input.saidName : null;
 
-  if (byPhone) {
-    const said = saidName && !reviewed.includes(normalizeName(saidName)) ? saidName : null;
-    if (!said) return { identity: { kind: "known", restaurantId: byPhone.id }, restaurant: byPhone, reviewed: null };
-    const scores = await compare(said, [byPhone]);
-    return {
-      identity: decideKnownNumber(byPhone.id, said, scores ? (scores.get(byPhone.id) ?? 0) : null),
-      restaurant: byPhone,
-      reviewed: scores ? normalizeName(said) : null,
-    };
-  }
+  // Un número registrado ya dice quién es: no se le pregunta «¿Hablo con…?»
+  // por un nombre que el modelo leyó en el mensaje (13/12: casi siempre era el
+  // cliente o el barrio, y se le preguntaba en cada pedido).
+  if (byPhone) return { identity: { kind: "known", restaurantId: byPhone.id }, restaurant: byPhone, reviewed: null };
 
   // Lo que dice en el mensaje es a propósito; el perfil, solo si no dijo nada.
   const name = saidName ?? profileName;
