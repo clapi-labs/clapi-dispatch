@@ -27,7 +27,7 @@ type TripsState = {
   setSoundOn: (on: boolean) => void;
   deliver: (tripId: number, outcome: DeliveryOutcome) => Promise<void>;
   /** Asigna a esa moto, o devuelve el viaje para que se asigne solo (`null`).
-   *  `false` si ya no se pudo: otra moto lo tomó o ya lo recogieron. */
+   *  `false` si ya no se pudo: otra moto lo tomó o el pedido ya terminó. */
   assign: (tripId: number, courierId: number | null) => Promise<boolean>;
   /** Las motos en turno con posición, mientras el mapa de Viajes está abierto;
    *  `null` con el mapa cerrado. */

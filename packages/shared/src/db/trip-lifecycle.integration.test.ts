@@ -88,7 +88,7 @@ describe("ciclo de vida del viaje (Postgres)", { skip: integrationSkip }, () => 
       const [c, t] = [await courier(), await trip()];
       await life.assignTripTo(t.id, c.id);
       await client.db.insert(schema.engineEvaluations).values({ tripId: t.id, status: "decided", courierId: c.id, engineVersion: "x" });
-      assert.deepEqual(await life.returnTripToDispatch(t.id), { courierId: c.id });
+      assert.deepEqual(await life.returnTripToDispatch(t.id), { courierId: c.id, pickedUp: false });
       assert.equal(await tripStatus(t.id), "pending");
       assert.equal(await assignmentOf(t.id), undefined);
       const after = await courierRow(c.id);
@@ -103,12 +103,26 @@ describe("ciclo de vida del viaje (Postgres)", { skip: integrationSkip }, () => 
       assert.equal(kept?.archivedBecause, "devuelto");
     });
 
-    it("con el pedido ya recogido no se puede devolver", async () => {
+    it("con el pedido ya recogido no se devuelve solo (la moto lo lleva)", async () => {
       const [c, t] = [await courier(), await trip()];
       await life.assignTripTo(t.id, c.id);
       await client.db.update(schema.assignments).set({ pickedUpAt: new Date() }).where(eq(schema.assignments.tripId, t.id));
       assert.equal(await life.returnTripToDispatch(t.id), null);
       assert.equal(await tripStatus(t.id), "en_route");
+    });
+
+    it("la central (force) lo devuelve aunque ya esté recogido; uno entregado, nunca", async () => {
+      const [c, t, done] = [await courier(), await trip(), await trip()];
+      await life.assignTripTo(t.id, c.id);
+      await client.db.update(schema.assignments).set({ pickedUpAt: new Date() }).where(eq(schema.assignments.tripId, t.id));
+      assert.deepEqual(await life.returnTripToDispatch(t.id, { force: true }), { courierId: c.id, pickedUp: true });
+      assert.equal(await tripStatus(t.id), "pending");
+      assert.equal(await assignmentOf(t.id), undefined);
+      assert.equal((await courierRow(c.id)).status, "available");
+
+      await life.assignTripTo(done.id, c.id);
+      await client.db.update(schema.assignments).set({ pickedUpAt: new Date(), deliveredAt: new Date() }).where(eq(schema.assignments.tripId, done.id));
+      assert.equal(await life.returnTripToDispatch(done.id, { force: true }), null);
     });
 
     it("si la moto lleva otro pedido, sigue ocupada", async () => {

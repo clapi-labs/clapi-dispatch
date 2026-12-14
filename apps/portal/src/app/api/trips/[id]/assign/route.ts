@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic";
 
 /**
  * La central por encima del algoritmo. Un pedido pendiente se asigna a esa moto;
- * uno que ya tenía moto se le quita primero, si no lo ha recogido. Con `courierId`
- * nulo, solo se le quita: se vuelve a asignar solo.
+ * uno que ya tenía moto se le quita primero, lo haya recogido o no (la central
+ * siempre puede reasignar; solo no un pedido ya entregado o cancelado). Con
+ * `courierId` nulo, solo se le quita: se vuelve a asignar solo.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const tripId = Number((await params).id);
@@ -24,11 +25,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const [trip] = await db.select({ status: schema.trips.status }).from(schema.trips).where(eq(schema.trips.id, tripId)).limit(1);
   if (!trip) return Response.json({ error: "No existe" }, { status: 404 });
 
-  const unassigned: { tripId: number; courierId: number }[] = [];
+  const unassigned: { tripId: number; courierId: number; pickedUp?: boolean }[] = [];
   if (trip.status !== "pending") {
-    const returned = await returnTripToDispatch(tripId);
-    if (!returned) return Response.json({ error: "Ya lo recogieron" }, { status: 409 });
-    if (returned.courierId) unassigned.push({ tripId, courierId: returned.courierId });
+    if (trip.status !== "en_route" && trip.status !== "assigned") return Response.json({ error: "Ese pedido ya terminó" }, { status: 409 });
+    const returned = await returnTripToDispatch(tripId, { force: true });
+    if (!returned) return Response.json({ error: "Ese pedido ya terminó" }, { status: 409 });
+    if (returned.courierId) unassigned.push({ tripId, courierId: returned.courierId, ...(returned.pickedUp ? { pickedUp: true } : {}) });
   }
 
   const assigned = typeof courierId === "number" ? await assignTripTo(tripId, courierId, { byHand: true }) : null;

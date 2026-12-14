@@ -131,15 +131,18 @@ async function archiveEvaluation(tripId: number, because: "devuelto" | "cancelad
 }
 
 /**
- * Le quita el viaje a la moto para que se asigne de nuevo, solo si todavía no
- * lo recogió: con el pedido en la mano, eso lo decide una persona. Devuelve la
- * moto que lo tenía, para avisarle; `null` si ya no se podía.
+ * Le quita el viaje a la moto para que se asigne de nuevo. Solo si todavía no
+ * lo recogió, salvo con `force` (la central desde el portal): ya no hay botón
+ * «Recogí» y el GPS marca solo la recogida, así que la central siempre tiene que
+ * poder reasignar (14/12: unos pedidos no se dejaban pasar a otra moto). Nunca
+ * uno ya entregado. Devuelve la moto que lo tenía, para avisarle, y si ya lo
+ * llevaba recogido; `null` si ya no se podía.
  */
-export async function returnTripToDispatch(tripId: number): Promise<{ courierId: number | null } | null> {
+export async function returnTripToDispatch(tripId: number, { force = false }: { force?: boolean } = {}): Promise<{ courierId: number | null; pickedUp: boolean } | null> {
   const [removed] = await db
     .delete(assignments)
-    .where(and(eq(assignments.tripId, tripId), isNull(assignments.pickedUpAt), isNull(assignments.deliveredAt)))
-    .returning({ courierId: assignments.courierId });
+    .where(and(eq(assignments.tripId, tripId), force ? undefined : isNull(assignments.pickedUpAt), isNull(assignments.deliveredAt)))
+    .returning({ courierId: assignments.courierId, pickedUpAt: assignments.pickedUpAt });
   if (!removed) return null;
 
   await db.update(trips).set({ status: "pending", updatedAt: new Date() }).where(and(eq(trips.id, tripId), eq(trips.status, "en_route")));
@@ -153,7 +156,7 @@ export async function returnTripToDispatch(tripId: number): Promise<{ courierId:
       .where(eq(couriers.id, removed.courierId));
     await releaseCourier(removed.courierId);
   }
-  return removed;
+  return { courierId: removed.courierId, pickedUp: removed.pickedUpAt !== null };
 }
 
 /** La moto se desconecta: lo que no ha recogido se asigna de nuevo y termina lo

@@ -51,7 +51,7 @@ export async function askBot<T>(path: string, body: unknown, { timeoutMs = 10_00
 }
 
 /** Avisos por WhatsApp de viajes que cambiaron de estado desde el portal. */
-export function notifyBot(change: { assigned?: number[]; delivered?: number[]; unassigned?: { tripId: number; courierId: number }[] }) {
+export function notifyBot(change: { assigned?: number[]; delivered?: number[]; unassigned?: { tripId: number; courierId: number; pickedUp?: boolean }[] }) {
   if (!change.assigned?.length && !change.delivered?.length && !change.unassigned?.length) return Promise.resolve({ ok: true });
   return callBot("/api/internal/notify", change);
 }

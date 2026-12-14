@@ -82,7 +82,7 @@ export function AssignDialog({ trip, onAssign, onClose }: { trip: Trip; onAssign
           </button>
         ))}
       </div>
-      {failed && <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">No se pudo: quizá ya lo recogieron o esa moto ya no está disponible.</p>}
+      {failed && <p className="rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">No se pudo: quizá el pedido ya terminó o esa moto ya no está disponible.</p>}
       {trip.status !== "pending" && (
         <button type="button" onClick={() => choose(null)} className="ease-ui h-10 rounded-xl bg-sunken text-sm font-semibold text-ink-2">
           {/* Un encargo no se asigna solo: vuelve a Pendiente y lo asigna la central. */}
