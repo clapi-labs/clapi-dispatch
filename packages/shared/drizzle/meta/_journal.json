@@ -323,6 +323,13 @@
       "when": 1797277523933,
       "tag": "0045_historial_evaluaciones",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797277856348,
+      "tag": "0046_aviso_del_pedido_y_ruta",
+      "breakpoints": true
     }
   ]
 }

@@ -5,7 +5,9 @@ import {
   aboardBefore,
   idlePayText,
   orderRoute,
-  routeText,
+  routeChanged,
+  routeKey,
+  routeMessage,
   sameRestaurant,
   sameTripReturnText,
   type RouteLine,
@@ -85,53 +87,77 @@ describe("sameRestaurant", () => {
   });
 });
 
-describe("routeText: la ruta al principio de cada mensaje", () => {
+describe("routeMessage: la ruta en un mensaje aparte", () => {
+  const NOW = new Date("2026-12-13T23:17:00Z"); // 18:17 en Cali
   const tres: RouteLine[] = [
     { tipo: "C", code: "A-07", restaurant: "Donde Lucho", zone: "San Fernando" },
-    { tipo: "R", code: "A-08", restaurant: "La Brasa", zone: "El Peñón" },
+    { tipo: "R", code: "A-08", restaurant: "La Brasa", zone: "El Peñón", readyAt: new Date("2026-12-13T23:28:00Z") },
     { tipo: "C", code: "A-08", restaurant: "La Brasa", zone: "El Peñón" },
     { tipo: "B", reason: "datafono", restaurant: "Donde Lucho" },
   ];
+  const steps = (text: string | null) => text!.split("\n\n")[1];
 
-  it("numerada, con lo que sigue marcado", () => {
+  it("pasos numerados con flechas, y en las recogidas la hora a la que está la comida", () => {
     assert.equal(
-      routeText(tres),
+      routeMessage(tres, { now: NOW }),
       [
-        "🧭 *Tu ruta:*",
-        "1. ➡️ Entrega A-07 (San Fernando)",
-        "2. Recoge A-08 en La Brasa",
-        "3. Entrega A-08 (El Peñón)",
-        "4. Devuelve el datáfono en Donde Lucho",
+        "🧭 *Tu ruta recomendada*",
+        "",
+        "1️⃣ Entrega A-07 (San Fernando)",
+        "⬇️",
+        "2️⃣ Recoge A-08 en La Brasa · lista a las 18:28",
+        "⬇️",
+        "3️⃣ Entrega A-08 (El Peñón)",
+        "⬇️",
+        "4️⃣ Devuelve el datáfono en Donde Lucho",
+        "",
+        "Hazla en este orden. Si cambia, te la mandamos otra vez.",
       ].join("\n"),
     );
   });
 
-  it("con tres paradas sale; con una sola no", () => {
-    assert.ok(routeText(tres.slice(0, 3))?.startsWith("🧭 *Tu ruta:*\n1. ➡️ Entrega A-07"));
-    assert.equal(routeText(tres.slice(0, 1)), null);
-    assert.equal(routeText([]), null);
+  it("actualizada, y la comida que ya está lista", () => {
+    const text = routeMessage(tres, { updated: true, now: new Date("2026-12-13T23:40:00Z") });
+    assert.ok(text?.startsWith("🔄 *Tu ruta actualizada*"));
+    assert.match(steps(text), /Recoge A-08 en La Brasa · ya está lista/);
   });
 
-  it("un solo pedido (recoger y entregar) no lleva lista: el mensaje ya lo dice", () => {
-    assert.equal(routeText(tres.slice(1, 3)), null);
+  it("con tres paradas sale; con una sola no", () => {
+    assert.match(steps(routeMessage(tres.slice(0, 3), { now: NOW })), /^1️⃣ Entrega A-07/);
+    assert.equal(routeMessage(tres.slice(0, 1)), null);
+    assert.equal(routeMessage([]), null);
+  });
+
+  it("un solo pedido (recoger y entregar) no lleva ruta: el mensaje ya lo dice", () => {
+    assert.equal(routeMessage(tres.slice(1, 3)), null);
   });
 
   it("un pedido y un regreso sí", () => {
-    assert.equal(routeText([tres[0], tres[3]]), "🧭 *Tu ruta:*\n1. ➡️ Entrega A-07 (San Fernando)\n2. Devuelve el datáfono en Donde Lucho");
+    assert.equal(steps(routeMessage([tres[0], tres[3]])), "1️⃣ Entrega A-07 (San Fernando)\n⬇️\n2️⃣ Devuelve el datáfono en Donde Lucho");
   });
 
   it("la plata, la espera y la devolución del pedido", () => {
-    const text = routeText([
+    const text = routeMessage([
       { tipo: "W", code: "A-09", restaurant: "X", zone: null },
       { tipo: "V", code: "A-09", restaurant: "X", zone: null },
       { tipo: "B", reason: "plata", restaurant: "La Brasa" },
     ]);
-    assert.equal(text, "🧭 *Tu ruta:*\n1. ➡️ Espera al cliente de A-09\n2. Devuelve A-09 en X\n3. Paga en La Brasa");
+    assert.equal(steps(text), "1️⃣ Espera al cliente de A-09\n⬇️\n2️⃣ Devuelve A-09 en X\n⬇️\n3️⃣ Paga en La Brasa");
   });
 
-  it("cada línea es corta para leerla en el celular", () => {
-    for (const line of routeText(tres)!.split("\n")) assert.ok(line.length <= 45, line);
+  it("cada paso es corto para leerlo en el celular", () => {
+    for (const line of steps(routeMessage(tres, { now: NOW })).split("\n")) assert.ok(line.length <= 50, line);
   });
+});
+
+describe("routeChanged: cuándo se manda la ruta otra vez", () => {
+  const keys = (...k: string[]) => k;
+  it("la primera vez, sí", () => assert.ok(routeChanged(null, keys("R:A-1", "C:A-1"))));
+  it("si avanza (se van las que hizo), no", () => assert.ok(!routeChanged(keys("R:A-1", "R:A-2", "C:A-1", "C:A-2"), keys("C:A-1", "C:A-2"))));
+  it("si entra una parada nueva, sí", () => assert.ok(routeChanged(keys("R:A-1", "C:A-1"), keys("R:A-1", "C:A-1", "R:A-3"))));
+  it("si cambia el orden, sí", () => assert.ok(routeChanged(keys("C:A-1", "C:A-2"), keys("C:A-2", "C:A-1"))));
+  it("la clave de un regreso es por motivo y restaurante", () =>
+    assert.equal(routeKey({ tipo: "B", reason: "plata", restaurant: "La Brasa" }), "B:plata:La Brasa"));
 });
 
 describe("mensajes de los regresos", () => {

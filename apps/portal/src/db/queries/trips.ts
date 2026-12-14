@@ -115,6 +115,7 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
       courierId: schema.assignments.courierId,
       courierPhone: schema.couriers.phone,
       assignedAt: schema.assignments.assignedAt,
+      notifiedAt: schema.assignments.notifiedAt,
       deliveredAt: schema.assignments.deliveredAt,
       readAt: schema.assignments.readAt,
       seenAt: schema.assignments.seenAt,

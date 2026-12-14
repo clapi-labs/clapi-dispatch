@@ -58,6 +58,7 @@ async function bindCourier(tripId: number, courierId: number, from: ("available"
         courierName: courier.name,
         assignedAt: now,
         dispatchedAt: now,
+        notifiedAt: null,
         readAt: null,
         seenAt: null,
         seenReminderAt: null,

@@ -224,24 +224,45 @@ Un encargo es comprarle o traerle algo al restaurante («me compran un queso taj
 
 En Viajes, la tarjeta lleva la marca **🛍️ Encargo**, muestra qué compra o trae en vez de la recogida, y su etiqueta es «Por asignar», «En el encargo · N min» o «Entregado». Nunca se pone en rojo.
 
-## La ruta en los mensajes
+## La ruta
 
-Con dos o más paradas pendientes, regresos incluidos, **cada mensaje que ya se le manda empieza con su ruta numerada**, con lo que sigue marcado:
+Desde el 14/12 la ruta va **en un mensaje aparte**, no al principio de cada mensaje: así no se pierde entre los datos del pedido.
 
 ```
-🧭 Tu ruta:
-1. ➡️ Entrega A-07 (San Fernando)
-2. Recoge A-08 en Donde Lucho
-3. Entrega A-08 (El Peñón)
-4. Devuelve el datáfono en La Brasa
+🧭 Tu ruta recomendada
+
+1️⃣ Entrega A-07 (San Fernando)
+⬇️
+2️⃣ Recoge A-08 en Donde Lucho · lista a las 18:28
+⬇️
+3️⃣ Entrega A-08 (El Peñón)
+⬇️
+4️⃣ Devuelve el datáfono en La Brasa
+
+Hazla en este orden. Si cambia, te la mandamos otra vez.
 ```
 
-- Con un solo pedido y nada más («Recoge A-07 → Entrega A-07») no se muestra: el mensaje ya lo dice. Sale desde dos cosas por hacer: dos pedidos, o un pedido y un regreso («Entrega A-07 → Devuelve el datáfono»).
-- Va en los mensajes 1 y 2, los recordatorios, el «terminado», los de los pendientes, el cliente que no contesta y los avisos de cambios. **Ningún mensaje se manda solo para mostrar la ruta.**
-- Si le asignan otro pedido, el mensaje de ese pedido trae la ruta nueva.
+- Sale después del mensaje del pedido, cuando con lo que ya se le avisó tiene dos o más cosas por hacer: dos pedidos, o un pedido y un regreso. Con un solo pedido no sale: el mensaje ya lo dice.
+- En las recogidas va la hora a la que está lista la comida («lista a las 18:28» o «ya está lista»). No va una hora estimada de llegada a cada parada.
+- Se manda otra vez, como **«🔄 Tu ruta actualizada»**, solo si entra una parada nueva o cambia el orden. Que avance (entregó, recogió) no la manda: `couriers.route_sent_stops` guarda las paradas de la última que se le mandó (`sendCourierRoute` en `apps/bot/src/bot/notify.ts`; el texto, `routeMessage` en `domain/route.ts`).
+- Solo muestra los pedidos que ya se le avisaron (ver «El pedido en el momento justo»).
 - **Devolverse con comida encima es una sugerencia, no una orden.** Si la ruta pone la recogida del pedido nuevo antes de entregar lo que ya lleva (el engine solo lo hace si a ese cliente le cuesta 4 min o menos, [ALGORITMO.md](ALGORITMO.md), «Rutas sin vueltas raras»), la ficha del pedido nuevo le dice por qué: «💡 *Sugerencia de ruta:* este pedido es del mismo restaurante donde recogiste A-07 y ya está listo. Te conviene devolverte por él y entregar los dos seguidos: A-07 llega unos 3 min después. Si ya estás por entregar A-07, entrégalo primero y luego vienes.»
-- Después de cada entrega, la ruta va en el «✅ A-07 terminado.» si ese mensaje sale (`confirmDeliveryToCourier`). Si no sale, no se manda otro: la verá en el siguiente.
-- Es el mismo orden que ve la central en Flota (la tarjeta de cada moto), en el mapa de Viajes al tocar la moto y en el mapa del simulador: el del último plan del engine, con los regresos nuevos donde corresponden a la demanda (`courierRoutesFor`, `packages/shared/src/db/courier-route.ts`; el formato, en `domain/route.ts`).
+- Es el mismo orden que ve la central en Flota (la tarjeta de cada moto), en el mapa de Viajes al tocar la moto y en el mapa del simulador: el del último plan del engine, con los regresos nuevos donde corresponden a la demanda (`courierRoutesFor`, `packages/shared/src/db/courier-route.ts`). La central ve también los pedidos que todavía no se le avisaron.
+
+### El pedido en el momento justo
+
+Si la ruta lo pone a **entregar otro pedido antes de recoger** el nuevo (en serie: recoge 1, entrega 1, recoge 2, entrega 2), el pedido 2 queda asignado pero **no se le manda todavía** (`assignments.notified_at` nulo). En su lugar le llega una línea:
+
+> 📌 Después de entregar A-07 tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏
+
+El tick (`sendDeferredTickets`) se lo manda cuando ya no tiene entregas antes de esa recogida (entregó la anterior), o antes si ya le toca salir: cuando falta para que la comida esté lista menos que el viaje desde la parada anterior (línea recta × 1,3 a 25 km/h) más 5 min. Sin hora de listo se le manda de una vez.
+
+Si la ruta es **recoge 1, recoge 2, entrega 1, entrega 2**, el pedido 2 se le manda de una vez, con la ruta.
+
+- Al restaurante se le dice quién va desde que se asigna, como siempre.
+- Si la central se lo quita o lo cancela antes de avisarle, a la moto no se le dice nada; los cambios del restaurante le llegan ya en el pedido.
+- La alerta de «no ha dicho que va» cuenta desde que se le avisó, no desde que se asignó; mientras el pedido no es su siguiente parada no suena.
+- Si al asignar el bot falló antes de mandar el pedido, el tick se lo manda en la siguiente vuelta.
 
 **Al desplegar** (migración `0020`), lo que estaba en «Volviendo» se dio por terminado sin crear pendientes, porque no se sabía por qué volvía; si un restaurante reclama, la central lo registra a mano.
 
@@ -368,5 +389,5 @@ Ya no hay espera automática: el sistema no da el pedido por no entregado al pas
 
 - **Que no toquen los botones.** Un estado mal marcado es peor que no tenerlo. Por eso se puede saltar pasos, se prueba primero con pocos y se miden los servicios que cierra la central a mano.
 - **Ventana de 24 horas.** Meta solo deja escribirle a quien nos escribió en las últimas 24 horas. Un domiciliario que lleva más tiempo sin escribir no recibe el mensaje 1: por eso escribe «activo» al empezar el turno, y un envío que Meta no entrega queda marcado con ⚠️ en su chat del portal.
-- **Pedidos múltiples.** Los mensajes siguen siendo por viaje; con varias paradas, cada uno empieza con la ruta (ver «La ruta en los mensajes»). Dos pedidos del mismo restaurante son dos mensajes.
+- **Pedidos múltiples.** Los mensajes siguen siendo por viaje; con varias paradas, la ruta va en un mensaje aparte y los pedidos en serie llegan en su momento (ver «La ruta»). Dos pedidos del mismo restaurante son dos mensajes.
 - **GPS en la calle.** Ya reporta desde celulares reales, pero falta medir el error de las llegadas en conjuntos y zonas densas ([PLAN](PLAN.md), «Después de salir»). Los 50 metros de llegada (`gpsArrivalMeters`, 75 para contar que se fue; antes 100 y 150) y el minuto de permanencia (`gpsDwellSeconds`) son una propuesta.

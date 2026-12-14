@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { DemandLevel } from "../domain/demand";
 import { stopsForPhase, tripPhase, type RouteStop, type StopKind, type TripPhase } from "../domain/phase";
 import { debtGroupKey, groupDebts, joinCodes } from "../domain/return-debts";
-import { orderRoute, routeText, type RouteLine, type ReturnStop } from "../domain/route";
+import { orderRoute, type RouteLine, type ReturnStop } from "../domain/route";
 import { db } from "./client";
 import { getDemandLevel } from "./demand";
 import { deliveryTripCondition, openTripCondition } from "./trip-lifecycle";
@@ -143,9 +143,20 @@ export async function courierRoute(courierId: number): Promise<CourierRouteStop[
   return (await courierRoutesFor([courierId])).get(courierId) ?? [];
 }
 
-/** «🧭 Tu ruta: …» para el principio de sus mensajes; `null` con menos de dos paradas. */
-export async function courierRouteText(courierId: number): Promise<string | null> {
-  return routeText((await courierRoute(courierId)).map((s) => s.line));
+/**
+ * La ruta que el domiciliario conoce: sin las paradas de los pedidos que todavía
+ * no se le han avisado (`assignments.notified_at` nulo), que van después.
+ */
+export async function knownCourierRoute(courierId: number): Promise<CourierRouteStop[]> {
+  const [route, hidden] = await Promise.all([
+    courierRoute(courierId),
+    db
+      .select({ tripId: assignments.tripId })
+      .from(assignments)
+      .where(and(eq(assignments.courierId, courierId), isNull(assignments.notifiedAt))),
+  ]);
+  const unseen = new Set(hidden.map((h) => h.tripId));
+  return route.filter((s) => s.tipo === "B" || !unseen.has(s.pedido));
 }
 
 /** Pura: arma la ruta con lo ya cargado. */
@@ -167,7 +178,7 @@ export function buildCourierRoute(plan: RouteStop[] | null, open: OpenTripRow[],
     return [
       {
         ...s,
-        line: { tipo: s.tipo, code: t.code, restaurant: t.originRestaurantName, zone: t.deliveryZone },
+        line: { tipo: s.tipo, code: t.code, restaurant: t.originRestaurantName, zone: t.deliveryZone, readyAt: t.readyAt },
         point: (atCustomer ? t.deliveryLocation : t.pickupLocation) ?? null,
       },
     ];
