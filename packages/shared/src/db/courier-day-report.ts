@@ -7,10 +7,17 @@ import { assignments, couriers, settings, trips } from "./schema";
 
 /**
  * Reporte del día a los domiciliarios (Finanzas). `auto`: el bot lo manda solo
- * al cerrar la jornada (1:30 a. m.). `lastSent`: la última jornada ya enviada
- * sola, para no repetirla.
+ * a la 1:00 a. m. `lastSent`: la última jornada ya enviada sola, para no repetirla.
  */
 export const COURIER_DAY_REPORT_KEY = "courier_day_report";
+
+/** Se manda a la 1:00 a. m., media hora antes del corte de la jornada (1:30). */
+const SEND_BEFORE_CUTOFF_MS = 30 * 60_000;
+
+/** La última jornada que ya toca reportar en `now`: desde la 1:00 a. m., la que está por cerrar. */
+function reportableDay(now: Date): string {
+  return addDays(bogotaDate(now.getTime() + SEND_BEFORE_CUTOFF_MS), -1);
+}
 
 export type CourierDayReportConfig = { auto: boolean; lastSent: string | null };
 
@@ -30,18 +37,18 @@ export async function getCourierDayReportConfig(): Promise<CourierDayReportConfi
  */
 export async function setCourierDayReportAuto(auto: boolean, now = new Date()): Promise<CourierDayReportConfig> {
   const current = await getCourierDayReportConfig();
-  const yesterday = addDays(bogotaDate(now), -1);
+  const yesterday = reportableDay(now);
   const value: CourierDayReportConfig = { auto, lastSent: auto && (!current.lastSent || current.lastSent < yesterday) ? yesterday : current.lastSent };
   await db.insert(settings).values({ key: COURIER_DAY_REPORT_KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   return value;
 }
 
 /**
- * La jornada que toca enviar sola, ya reclamada (UPDATE condicional: dos ticks
+ * La jornada que toca enviar sola (a la 1:00 a. m.), ya reclamada (UPDATE condicional: dos ticks
  * a la vez no la mandan dos veces). Null si está apagado o ya se envió.
  */
 export async function claimCourierDayReport(now = new Date()): Promise<string | null> {
-  const day = addDays(bogotaDate(now), -1);
+  const day = reportableDay(now);
   const claimed = await db
     .update(settings)
     .set({ value: sql`jsonb_set(${settings.value}, '{lastSent}', to_jsonb(${day}::text))` })

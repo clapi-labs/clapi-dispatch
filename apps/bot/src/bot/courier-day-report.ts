@@ -28,7 +28,7 @@ export async function sendCourierDayReports(ymd: string): Promise<DayReportResul
   return result;
 }
 
-/** Lo corre el tick: con el envío solo prendido, al cerrar la jornada (1:30 a. m.) manda la que terminó, una sola vez. */
+/** Lo corre el tick: con el envío solo prendido, a la 1:00 a. m. manda la jornada que termina, una sola vez. */
 export async function runCourierDayReports(now = new Date()): Promise<DayReportResult | null> {
   const day = await claimCourierDayReport(now);
   if (!day) return null;
