@@ -5,8 +5,9 @@ import { dayStart } from "../domain/week";
 import { claimCourierDayReport, courierDayTotals, getCourierDayReportConfig, setCourierDayReportAuto } from "./courier-day-report";
 import { closeTestDatabase, createAssignment, createCourier, createTrip, integrationSkip, resetDatabase } from "./test-db";
 
-/** Lunes 14/12, 01:35 en Cali: la jornada del domingo 13 acaba de cerrar. */
-const AFTER_CLOSE = new Date(dayStart("2026-12-14").getTime() + 5 * 60_000);
+/** Lunes 14/12, 01:00 en Cali: media hora antes del corte, se manda la jornada del domingo 13. */
+const AFTER_CLOSE = new Date(dayStart("2026-12-14").getTime() - 30 * 60_000);
+const BEFORE_ONE = new Date(dayStart("2026-12-14").getTime() - 31 * 60_000);
 const AFTERNOON = new Date(dayStart("2026-12-13").getTime() + 14 * 3600_000);
 
 describe("reporte del día a los domiciliarios (Postgres)", { skip: integrationSkip }, () => {
@@ -17,6 +18,7 @@ describe("reporte del día a los domiciliarios (Postgres)", { skip: integrationS
     assert.equal(await claimCourierDayReport(AFTER_CLOSE), null, "apagado no envía");
     await setCourierDayReportAuto(true, AFTERNOON);
     assert.equal(await claimCourierDayReport(AFTERNOON), null, "prenderlo a media tarde no manda la de ayer");
+    assert.equal(await claimCourierDayReport(BEFORE_ONE), null, "a las 12:59 todavía no");
     assert.equal(await claimCourierDayReport(AFTER_CLOSE), "2026-12-13");
     assert.equal(await claimCourierDayReport(AFTER_CLOSE), null, "la misma jornada no sale dos veces");
     await setCourierDayReportAuto(false, AFTER_CLOSE);
