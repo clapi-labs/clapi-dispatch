@@ -103,7 +103,7 @@ export function sameRestaurant(
 
 /** Una parada con lo que hace falta para escribirla. */
 export type RouteLine =
-  | { tipo: "R" | "C" | "W" | "V"; code: string; restaurant: string; zone: string | null }
+  | { tipo: "R" | "C" | "W" | "V"; code: string; restaurant: string; zone: string | null; readyAt?: Date | null }
   | { tipo: "B"; reason: ReturnDebtReason; restaurant: string };
 
 /** «Recoge A-08 en Donde Lucho», «Devuelve el datáfono en Donde Lucho». */
@@ -127,25 +127,58 @@ export function routeLineText(line: RouteLine): string {
 
 /** Cuántas cosas distintas tiene por hacer: cada pedido (recoger y entregar
  *  son uno) y cada regreso. */
-function errands(lines: RouteLine[]): number {
+export function errands(lines: RouteLine[]): number {
   return new Set(lines.map((l) => (l.tipo === "B" ? `B:${l.reason}:${l.restaurant}` : `T:${l.code}`))).size;
 }
 
+/** Lo que identifica una parada, para saber si la ruta cambió: «R:A-08», «B:datafono:La Brasa». */
+export function routeKey(line: RouteLine): string {
+  return line.tipo === "B" ? `B:${line.reason}:${line.restaurant}` : `${line.tipo}:${line.code}`;
+}
+
 /**
- * La ruta al principio de cada mensaje al domiciliario, con lo que sigue
- * marcado. Con un solo pedido y nada más («Recoge A-07 → Entrega A-07») el
- * mensaje ya dice lo mismo: `null`. Sale desde dos cosas por hacer, regresos
- * incluidos («Entrega A-07 → Devuelve el datáfono»).
- *
- *     🧭 *Tu ruta:*
- *     1. ➡️ Entrega A-07 (San Fernando)
- *     2. Recoge A-08 en Donde Lucho
- *     3. Entrega A-08 (El Peñón)
- *     4. Devuelve el datáfono en La Brasa
+ * Si hay que mandarle la ruta otra vez: cuando entra una parada que no tenía o
+ * cambia el orden. Que se vayan las que ya hizo (avanza) no la cambia.
  */
-export function routeText(lines: RouteLine[]): string | null {
+export function routeChanged(sent: string[] | null, current: string[]): boolean {
+  if (!sent) return true;
+  if (current.some((k) => !sent.includes(k))) return true;
+  const kept = sent.filter((k) => current.includes(k));
+  return kept.some((k, i) => k !== current[i]);
+}
+
+const KEYCAPS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+
+function hourText(date: Date) {
+  return date.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
+}
+
+/** Un paso de la ruta: la acción en negrilla y, en las recogidas, a qué hora está la comida. */
+function stepText(line: RouteLine, now: Date): string {
+  const text = routeLineText(line);
+  if (line.tipo !== "R") return text;
+  if (!line.readyAt) return text;
+  return line.readyAt.getTime() > now.getTime() ? `${text} · lista a las ${hourText(line.readyAt)}` : `${text} · ya está lista`;
+}
+
+/**
+ * La ruta recomendada, en un mensaje aparte (docs/FLUJO-DOMICILIARIO.md, «La
+ * ruta»): sale cuando tiene dos o más cosas por hacer, regresos incluidos, y
+ * otra vez («actualizada») solo cuando cambia. Con un solo pedido el mensaje
+ * del pedido ya dice lo mismo: `null`.
+ *
+ *     🧭 *Tu ruta recomendada*
+ *
+ *     1️⃣ Entrega A-07 (San Fernando)
+ *     ⬇️
+ *     2️⃣ Recoge A-08 en Donde Lucho · lista a las 18:28
+ *     ⬇️
+ *     3️⃣ Entrega A-08 (El Peñón)
+ */
+export function routeMessage(lines: RouteLine[], { updated = false, now = new Date() }: { updated?: boolean; now?: Date } = {}): string | null {
   if (lines.length < 2 || errands(lines) < 2) return null;
-  return ["🧭 *Tu ruta:*", ...lines.map((l, i) => `${i + 1}. ${i === 0 ? "➡️ " : ""}${routeLineText(l)}`)].join("\n");
+  const steps = lines.map((l, i) => `${KEYCAPS[i] ?? `${i + 1}.`} ${stepText(l, now)}`);
+  return [updated ? "🔄 *Tu ruta actualizada*" : "🧭 *Tu ruta recomendada*", "", steps.join("\n⬇️\n"), "", "Hazla en este orden. Si cambia, te la mandamos otra vez."].join("\n");
 }
 
 /** «♻️ Aprovecha y devuelve el datáfono en Donde Lucho»: recoge donde tiene un

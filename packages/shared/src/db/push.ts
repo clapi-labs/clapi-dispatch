@@ -321,6 +321,7 @@ const courierSilent: AlertSource<{ id: number; code: string; restaurant: string;
           courierId: assignments.courierId,
           courierName: assignments.courierName,
           assignedAt: assignments.assignedAt,
+          notifiedAt: assignments.notifiedAt,
           readAt: assignments.readAt,
           seenAt: assignments.seenAt,
         })
@@ -350,7 +351,7 @@ const courierSilent: AlertSource<{ id: number; code: string; restaurant: string;
       if (!at || at.getTime() > now) return [];
       // Ya va tarde para recoger: eso lo avisa `pickup_late`, en rojo.
       if (pickupLateAt(r, config).getTime() <= now) return [];
-      const minutes = Math.max(1, Math.round((now - r.assignedAt.getTime()) / 60_000));
+      const minutes = Math.max(1, Math.round((now - (r.notifiedAt ?? r.assignedAt).getTime()) / 60_000));
       return [{ id: r.id, code: r.code, restaurant: r.restaurant, courierName: r.courierName, read: phase === "read", minutes, at }];
     });
   },

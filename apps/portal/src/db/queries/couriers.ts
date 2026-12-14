@@ -132,8 +132,8 @@ export type MapRouteStop = RouteStopView & { at: "restaurant" | "customer"; poin
 
 /**
  * Lo que muestra el mapa de Viajes al tocar una moto: su foto y su ruta en el
- * orden en que le llega por WhatsApp (`courierRoute`, el mismo de
- * `courierRouteText`), con el trazado por calle desde donde está hasta la
+ * orden de su «Tu ruta» por WhatsApp (`courierRoute`; aquí van también los
+ * pedidos que todavía no se le avisaron), con el trazado por calle desde donde está hasta la
  * última parada. El trazado sale del OSRM propio; si no responde, líneas
  * rectas. Nunca Google. `null` si la moto no existe.
  */

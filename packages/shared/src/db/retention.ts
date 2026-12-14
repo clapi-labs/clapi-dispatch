@@ -58,6 +58,11 @@ export async function runRetention(now = new Date(), config: RetentionConfig = r
         where updated_at < ${cutoff} and status <> 'waiting'
         order by id limit ${RETENTION_BATCH})`),
     );
+    // Las de viajes reasignados o cancelados, con el mismo plazo.
+    result.engineEvaluations += await deleteInBatches(() =>
+      count(sql`delete from engine_evaluation_history where id in (
+        select id from engine_evaluation_history where updated_at < ${cutoff} order by id limit ${RETENTION_BATCH})`),
+    );
   }
 
   if (config.messagesDays !== null) {

@@ -42,6 +42,8 @@ type Time = Date | string | null | undefined;
 export type PhaseInput = {
   status: string;
   assignedAt?: Time;
+  /** Cuándo se le mandó el pedido; nulo si espera a que termine otra entrega. */
+  notifiedAt?: Time;
   readAt?: Time;
   seenAt?: Time;
   atPickupAt?: Time;
@@ -145,7 +147,8 @@ export function phaseAlertAt(t: PhaseInput & { readyAt?: Time }, c: PhaseTimes, 
   switch (phase) {
     case "unread":
     case "read":
-      return new Date(goingReminderAt({ assignedAt: t.assignedAt, readyAt: t.readyAt }, c).getTime() + Math.max(0, c.seenAlertMinutes - c.seenReminderMinutes) * MINUTE);
+      // Desde que se le avisó: el pedido que esperaba otra entrega no lleva tiempo sin respuesta.
+      return new Date(goingReminderAt({ assignedAt: t.notifiedAt ?? t.assignedAt, readyAt: t.readyAt }, c).getTime() + Math.max(0, c.seenAlertMinutes - c.seenReminderMinutes) * MINUTE);
     case "going":
     case "at_pickup":
       return pickupLateAt({ assignedAt: t.assignedAt, readyAt: t.readyAt }, c);

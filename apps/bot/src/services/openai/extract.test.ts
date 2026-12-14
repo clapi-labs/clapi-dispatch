@@ -22,6 +22,32 @@ describe("parseDelivery: el valor a cobrar", () => {
   });
 });
 
+describe("parseDelivery: una hora la convierte el código, no el modelo", () => {
+  // Lunes 14/12, 14:37 en Cali (19:37 UTC).
+  const at = (hhmm: string) => new Date(`2026-12-14T${hhmm}:00-05:00`);
+
+  it("«Hora 6:00pm» a las 14:37 son 203 min, no 23 (14/12)", () => {
+    assert.equal(parseDelivery({ listoALas: "18:00", listoEnMinutos: 23 }, at("14:37")).listoEnMinutos, 203);
+  });
+
+  it("«a las 4 pm» a las 14:19 son 101 min (Tortas del Gordo, 13/12)", () => {
+    assert.equal(parseDelivery({ listoALas: "16:00" }, at("14:19")).listoEnMinutos, 101);
+  });
+
+  it("una hora de la mañana que ya pasó es de la tarde; una que acaba de pasar es «ya»", () => {
+    assert.equal(parseDelivery({ listoALas: "7:00" }, at("14:00")).listoEnMinutos, 300);
+    assert.equal(parseDelivery({ listoALas: "14:30" }, at("14:37")).listoEnMinutos, 0);
+  });
+
+  it("para otro día no hay tiempo de hoy, aunque traiga hora", () => {
+    assert.equal(parseDelivery({ listoALas: "18:00", otroDia: true, listoEnMinutos: 23 }, at("14:37")).listoEnMinutos, null);
+  });
+
+  it("en minutos sigue igual", () => {
+    assert.equal(parseDelivery({ listoEnMinutos: 15 }, at("14:37")).listoEnMinutos, 15);
+  });
+});
+
 describe("parseDelivery: la puerta no se queda en la dirección", () => {
   it("el caso real de staging", () => {
     const d = parseDelivery({

@@ -3,7 +3,6 @@ import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import {
   claimControl,
   courierRoute,
-  courierRouteText,
   db,
   disconnectOwing,
   getBotConfig,
@@ -11,6 +10,7 @@ import {
   getReturnDebt,
   getServiceHours,
   hoursFor,
+  knownCourierRoute,
   listRestaurants,
   lostGpsCouriers,
   caliClock,
@@ -30,6 +30,7 @@ import {
   returnGroupDebtIds,
   routeReturnDebts,
   schema,
+  type CourierRouteStop,
   type ReturnDebtView,
   type ReturnStopView,
 } from "@dispatch/shared/db";
@@ -48,8 +49,10 @@ import {
   errandAssignedText,
   errandCreatedText,
   errandDeliveredText,
+  errands,
   goingReminderAt,
   groupDebts,
+  haversineKm,
   idlePayText,
   isBeforePickup,
   isOpen,
@@ -59,6 +62,10 @@ import {
   normalizeName,
   pickupLateAt,
   restaurantCancelledText,
+  ROUTE_FACTOR,
+  routeChanged,
+  routeKey,
+  routeMessage,
   sameRestaurant,
   sameTripReturnText,
   traccarConfigMessage,
@@ -125,12 +132,67 @@ const conversationOf = conversationForOutbound;
 
 type SayOptions = Parameters<typeof say>[3];
 
-/** Un mensaje al domiciliario, con su ruta arriba si tiene dos o más paradas
- *  (docs/FLUJO-DOMICILIARIO.md, «La ruta en los mensajes»). */
-export async function courierSay(courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions): Promise<SendResult> {
+/** Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`). */
+export async function courierSay(_courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions): Promise<SendResult> {
   const conversation = await conversationOf(phone);
-  const route = courierId ? await courierRouteText(courierId) : null;
-  return say(conversation.id, phone, route ? `${route}\n\n${text}` : text, opts);
+  return say(conversation.id, phone, text, opts);
+}
+
+/**
+ * «🧭 Tu ruta recomendada», en un mensaje aparte (docs/FLUJO-DOMICILIARIO.md,
+ * «La ruta»): con dos o más cosas por hacer de lo que ya se le avisó, y otra vez
+ * («actualizada») solo si entra una parada nueva o cambia el orden; que avance
+ * no la manda. Devuelve si la mandó.
+ */
+export async function sendCourierRoute(courierId: number): Promise<boolean> {
+  const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
+  if (!courier) return false;
+  const lines = (await knownCourierRoute(courierId)).map((s) => s.line);
+  const keys = lines.map(routeKey);
+  const sent = courier.routeSentStops ?? null;
+  if (lines.length < 2 || errands(lines) < 2) {
+    if (sent) await db.update(schema.couriers).set({ routeSentStops: null }).where(eq(schema.couriers.id, courierId));
+    return false;
+  }
+  if (!routeChanged(sent, keys)) return false;
+  // «Actualizada» si sigue algo de la anterior; si ya la terminó, es una ruta nueva.
+  const text = routeMessage(lines, { updated: !!sent && sent.some((k) => keys.includes(k)) });
+  if (!text) return false;
+  await db.update(schema.couriers).set({ routeSentStops: keys }).where(eq(schema.couriers.id, courierId));
+  await courierSay(courierId, courier.phone, text);
+  return true;
+}
+
+/** Cuánto se deja de margen al avisar un pedido que espera otra entrega. */
+const DEFERRED_LEAD_MS = 5 * 60_000;
+const SPEED_KM_PER_MIN = 25 / 60;
+
+/** Las entregas de otros pedidos que la ruta pone antes de recoger este. */
+function deliveriesBefore(route: CourierRouteStop[], tripId: number): CourierRouteStop[] {
+  const k = route.findIndex((s) => s.tipo === "R" && s.pedido === tripId);
+  if (k < 0) return [];
+  return route.slice(0, k).filter((s) => (s.tipo === "C" || s.tipo === "W") && s.pedido !== tripId);
+}
+
+/**
+ * Si el pedido se le avisa ya o espera (docs/FLUJO-DOMICILIARIO.md, «El pedido
+ * en el momento justo»): espera mientras la ruta lo ponga a entregar otro antes
+ * de recogerlo, salvo que ya le toque salir para llegar cuando la comida esté
+ * lista (5 min de margen, contando el viaje desde la parada anterior).
+ */
+function shouldWait(route: CourierRouteStop[], trip: Trip, now = Date.now()): boolean {
+  if (!deliveriesBefore(route, trip.id).length) return false;
+  if (!trip.readyAt) return false;
+  const k = route.findIndex((s) => s.tipo === "R" && s.pedido === trip.id);
+  const from = route[k - 1]?.point;
+  const to = trip.pickupLocation;
+  const travelMs = from && to ? ((haversineKm(from, to) * ROUTE_FACTOR) / SPEED_KM_PER_MIN) * 60_000 : 0;
+  return now < trip.readyAt.getTime() - travelMs - DEFERRED_LEAD_MS;
+}
+
+/** «📌 Después de entregar A-07 tienes otro pedido cerca…»: que no se desconecte ni se aleje. */
+export function nextOrderNoteText(codes: string[]) {
+  return `📌 Después de entregar ${joinCodes(codes)} tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏`;
 }
 
 /** Lo que tiene pendiente en el restaurante donde recoge este pedido. */
@@ -382,7 +444,14 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
   // Recoge donde quedó debiendo: paga en la misma vuelta, así que la plata
   // entra en su ruta aunque la demanda esté alta (el datáfono ya estaba).
   for (const r of await returnsAt(row.courier.id, row.trip)) if (!r.inRoute) await routeReturnDebts(r.debtIds);
-  await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment);
+  // En serie (entrega otro antes de recogerlo): se le avisa en el momento justo.
+  const route = await courierRoute(row.courier.id);
+  if (!control?.taken && shouldWait(route, row.trip)) {
+    const codes = deliveriesBefore(route, row.trip.id).flatMap((s) => (s.line.tipo === "B" ? [] : [s.line.code]));
+    await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]));
+  } else {
+    await sendTicketNow(row.courier, row.trip, row.assignment);
+  }
   // Lo tomó ahora: le llega también lo que la moto ya llevaba, en la fase en que va.
   if (control?.taken) {
     const others = await db
@@ -411,6 +480,60 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
   }
 }
 
+/** Le manda el pedido y, si con él tiene dos o más cosas por hacer, la ruta aparte. */
+async function sendTicketNow(courier: typeof schema.couriers.$inferSelect, trip: Trip, assignment: typeof schema.assignments.$inferSelect) {
+  // Si el tick ya se lo mandó (`sendDeferredTickets`), no va dos veces.
+  if (!(await claimNotice(trip.id, courier.id))) return;
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment);
+  await sendCourierRoute(courier.id);
+}
+
+/** Marca que se le avisó a esa moto; `false` si ya estaba avisado. */
+async function claimNotice(tripId: number, courierId: number, now = new Date()): Promise<boolean> {
+  const [claimed] = await db
+    .update(schema.assignments)
+    .set({ notifiedAt: now })
+    .where(and(eq(schema.assignments.tripId, tripId), eq(schema.assignments.courierId, courierId), isNull(schema.assignments.notifiedAt)))
+    .returning({ tripId: schema.assignments.tripId });
+  return !!claimed;
+}
+
+/**
+ * Lo corre el tick: los pedidos asignados que esperaban a que el domiciliario
+ * terminara otra entrega (`notified_at` nulo) se le mandan cuando ya no tiene
+ * entregas antes de esa recogida, o cuando ya le toca salir. Cada uno se
+ * reclama con un UPDATE condicional. Devuelve los viajes avisados.
+ */
+export async function sendDeferredTickets(now = new Date()): Promise<number[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
+    .from(schema.assignments)
+    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
+    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
+    .where(and(isNull(schema.assignments.notifiedAt), openTripCondition(), eq(schema.trips.kind, "delivery")));
+  const sent: number[] = [];
+  for (const row of rows) {
+    const route = await courierRoute(row.courier.id);
+    if (shouldWait(route, row.trip, now.getTime())) continue;
+    if (!(await claimNotice(row.trip.id, row.courier.id, now))) continue;
+    await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment);
+    await sendCourierRoute(row.courier.id);
+    sent.push(row.trip.id);
+  }
+  return sent;
+}
+
+/** Si a la moto ya se le mandó algo de este pedido: al que espera su turno no se le avisa que se lo quitaron. */
+async function courierWasTold(tripId: number, phone: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: schema.messages.id })
+    .from(schema.messages)
+    .innerJoin(schema.conversations, eq(schema.conversations.id, schema.messages.conversationId))
+    .where(and(eq(schema.messages.tripId, tripId), eq(schema.messages.role, "bot"), eq(schema.conversations.phone, phone)))
+    .limit(1);
+  return !!row;
+}
+
 /**
  * Un encargo asignado (lo asigna solo la central): al domiciliario, un solo
  * mensaje con el botón «Entregado»; al restaurante, siempre, quién va con su
@@ -418,6 +541,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
  * tiene paradas.
  */
 async function notifyErrandAssigned(trip: Trip, courier: typeof schema.couriers.$inferSelect, assignment: typeof schema.assignments.$inferSelect) {
+  await claimNotice(trip.id, courier.id);
   await sendCourierTicket(courier.phone, trip, courier.name, assignment);
   const restaurant = await restaurantConversation(trip.conversationId);
   if (restaurant) await say(restaurant.id, restaurant.phone, errandAssignedText(trip.code, courier.name), { replyTo: trip.sourceWaMessageId, tripId: trip.id });
@@ -557,6 +681,7 @@ export async function notifyUnassigned(tripId: number, courierId: number) {
     db.select().from(schema.trips).where(eq(schema.trips.id, tripId)).limit(1),
   ]);
   if (!courier || !trip) return;
+  if (!(await courierWasTold(tripId, courier.phone))) return;
   await courierSay(courier.id, courier.phone, `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo 🙏`, {
     replyTo: await lastBotMessageAbout(tripId, courier.phone),
     tripId,
@@ -575,7 +700,8 @@ export async function notifyCancelled(tripId: number, courierId: number | null, 
   if (!row || row.trip.status !== "cancelled") return;
   const errand = row.trip.kind === "errand";
   const courier = courierId ? (row.courier?.id === courierId ? row.courier : null) : null;
-  if (courier) {
+  // Al que el pedido esperaba su turno (no se le había mandado) no se le dice nada.
+  if (courier && (row.assignment?.notifiedAt || (await courierWasTold(tripId, courier.phone)))) {
     // Con el pedido recogido queda el pendiente de devolverlo (`cancelTrip`): el
     // botón lo cierra, junto con el datáfono de ese pedido si se lo llevó.
     const debts = await openReturnDebtsOfTrip(tripId);
@@ -916,7 +1042,8 @@ async function lastBotMessageAbout(tripId: number, phone: string) {
  *  motorizado citando su ficha. Sin moto asignada no hay a quién avisar. */
 export async function notifyTripUpdated(tripId: number, change: string) {
   const row = await loadTrip(tripId);
-  if (!row?.courier) return;
+  // Al que todavía no se le avisó el pedido, le llega ya con el cambio.
+  if (!row?.courier || !row.assignment?.notifiedAt) return;
   await courierSay(row.courier.id, row.courier.phone, `📢 ${row.trip.code}: ${change}`, {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,

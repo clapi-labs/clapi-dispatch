@@ -6,8 +6,10 @@ import {
   fixPaymentMethod,
   looksLikeCancelRequest,
   looksLikeErrand,
+  MAX_CLOCK_MIN,
   mentionsCancelNotAsOrder,
   mergeDebtClaim,
+  minutesUntilClock,
   parseDebtClaim,
   rescuePriceQuestion,
   separateDoor,
@@ -95,7 +97,7 @@ export function customerPhone(raw: unknown): { phone: string | null; doubtful: b
 }
 
 /** Una entrega tal como la devolvió el modelo, validada campo por campo. */
-export function parseDelivery(raw: Record<string, unknown>): Interpretation["entregas"][number] {
+export function parseDelivery(raw: Record<string, unknown>, now = new Date()): Interpretation["entregas"][number] {
   // «34.000» en una factura a veces llega como el número 34: nadie cobra
   // menos de mil pesos, así que va en miles.
   const valor =
@@ -106,7 +108,12 @@ export function parseDelivery(raw: Record<string, unknown>): Interpretation["ent
       : typeof raw.valorACobrar === "string" && /\d/.test(raw.valorACobrar)
         ? Number(raw.valorACobrar.replace(/\D/g, ""))
         : null;
-  const listo = typeof raw.listoEnMinutos === "number" ? Math.round(raw.listoEnMinutos) : null;
+  // Una hora («para las 6 pm») la convierte el código, no el modelo; un pedido
+  // para otro día no tiene tiempo de hoy.
+  const forOtherDay = raw.otroDia === true;
+  const byClock = forOtherDay || typeof raw.listoALas !== "string" ? null : minutesUntilClock(raw.listoALas, now);
+  const listo = forOtherDay ? null : byClock ?? (typeof raw.listoEnMinutos === "number" && typeof raw.listoALas !== "string" ? Math.round(raw.listoEnMinutos) : null);
+  const listoMax = byClock !== null ? MAX_CLOCK_MIN : MAX_LISTO_MIN;
   const phone = customerPhone(raw.telefonoCliente);
   // El valor y el pago no se le preguntan al restaurante: no se dudan.
   const doubts = Array.isArray(raw.dudas)
@@ -123,7 +130,7 @@ export function parseDelivery(raw: Record<string, unknown>): Interpretation["ent
     nombreCliente: text(raw.nombreCliente),
     valorACobrar: valor && valor > 0 ? valor : null,
     metodoPago: raw.metodoPago === "efectivo" || raw.metodoPago === "transferencia" || raw.metodoPago === "datafono" ? raw.metodoPago : null,
-    listoEnMinutos: listo !== null && listo >= 0 && listo <= MAX_LISTO_MIN ? listo : null,
+    listoEnMinutos: listo !== null && listo >= 0 && listo <= listoMax ? listo : null,
     notas: text(raw.notas),
     detalleDireccion: door.detalleDireccion,
     esConjunto: door.esConjunto,
