@@ -64,8 +64,7 @@ en 10
 
 | Número | Nombre | Qué hace el bot |
 | --- | --- | --- |
-| Registrado | Coincide, no viene o solo es el perfil (suele ser personal) | Lo atiende como ese restaurante |
-| Registrado | Dice en el mensaje ser otro | Pregunta una vez «¿Hablo con Donde Lucho?». Solo un «no» pasa a la central. No crea ni renombra nada |
+| Registrado | Cualquiera | Lo atiende como ese restaurante. El número manda: no pregunta «¿Hablo con…?» aunque el mensaje traiga otro nombre (casi siempre es el del cliente o el barrio; 13/12) |
 | De un domiciliario que la central quitó de la flota | Cualquiera | No pide. Recibe «Ya no estás en la flota… Le avisé a la central que quieres volver» y el chat pasa a la central con el motivo «Quitado de la flota: … pide volver» (docs/FLUJO-DOMICILIARIO.md, «Quitado de la flota») |
 | No registrado (o restaurante inactivo) | Cualquiera | Es un restaurante nuevo: no pide. Recibe la bienvenida una sola vez y el chat pasa a la central con el motivo «Restaurante nuevo» y la alerta «🆕 Restaurante nuevo» al celular. El bot no le contesta nada más ni gasta OpenAI en él |
 

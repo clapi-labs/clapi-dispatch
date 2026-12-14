@@ -765,8 +765,9 @@ async function respond(ctx: Context) {
   const reads = !!text.trim() || imageIds.length > 0;
   const pressedConfirm = buttons.includes(CONFIRM_BUTTON_ID);
 
-  // Se le preguntó si es el restaurante de este número. Solo un «no» lo pasa a
-  // la central; cualquier otra respuesta sigue con el pedido y no se repite.
+  // Se le preguntó si es el restaurante de este número (ya no se pregunta desde
+  // el 13/12; queda para los chats que tenían la pregunta abierta). Solo un
+  // «no» lo pasa a la central; cualquier otra respuesta sigue con el pedido.
   const answersIdentity = !!known.preguntaIdentidad;
   if (answersIdentity) {
     draft.preguntaIdentidad = false;
@@ -1248,17 +1249,6 @@ async function respond(ctx: Context) {
   const recognition = await recognizeRestaurant({ byPhone: restaurant, saidName, profileName: conversation.displayName, reviewed: draft.nombresRevisados ?? [] });
   if (recognition.reviewed) draft.nombresRevisados = [...(draft.nombresRevisados ?? []), recognition.reviewed];
   const identity = recognition.identity;
-  if (identity.kind === "confirm") {
-    draft.preguntaIdentidad = true;
-    await save(ctx, draft);
-    await say(conversation.id, message.phone, `¿Hablo con ${recognition.restaurant!.name}?`, {
-      buttons: [
-        { id: IDENTITY_YES_BUTTON_ID, title: "Sí" },
-        { id: IDENTITY_NO_BUTTON_ID, title: "No" },
-      ],
-    });
-    return;
-  }
   if (identity.kind === "other-number") {
     await escalateIdentity(ctx, draft, `Escribe desde un número nuevo con el nombre de ${recognition.restaurant!.name}, que tiene otro número registrado.`);
     return;
