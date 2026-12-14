@@ -396,11 +396,11 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       assert.equal((await tripsOf(r.id)).length, 1);
     }));
 
-  it("una moto con 4 pedidos del mismo restaurante se lleva el quinto, de camino", () =>
-    scenario("Quinto pedido de camino → misma moto", async (log) => {
+  it("una moto con 2 pedidos del mismo restaurante se lleva el tercero, de camino", () =>
+    scenario("Tercer pedido de camino → misma moto", async (log) => {
       const r = await restaurant("Hamburguesas Seis", BASE);
       const m = await moto("Fabio", km(0.3));
-      for (const n of [1.0, 1.2, 1.4, 1.6]) await carrying(m, r, km(n, 0.2), { pickedUp: false, readyInMin: 6 });
+      for (const n of [1.0, 1.2]) await carrying(m, r, km(n, 0.2), { pickedUp: false, readyInMin: 6 });
       const c = chat(r);
       await c.pide(km(1.3, 0.2), 6);
       await c.confirma();
@@ -487,7 +487,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       ].join("\n"),
     );
 
-    for (const [id, n] of load) assert.ok(n <= 5, `la moto ${id} lleva ${n} (tope 5)`);
+    for (const [id, n] of load) assert.ok(n <= 3, `la moto ${id} lleva ${n} (tope 3)`);
     assert.equal(confirmed + rejected, pedidos, "cada pedido se confirmó o se rechazó con aviso");
     for (const t of trips) assert.ok(t.promisedPickupMin === null || t.promisedPickupMin <= 40, "nunca se promete más de 40");
     assert.ok(late.length <= Math.floor(confirmed * tolerancia), `promesas vencidas: ${late.length} de ${confirmed} (se aceptan hasta ${Math.round(tolerancia * 100)} %)`);
@@ -495,8 +495,9 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
 
   it("ráfaga con la comida lista: 15 pedidos seguidos con 6 motos", () => scenario("Ráfaga con la comida lista: 15 pedidos, 6 motos", () => rafaga("Ráfaga", 0)));
 
+  // Con el tope en 3 pedidos por moto (13/12) el cupo es 18 para 15 pedidos: se acepta hasta un 15 % vencido.
   it("ráfaga con la comida en 10 min: 15 pedidos seguidos con 6 motos", () =>
-    scenario("Ráfaga con la comida en 10 min: 15 pedidos, 6 motos", () => rafaga("Pico", 10)));
+    scenario("Ráfaga con la comida en 10 min: 15 pedidos, 6 motos", () => rafaga("Pico", 10, { tolerancia: 0.15 })));
 
   // Más pedidos que motos: cada cotización cuenta las motos ya comprometidas con los pedidos
   // anteriores (reservas, #161), así que los últimos ven un tiempo más largo o no se reciben, en vez
