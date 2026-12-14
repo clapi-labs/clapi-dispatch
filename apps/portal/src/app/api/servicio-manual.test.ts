@@ -65,7 +65,7 @@ async function takenChat(over: { pickup?: boolean } = {}) {
   return { chat, restaurant };
 }
 
-const SERVICE = { action: "service", address: "Cra 12 # 34-56", phone: "300 123 4567", price: 6_000 };
+const SERVICE = { action: "service", address: "Cra 12 # 34-56", phone: "300 123 4567", price: 6_000, readyInMinutes: 10 };
 /** «B-12» → 112: el lugar del código en la serie, para comparar si dos son consecutivos. */
 const seriesIndex = (code: string) => (code.charCodeAt(0) - 65) * 100 + Number(code.slice(2));
 
@@ -131,13 +131,13 @@ describe("servicio manual en el portal (Postgres)", { skip: integrationSkip }, (
       assert.deepEqual(calls("/api/internal/notify").map((c) => c.body), [{ serviceCreated: [body.tripId] }]);
     });
 
-    it("sin lo opcional: solo dirección, teléfono y valor", async () => {
+    it("sin lo opcional: solo dirección, teléfono, valor y el tiempo de la comida", async () => {
       const { chat } = await takenChat();
       const { tripId } = (await (await act(chat.id, SERVICE)).json()) as { tripId: number };
       const trip = await getTrip(tripId);
       assert.deepEqual(
-        [trip.customerName, trip.readyAt, trip.paymentMethod, trip.valueToCollect, trip.requiresCashReturn, trip.notes, trip.routeKm, trip.fareTablePrice],
-        [null, null, null, null, false, null, null, null],
+        [trip.customerName, trip.readyAt !== null, trip.paymentMethod, trip.valueToCollect, trip.requiresCashReturn, trip.notes, trip.routeKm, trip.fareTablePrice],
+        [null, true, null, null, false, null, null, null],
       );
     });
 
@@ -180,9 +180,9 @@ describe("servicio manual en el portal (Postgres)", { skip: integrationSkip }, (
   });
 
   describe("lo que no se acepta", () => {
-    it("sin dirección, teléfono de 10 dígitos o valor: 400, ningún viaje y el chat sigue tomado", async () => {
+    it("sin dirección, teléfono de 10 dígitos, valor o tiempo de la comida: 400, ningún viaje y el chat sigue tomado", async () => {
       const { chat } = await takenChat();
-      for (const bad of [{ address: " " }, { phone: "12345" }, { phone: undefined }, { price: 0 }, { price: "6000" }, { readyInMinutes: 999 }]) {
+      for (const bad of [{ address: " " }, { phone: "12345" }, { phone: undefined }, { price: 0 }, { price: "6000" }, { readyInMinutes: 999 }, { readyInMinutes: undefined }, { readyInMinutes: null }]) {
         const res = await act(chat.id, { ...SERVICE, ...bad });
         assert.equal(res.status, 400, JSON.stringify(bad));
         assert.equal(typeof ((await res.json()) as { error: string }).error, "string");

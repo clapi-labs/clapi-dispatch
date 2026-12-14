@@ -93,7 +93,7 @@ export async function createManualService(conversationId: number, input: ManualS
         paymentMethod: input.payment,
         requiresCashReturn: requiresCashReturn(input.payment),
         notes: input.notes,
-        readyAt: input.readyInMinutes == null ? null : new Date(now.getTime() + input.readyInMinutes * 60_000),
+        readyAt: new Date(now.getTime() + input.readyInMinutes * 60_000),
         deliveryFee: input.price,
         routeKm: quote?.km ?? null,
         routeSource: quote?.km != null ? quote.source : null,

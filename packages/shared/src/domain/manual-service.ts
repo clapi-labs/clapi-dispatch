@@ -18,8 +18,8 @@ export type ManualServiceInput = {
   /** Del cliente: solo los 10 dígitos. */
   phone: string;
   name: string | null;
-  /** En cuántos minutos está lista la comida; 0, ya lo está; nulo, no se sabe. */
-  readyInMinutes: number | null;
+  /** En cuántos minutos está lista la comida; 0, ya lo está. Obligatorio: el domiciliario sale según eso. */
+  readyInMinutes: number;
   /** El valor del domicilio, el que fijó la central. */
   price: number;
   payment: PaymentMethod | null;
@@ -71,8 +71,9 @@ export function parseManualService(body: unknown): { ok: true; value: ManualServ
   const price = whole(b.price);
   if (price === null || price <= 0) return { ok: false, error: "Falta el valor del domicilio" };
 
-  const ready = b.readyInMinutes === null || b.readyInMinutes === undefined ? null : whole(b.readyInMinutes);
-  if (b.readyInMinutes != null && (ready === null || ready < 0 || ready > 240)) return { ok: false, error: "El tiempo de recogida tiene que ser de 0 a 240 minutos" };
+  if (b.readyInMinutes === null || b.readyInMinutes === undefined) return { ok: false, error: "Falta en cuántos minutos está lista la comida" };
+  const ready = whole(b.readyInMinutes);
+  if (ready === null || ready < 0 || ready > 240) return { ok: false, error: "El tiempo de recogida tiene que ser de 0 a 240 minutos" };
 
   const payment = typeof b.payment === "string" && (PAYMENTS as readonly string[]).includes(b.payment) ? (b.payment as PaymentMethod) : null;
   const collect = whole(b.collect);

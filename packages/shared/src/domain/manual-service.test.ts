@@ -3,10 +3,10 @@ import { describe, it } from "node:test";
 
 import { customerPhoneDigits, parseManualService, parseOrderText } from "./manual-service";
 
-const VALID = { address: "Carrera 12 # 34-56", phone: "300 123 4567", price: 6000 };
+const VALID = { address: "Carrera 12 # 34-56", phone: "300 123 4567", price: 6000, readyInMinutes: 10 };
 
 describe("parseManualService", () => {
-  it("lo mínimo es la dirección, el teléfono del cliente y el valor del domicilio", () => {
+  it("lo mínimo es la dirección, el teléfono del cliente, el valor del domicilio y en cuánto está lista la comida", () => {
     const parsed = parseManualService(VALID);
     assert.ok(parsed.ok);
     assert.deepEqual(parsed.value, {
@@ -14,7 +14,7 @@ describe("parseManualService", () => {
       detail: null,
       phone: "3001234567",
       name: null,
-      readyInMinutes: null,
+      readyInMinutes: 10,
       price: 6000,
       payment: null,
       collect: null,
@@ -65,6 +65,8 @@ describe("parseManualService", () => {
     assert.match(error({ ...VALID, phone: undefined }), /teléfono/);
     assert.match(error({ ...VALID, price: 0 }), /domicilio/);
     assert.match(error({ ...VALID, price: "6000" }), /domicilio/);
+    assert.match(error({ ...VALID, readyInMinutes: undefined }), /minutos está lista/);
+    assert.match(error({ ...VALID, readyInMinutes: null }), /minutos está lista/);
     assert.match(error({ ...VALID, readyInMinutes: -5 }), /tiempo/);
     assert.match(error({ ...VALID, readyInMinutes: 999 }), /tiempo/);
     assert.match(error(null), /dirección/);

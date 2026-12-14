@@ -188,6 +188,9 @@ const Bubble = memo(function Bubble({
   onMenu,
   onQuote,
   onImage,
+  picking,
+  picked,
+  onPick,
 }: {
   message: ChatMessage;
   /** Cómo se llama quien escribe del otro lado, para la cita. */
@@ -197,6 +200,10 @@ const Bubble = memo(function Bubble({
   onMenu: (message: ChatMessage, anchor: DOMRect | null) => void;
   onQuote: (messageId: number) => void;
   onImage: (message: ChatMessage) => void;
+  /** Creando un servicio a mano: tocar un mensaje del restaurante lo señala. */
+  picking: boolean;
+  picked: boolean;
+  onPick: (message: ChatMessage) => void;
 }) {
   const mine = message.role !== "restaurant";
   const time = useMemo(() => messageTime(message.createdAt), [message.createdAt]);
@@ -205,6 +212,7 @@ const Bubble = memo(function Bubble({
   /** Presionar la burbuja abre el menú: el toque que sigue no debe abrir también la foto. */
   const held = useRef(false);
   const caption = message.media ? captionOf(message.text) : message.text;
+  const selectable = picking && !mine && caption.trim() !== "";
 
   function cancelHold() {
     if (hold.current) clearTimeout(hold.current);
@@ -218,13 +226,24 @@ const Bubble = memo(function Bubble({
     // tiene altura mínima y, sin él, el hilo (flex en columna) la encogería.
     <div
       id={`msg-${message.id}`}
-      className={`group flex shrink-0 scroll-my-24 items-center gap-1 [contain-intrinsic-size:auto_64px] [content-visibility:auto] ${mine ? "flex-row-reverse" : ""}`}
+      onClick={selectable ? () => onPick(message) : undefined}
+      className={`group flex shrink-0 scroll-my-24 items-center gap-1 [contain-intrinsic-size:auto_64px] [content-visibility:auto] ${mine ? "flex-row-reverse" : ""} ${
+        selectable ? "cursor-pointer" : picking ? "opacity-40" : ""
+      }`}
     >
+      {selectable && (
+        <span
+          aria-hidden
+          className={`ease-ui mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${picked ? "border-clapi bg-clapi text-white" : "border-ink-3/50 bg-surface"}`}
+        >
+          {picked && <Check size={14} strokeWidth={3} />}
+        </span>
+      )}
       <div
         onPointerDown={(e) => {
           touched.current = e.pointerType === "touch";
           held.current = false;
-          if (touched.current) {
+          if (touched.current && !picking) {
             hold.current = setTimeout(() => {
               held.current = true;
               onMenu(message, null);
@@ -240,7 +259,7 @@ const Bubble = memo(function Bubble({
         }}
         className={`relative max-w-[85%] min-w-0 select-none whitespace-pre-wrap wrap-anywhere rounded-2xl px-3.5 py-2 text-sm leading-relaxed text-ink shadow-sm [-webkit-touch-callout:none] can-hover:select-text ${
           mine ? "rounded-br-md bg-chat-out" : "rounded-bl-md bg-surface"
-        } ${highlighted ? "ring-2 ring-clapi" : ""}`}
+        } ${highlighted || picked ? "ring-2 ring-clapi" : ""} ${selectable ? "[&_*]:pointer-events-none" : ""}`}
       >
         {mine && (
           <p className={`mb-0.5 flex items-center gap-1 text-[11px] font-semibold ${message.role === "bot" ? "text-clapi-ink" : "text-ink"}`}>
@@ -288,6 +307,7 @@ const Bubble = memo(function Bubble({
         aria-label="Opciones del mensaje"
         aria-haspopup="menu"
         onClick={(e) => onMenu(message, e.currentTarget.getBoundingClientRect())}
+        disabled={picking}
         className="ease-ui hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-2 opacity-0 hover:bg-surface/70 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 can-hover:flex"
       >
         <MoreVertical size={16} />
@@ -308,6 +328,9 @@ const Thread = memo(function Thread({
   onMenu,
   onQuote,
   onImage,
+  picking,
+  picked,
+  onPick,
   bottomRef,
 }: {
   thread: ChatMessage[];
@@ -316,6 +339,9 @@ const Thread = memo(function Thread({
   onMenu: (message: ChatMessage, anchor: DOMRect | null) => void;
   onQuote: (messageId: number) => void;
   onImage: (message: ChatMessage) => void;
+  picking: boolean;
+  picked: ReadonlySet<number>;
+  onPick: (message: ChatMessage) => void;
   bottomRef: React.RefObject<HTMLDivElement | null>;
 }) {
   // La etiqueta del día se calcula una vez por mensaje, no en cada pintada.
@@ -329,13 +355,56 @@ const Thread = memo(function Thread({
               {days[i]}
             </p>
           )}
-          <Bubble message={m} contactName={contactName} highlighted={highlight === m.id} onMenu={onMenu} onQuote={onQuote} onImage={onImage} />
+          <Bubble
+            message={m}
+            contactName={contactName}
+            highlighted={highlight === m.id}
+            onMenu={onMenu}
+            onQuote={onQuote}
+            onImage={onImage}
+            picking={picking}
+            picked={picked.has(m.id)}
+            onPick={onPick}
+          />
         </Fragment>
       ))}
       <div ref={bottomRef} />
     </>
   );
 });
+
+/** El texto de los mensajes señalados, en el orden del chat. */
+function textsOf(ids: number[], thread: ChatMessage[]): string[] {
+  const chosen = new Set(ids);
+  return thread.filter((m) => chosen.has(m.id)).map((m) => (m.media ? captionOf(m.text) : m.text).trim()).filter(Boolean);
+}
+
+/**
+ * Crear un servicio a mano, primer paso: la central toca en el chat los mensajes
+ * donde el restaurante dio los datos y de ahí sale el resumen. Ocupa el lugar de
+ * la caja de texto.
+ */
+function PickBar({ count, onCancel, onCopy, onNext }: { count: number; onCancel: () => void; onCopy: () => void; onNext: () => void }) {
+  return (
+    <div className="border-t border-line bg-surface px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2.5 lg:px-5">
+      <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-2" aria-live="polite">
+        <PackagePlus size={14} className="shrink-0 text-clapi" />
+        {count === 0 ? "Toca los mensajes donde el restaurante dio los datos." : `${count} ${count === 1 ? "mensaje señalado" : "mensajes señalados"}.`}
+      </p>
+      <div className="flex gap-2">
+        <button type="button" onClick={onCancel} className="ease-ui h-11 shrink-0 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2">
+          Cancelar
+        </button>
+        <button type="button" onClick={onCopy} disabled={count === 0} className="ease-ui h-11 shrink-0 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2 disabled:opacity-40">
+          Copiar
+        </button>
+        <button type="button" onClick={onNext} disabled={count === 0} className="ease-ui h-11 min-w-0 flex-1 rounded-xl bg-clapi px-4 text-sm font-semibold text-white disabled:opacity-40">
+          Armar resumen
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * La caja de texto y el envío. El borrador vive acá, no en la página: teclear
@@ -698,8 +767,23 @@ export default function ConversacionesPage() {
 
   const [menu, setMenu] = useState<{ message: ChatMessage; anchor: DOMRect | null } | null>(null);
   const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
-  // El servicio manual: la hoja para crearlo desde el chat de un restaurante tomado.
-  const [creatingService, setCreatingService] = useState(false);
+  // El servicio manual: se señalan en el chat los mensajes con los datos (`summary` falso) y de
+  // ahí sale el resumen (`summary` verdadero). Lo señalado se conserva al volver a elegir.
+  const [serviceState, setService] = useState<{ chatId: number; picked: number[]; summary: boolean } | null>(null);
+  // Cambiar de chat deja el servicio a medias: lo señalado era de otro.
+  const service = serviceState?.chatId === selectedId ? serviceState : null;
+  const pickedIds = service?.picked;
+  const picked = useMemo(() => new Set(pickedIds ?? []), [pickedIds]);
+  const togglePick = useCallback(
+    (message: ChatMessage) =>
+      setService((current) =>
+        current && !current.summary
+          ? { ...current, picked: current.picked.includes(message.id) ? current.picked.filter((id) => id !== message.id) : [...current.picked, message.id] }
+          : current,
+      ),
+    [setService],
+  );
+
   const [viewing, setViewing] = useState<{ src: string; caption: string; width: number | null; height: number | null } | null>(null);
   const openImage = useCallback((message: ChatMessage) => {
     if (message.media?.status !== "stored") return;
@@ -950,19 +1034,33 @@ export default function ConversacionesPage() {
                   onMenu={openMenu}
                   onQuote={goToMessage}
                   onImage={openImage}
+                  picking={service !== null && !service.summary}
+                  picked={picked}
+                  onPick={togglePick}
                   bottomRef={bottomRef}
                 />
               </div>
 
-              {selected.botPaused || businessPaused ? (
-                <Composer
-                  key={`composer-${selected.id}`}
-                  conversationId={selected.id}
-                  inputRef={inputRef}
-                  onSent={afterSend}
-                  onResume={selected.botPaused && !businessPaused ? () => void act("resume") : null}
-                  onService={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setCreatingService(true) : null}
+              {service && !service.summary ? (
+                <PickBar
+                  count={service.picked.length}
+                  onCancel={() => setService(null)}
+                  onCopy={() => void copy(textsOf(service.picked, thread).join("\n\n"), "Mensajes copiados")}
+                  onNext={() => setService({ ...service, summary: true })}
                 />
+              ) : null}
+              {selected.botPaused || businessPaused ? (
+                // Mientras se señalan mensajes, la caja se esconde sin desmontarse: lo escrito no se pierde.
+                <div className={service && !service.summary ? "hidden" : ""}>
+                  <Composer
+                    key={`composer-${selected.id}`}
+                    conversationId={selected.id}
+                    inputRef={inputRef}
+                    onSent={afterSend}
+                    onResume={selected.botPaused && !businessPaused ? () => void act("resume") : null}
+                    onService={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setService({ chatId: selected.id, picked: [], summary: false }) : null}
+                  />
+                </div>
               ) : (
                 <div className="flex items-center justify-center gap-2 border-t border-line bg-surface px-3 pb-3 pt-2 text-sm text-ink-3 lg:px-5">
                   <Bot size={16} className="shrink-0 text-clapi" />
@@ -995,15 +1093,16 @@ export default function ConversacionesPage() {
 
       {viewing && <ImageViewer {...viewing} onClose={() => setViewing(null)} />}
 
-      {creatingService && selected && selected.botPaused && (
+      {service?.summary && selected && selected.botPaused && (
         <ManualServiceDialog
           key={`servicio-${selected.id}`}
           conversationId={selected.id}
           restaurantName={selected.restaurantName ?? name(selected)}
-          messages={thread}
-          onClose={() => setCreatingService(false)}
+          texts={textsOf(service.picked, thread)}
+          onBack={() => setService({ ...service, summary: false })}
+          onClose={() => setService(null)}
           onDone={(created) => {
-            setCreatingService(false);
+            setService(null);
             setNotice(created.code ? `Servicio ${created.code} creado` : "Servicio creado");
             // Optimista: el chat ya volvió al bot.
             intervenedIds.current.delete(selected.id);
