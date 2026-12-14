@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronLeft, ChevronRight, Download, TrendingUp, X } from "lucide-react";
+import { Building2, Check, ChevronLeft, ChevronRight, Download, Send, TrendingUp, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { parsePesos } from "@/components/ChargeAdjustDialog";
@@ -185,6 +185,9 @@ export default function ArqueoPage() {
         </section>
       </div>
 
+      {/* El reporte del día a cada moto por WhatsApp: con el botón o solo al cierre. */}
+      <CourierReportCard day={isWeek ? today : tab} dayLabel={isWeek || tab === today ? "hoy" : shortDate(tab)} couriers={isWeek ? null : data.couriers.length} rate={rate} />
+
       {/* Semana: el resumen compacto de lunes a domingo. */}
       {isWeek && (
         <section className={`card overflow-hidden ${loading ? "opacity-60" : ""}`}>
@@ -325,6 +328,112 @@ export default function ArqueoPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * «Reporte a domiciliarios»: le manda a cada moto que trabajó en la jornada su
+ * resumen por WhatsApp (viajes, lo generado y la parte de la agencia). El
+ * interruptor lo deja enviándose solo al cierre (1:00 a. m.).
+ */
+function CourierReportCard({ day, dayLabel, couriers, rate }: { day: string; dayLabel: string; couriers: number | null; rate: string }) {
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [savingAuto, setSavingAuto] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [sending, setSending] = useState(false);
+  // Con su día: al cambiar de día, el resultado del envío anterior ya no se muestra.
+  const [outcome, setOutcome] = useState<{ day: string; tone: "ok" | "warn" | "error"; text: string } | null>(null);
+  const result = outcome?.day === day ? outcome : null;
+  const setResult = (r: { tone: "ok" | "warn" | "error"; text: string } | null) => setOutcome(r ? { day, ...r } : null);
+
+  useEffect(() => {
+    fetch("/api/settlement/day-report", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((body: { auto: boolean }) => setAuto(body.auto))
+      .catch(() => setAuto(false));
+  }, []);
+
+  async function toggleAuto() {
+    if (auto === null) return;
+    setSavingAuto(true);
+    const res = await fetch("/api/settlement/day-report", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ auto: !auto }) }).catch(() => null);
+    if (res?.ok) setAuto(((await res.json()) as { auto: boolean }).auto);
+    else setResult({ tone: "error", text: "No se pudo guardar el envío automático. Intenta de nuevo." });
+    setSavingAuto(false);
+  }
+
+  async function send() {
+    setSending(true);
+    setResult(null);
+    const res = await fetch("/api/settlement/day-report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dia: day }) }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as { sent?: number; failed?: string[]; error?: string } | null;
+    setSending(false);
+    if (!res?.ok || !body) return setResult({ tone: "error", text: body?.error ?? "No se pudo enviar. Intenta de nuevo." });
+    const sent = body.sent ?? 0;
+    const failed = body.failed ?? [];
+    if (!sent && !failed.length) return setResult({ tone: "warn", text: `No hubo viajes cerrados ${dayLabel === "hoy" ? "hoy" : `el ${dayLabel}`}: no se envió nada.` });
+    const ok = `Enviado a ${sent} ${sent === 1 ? "domiciliario" : "domiciliarios"}.`;
+    setResult(failed.length ? { tone: "warn", text: `${ok} Sin enviar: ${failed.join(", ")} (WhatsApp no lo aceptó; puede que no hayan escrito en 24 h).` } : { tone: "ok", text: ok });
+  }
+
+  const none = couriers === 0;
+  return (
+    <section className="card flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:gap-6">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi-soft text-clapi">
+          <Send size={18} />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">Reporte a domiciliarios</h2>
+          {result && (
+            <p className={`mt-2 rounded-lg px-2.5 py-1.5 text-xs font-medium ${result.tone === "ok" ? "bg-ok-soft text-ok" : result.tone === "warn" ? "bg-gold/30 text-clapi-deep" : "bg-danger-soft text-danger"}`}>{result.text}</p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center lg:shrink-0">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!!auto}
+          disabled={auto === null || savingAuto}
+          onClick={() => void toggleAuto()}
+          className="ease-ui flex items-center justify-between gap-3 rounded-xl bg-sunken px-3 py-2 text-left disabled:opacity-60 can-hover:hover:bg-clapi-soft"
+        >
+          <span className="min-w-0">
+            <span className="block text-xs font-semibold text-ink">Enviar solo al cierre</span>
+            <span className="block text-[11px] text-ink-3">Cada noche a la 1:00 a. m.</span>
+          </span>
+          <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${auto ? "bg-clapi" : "bg-ink-3/40"}`}>
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${auto ? "left-[18px]" : "left-0.5"}`} />
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          disabled={sending || none}
+          title={none ? "No hubo viajes cerrados ese día" : undefined}
+          className="flex h-10 items-center justify-center gap-2 rounded-xl bg-clapi px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 disabled:opacity-50"
+        >
+          <Send size={15} /> {sending ? "Enviando…" : `Enviar reporte de ${dayLabel}`}
+        </button>
+      </div>
+
+      {confirming && (
+        <ConfirmDialog
+          title={`¿Enviar el reporte de ${dayLabel}?`}
+          points={[
+            couriers ? `Le llega a ${couriers} ${couriers === 1 ? "domiciliario" : "domiciliarios"} por WhatsApp, uno por uno.` : "Le llega a cada moto que trabajó ese día, por WhatsApp.",
+            `Con sus viajes, lo que generó y el ${rate} para ${BRAND.client.name}.`,
+            "Si lo envías dos veces, les llega dos veces.",
+          ]}
+          confirmLabel="Sí, enviar"
+          tone="primary"
+          onConfirm={() => void send()}
+          onClose={() => setConfirming(false)}
+        />
+      )}
+    </section>
   );
 }
 
