@@ -52,7 +52,7 @@ En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le manda a cada moto
 Cuenta lo mismo que Finanzas: entregados con su recargo por datáfono y cancelados con cobro. No cuenta las motos simuladas.
 
 - **«Enviar reporte de hoy»** (o del día elegido) lo manda ya, después de confirmar. Si se envía dos veces, llega dos veces. Al terminar dice a cuántas les salió y a quién no, porque WhatsApp no deja escribirle a quien no ha escrito en 24 horas.
-- **«Enviar solo al cierre»** lo deja automático: el tick lo manda al cerrar la jornada (1:30 a. m.), una sola vez por jornada. Al prenderlo no se envía la jornada anterior; el primero sale en el próximo cierre.
+- **«Enviar solo al cierre»** lo deja automático: el tick lo manda a la **1:00 a. m.**, una sola vez por jornada (lo que se entregue entre la 1:00 y la 1:30, el corte de la jornada, no alcanza a salir en ese reporte). Al prenderlo no se envía la jornada anterior; el primero sale en el próximo cierre.
 
 Código: `packages/shared/src/domain/courier-day-report.ts` (el texto y el 10 %), `packages/shared/src/db/courier-day-report.ts` (los totales y el interruptor, en `settings.courier_day_report`), `apps/bot/src/bot/courier-day-report.ts` (el envío) y `/api/settlement/day-report` en el portal.
 

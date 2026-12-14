@@ -334,7 +334,7 @@ export default function ArqueoPage() {
 /**
  * «Reporte a domiciliarios»: le manda a cada moto que trabajó en la jornada su
  * resumen por WhatsApp (viajes, lo generado y la parte de la agencia). El
- * interruptor lo deja enviándose solo al cierre (1:30 a. m.).
+ * interruptor lo deja enviándose solo al cierre (1:00 a. m.).
  */
 function CourierReportCard({ day, dayLabel, couriers, rate }: { day: string; dayLabel: string; couriers: number | null; rate: string }) {
   const [auto, setAuto] = useState<boolean | null>(null);
@@ -385,9 +385,6 @@ function CourierReportCard({ day, dayLabel, couriers, rate }: { day: string; day
         </span>
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">Reporte a domiciliarios</h2>
-          <p className="mt-0.5 text-xs text-ink-3">
-            A cada moto por WhatsApp: la fecha, los viajes que completó, lo que generó y el {rate} para {BRAND.client.name}, con las gracias por su turno.
-          </p>
           {result && (
             <p className={`mt-2 rounded-lg px-2.5 py-1.5 text-xs font-medium ${result.tone === "ok" ? "bg-ok-soft text-ok" : result.tone === "warn" ? "bg-gold/30 text-clapi-deep" : "bg-danger-soft text-danger"}`}>{result.text}</p>
           )}
@@ -405,7 +402,7 @@ function CourierReportCard({ day, dayLabel, couriers, rate }: { day: string; day
         >
           <span className="min-w-0">
             <span className="block text-xs font-semibold text-ink">Enviar solo al cierre</span>
-            <span className="block text-[11px] text-ink-3">Cada noche a la 1:30 a. m.</span>
+            <span className="block text-[11px] text-ink-3">Cada noche a la 1:00 a. m.</span>
           </span>
           <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${auto ? "bg-clapi" : "bg-ink-3/40"}`}>
             <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${auto ? "left-[18px]" : "left-0.5"}`} />
