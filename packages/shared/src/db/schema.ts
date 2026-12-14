@@ -479,6 +479,9 @@ export const couriers = pgTable("couriers", {
   /** `true` si el último reporte vino en movimiento, `false` si estaba quieto
    *  (`is_moving: false` / `activity: still` / velocidad ~0), `null` sin dato. */
   locationMoving: boolean("location_moving"),
+  /** Las paradas de la última «Tu ruta» que se le mandó, para mandarla otra
+   *  vez solo cuando cambia (no cuando avanza). Nulo: no tiene una vigente. */
+  routeSentStops: jsonb("route_sent_stops").$type<string[]>(),
 
   /** Se reinicia al cerrar turno (`SettlementView`); es el insumo del
    *  factor de equidad. */
@@ -638,6 +641,10 @@ export const assignments = pgTable(
     courierName: text("courier_name").notNull(),
     assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
     dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+    /** Cuándo se le mandó el pedido al domiciliario. Nulo: asignado pero todavía
+     *  sin avisar, porque en su ruta antes tiene que entregar otro pedido; el
+     *  tick se lo manda al terminar esa entrega o cuando ya le toque salir. */
+    notifiedAt: timestamp("notified_at", { withTimezone: true }),
     /** Cuándo WhatsApp avisó que leyó el mensaje. Nulo no prueba que no lo
      *  viera: hay quien tiene apagada la confirmación de lectura. */
     readAt: timestamp("read_at", { withTimezone: true }),

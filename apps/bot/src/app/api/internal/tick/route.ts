@@ -2,7 +2,7 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
-import { disconnectOwingCouriers, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
+import { disconnectOwingCouriers, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -76,6 +76,13 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error(`[tick] no se pudo avisar del viaje ${id}:`, error);
     }
+  }
+
+  // Los pedidos que esperaban a que terminara otra entrega: ya es su turno.
+  try {
+    await sendDeferredTickets();
+  } catch (error) {
+    console.error("[tick] no se pudieron mandar los pedidos en espera:", error);
   }
 
   // A quien no ha salido o no ha recogido a tiempo, se le recuerda una vez.

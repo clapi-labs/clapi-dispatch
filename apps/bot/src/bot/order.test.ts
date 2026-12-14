@@ -1989,6 +1989,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const trip = await placeOrder(c);
         const courier = await createCourier({ name: "Jhon", status: "available" });
         assert.ok(await assignTripTo(trip.id, courier.id));
+        // Ya se le mandó el pedido.
+        await db.update(schema.assignments).set({ notifiedAt: new Date() }).where(eq(schema.assignments.tripId, trip.id));
         await c.say("me lo cancelas porfa", understood([], { cancel }));
         await assertNotEscalated(c);
         assert.equal((await allTrips())[0].status, "cancelled");
