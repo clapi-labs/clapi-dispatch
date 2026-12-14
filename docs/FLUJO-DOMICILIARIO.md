@@ -41,6 +41,21 @@ Cada moto le paga a la agencia su parte (10 %) de lo que generó de lunes a domi
 
 Código: `packages/shared/src/domain/weekly-dues.ts` (el plazo y los textos), `packages/shared/src/db/weekly-dues.ts` (quién debe, «Pagó» y la desconexión), `disconnectOwingCouriers` y `notifyDuesCleared` en `apps/bot/src/bot/notify.ts`, el algoritmo en `loadCouriers` (`apps/bot/src/dispatch/engine.ts`), `POST /api/settlement/paid` y Finanzas en el portal.
 
+### Reporte del día
+
+En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le manda a cada moto que trabajó en la jornada un mensaje por WhatsApp. El mensaje lleva:
+- la fecha («Cierre del domingo 13 de diciembre»);
+- las gracias por su turno;
+- cuántos viajes completó y el total que generó;
+- el 10 % para Express Cali.
+
+Cuenta lo mismo que Finanzas: entregados con su recargo por datáfono y cancelados con cobro. No cuenta las motos simuladas.
+
+- **«Enviar reporte de hoy»** (o del día elegido) lo manda ya, después de confirmar. Si se envía dos veces, llega dos veces. Al terminar dice a cuántas les salió y a quién no, porque WhatsApp no deja escribirle a quien no ha escrito en 24 horas.
+- **«Enviar solo al cierre»** lo deja automático: el tick lo manda al cerrar la jornada (1:30 a. m.), una sola vez por jornada. Al prenderlo no se envía la jornada anterior; el primero sale en el próximo cierre.
+
+Código: `packages/shared/src/domain/courier-day-report.ts` (el texto y el 10 %), `packages/shared/src/db/courier-day-report.ts` (los totales y el interruptor, en `settings.courier_day_report`), `apps/bot/src/bot/courier-day-report.ts` (el envío) y `/api/settlement/day-report` en el portal.
+
 ### Activación (la primera vez)
 
 Cuando un domiciliario real nuevo escribe su primer «hola», antes de conectarlo el bot:
