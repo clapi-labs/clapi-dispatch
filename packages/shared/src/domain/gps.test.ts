@@ -52,6 +52,11 @@ describe("signalState", () => {
     assert.equal(hasSignal(at(ago(STILL_NO_SIGNAL_MS), false), now), false);
   });
 
+  it("quieta 20 minutos sigue válida para recibir pedidos (Android duerme a Traccar parado)", () => {
+    assert.equal(hasSignal(at(ago(20 * 60_000), false), now), true);
+    assert.equal(hasSignal(at(ago(20 * 60_000), true), now), false);
+  });
+
   it("en movimiento o sin dato de quieto pasa a sin señal a los 30 segundos", () => {
     assert.equal(signalState(at(ago(NO_SIGNAL_MS), true), now), "lost");
     assert.equal(signalState(at(ago(NO_SIGNAL_MS), null), now), "lost");

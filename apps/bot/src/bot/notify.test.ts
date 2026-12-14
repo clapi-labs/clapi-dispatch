@@ -632,6 +632,16 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.match(toCourier(w).at(-1)!.text, /Sigue con lo que llevas normal, pero mientras no llegue la ubicación no te podemos asignar pedidos nuevos\.$/);
     });
 
+    it("quieta (esperando en un restaurante) no se le escribe por callar: solo tras mucho más", async () => {
+      const w = await world();
+      await assignedTrip(w);
+      await lastReport(w.courier.id, before(12));
+      await db.update(schema.couriers).set({ locationMoving: false }).where(eq(schema.couriers.id, w.courier.id));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [], "12 min quieta: no es un GPS perdido");
+      await lastReport(w.courier.id, before(31));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id], "31 min sin ningún reporte sí");
+    });
+
     it("antes de 5 minutos, desconectada o con todo cerrado, no escribe", async () => {
       const w = await world();
       await lastReport(w.courier.id, before(4));

@@ -248,7 +248,7 @@ La ubicación en vivo llega de la app gratuita [Traccar Client](https://www.trac
 
 **Si se configura antes de salir a producción:** que apague la app y no le escriba al bot hasta el día de la salida. La activación (la autorización de datos) solo corre para quien no tiene una ubicación reciente, y la ubicación se borra a las 24 horas sin reportar ([FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Activación»).
 
-En su tarjeta de Flota: «En vivo» (reportó en movimiento hace menos de 30 s), «Quieto» (reportó quieto hace menos de 3 min) o «Sin señal» con la hora de su última ubicación; sin señal, el algoritmo no la elige hasta que vuelva a reportar. En el mapa de Viajes sale gris y punteada.
+En su tarjeta de Flota: «En vivo» (reportó en movimiento hace menos de 30 s), «Quieto» (reportó quieto hace menos de 30 min: una moto parada no pierde el GPS por callar, ni se le escribe ni se la saca del algoritmo) o «Sin señal» con la hora de su última ubicación; sin señal, el algoritmo no la elige hasta que vuelva a reportar. En el mapa de Viajes sale gris y punteada.
 
 **Comprobar desde el servidor que llegan reportes:** `docker compose --env-file .env -f compose.yml exec -T postgres psql -U dispatch -d dispatch -c "select name, location_updated_at from couriers where simulated = false and location_updated_at is not null order by 2 desc"`.
 
