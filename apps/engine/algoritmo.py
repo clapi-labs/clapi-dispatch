@@ -28,14 +28,18 @@ DEFAULTS = {
     # con un margen antes de que la comida esté lista (mejor que espere la moto y no la comida). El
     # margen crece con el viaje hasta el restaurante: en uno largo, un trancón o tardar en arrancar
     # pesa más. "corto" hasta VIAJE_CORTO_MIN de viaje, "medio" hasta VIAJE_MEDIO_MIN, "largo" de ahí
-    # en adelante; nunca más de 4 min.
-    "MARGEN_DESPACHO_MIN": {"corto": 2.0, "medio": 3.0, "largo": 4.0},
+    # en adelante; nunca más de 5 min. Se subió 1 min a cada tramo el 14/12: 29 de 129 pedidos del 13/12
+    # se recogieron más de 5 min después de lo prometido y en 17 la moto llegó tarde; el domiciliario no
+    # sale al instante de recibir el aviso.
+    "MARGEN_DESPACHO_MIN": {"corto": 3.0, "medio": 4.0, "largo": 5.0},
     "VIAJE_CORTO_MIN": 5.0,
     "VIAJE_MEDIO_MIN": 10.0,
     # Lo que se queda la moto en cada parada (parquear, recoger o entregar, cobrar): cuenta en la hora
-    # de llegada a las paradas que siguen, no en el desvío, que es solo lo que se mueve. En 0: los
-    # 25 km/h ya lo absorben. Se sube si lo prometido contra lo real (#163) muestra que falta.
-    "T_PARADA_MIN": 0.0,
+    # de llegada a las paradas que siguen, no en el desvío, que es solo lo que se mueve. Con 0 los
+    # 25 km/h ya lo absorben en un pedido solo; con varios la suma de paradas sí se nota. En 1 min
+    # (14/12, por lo prometido contra lo real del 13/12): una moto con 2 pedidos llega más tarde en la
+    # cuenta y, con una libre a poca diferencia, a veces gana la libre.
+    "T_PARADA_MIN": 1.0,
 
     # F_ruta
     "D50_MIN": 4.0,               # desvío con el que una moto ocupada queda igual que una libre
