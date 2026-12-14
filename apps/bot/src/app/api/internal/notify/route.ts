@@ -1,7 +1,7 @@
 import { parseYmd } from "@dispatch/shared/domain/week";
 
 import { sendCourierDayReports } from "@/bot/courier-day-report";
-import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyDuesCleared, notifyErrandCreated, notifyUnassigned } from "@/bot/notify";
+import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyDuesCleared, notifyErrandCreated, notifyServiceCreated, notifyUnassigned } from "@/bot/notify";
 
 import { isInternal } from "../auth";
 
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
  * - `courierGps`: «Enviar por WhatsApp» los datos de Traccar Client (#53).
  * - `errandCreated`: la central creó encargos desde Conversaciones; se le
  *   confirma a cada restaurante con su código.
+ * - `serviceCreated`: la central creó el servicio a mano desde el chat porque
+ *   el bot se trabó; se despacha y se le confirma al restaurante.
  * - `removedCourier`: la central lo quitó de la flota; se le avisa.
  * - `cancelled`: la central canceló viajes; se le avisa a la moto que lo
  *   llevaba y, si la central lo dejó marcado, al restaurante.
@@ -29,6 +31,7 @@ export async function POST(request: Request) {
     delivered = [],
     unassigned = [],
     errandCreated = [],
+    serviceCreated = [],
     cancelled = [],
     debtNudge,
     courierGps,
@@ -41,6 +44,7 @@ export async function POST(request: Request) {
     delivered?: number[];
     unassigned?: { tripId: number; courierId: number }[];
     errandCreated?: number[];
+    serviceCreated?: number[];
     cancelled?: { tripId: number; courierId: number | null; notifyRestaurant?: boolean }[];
     debtNudge?: number;
     courierGps?: number;
@@ -78,6 +82,7 @@ export async function POST(request: Request) {
   }
 
   for (const id of errandCreated) await notifyErrandCreated(id);
+  for (const id of serviceCreated) await notifyServiceCreated(id);
   for (const { tripId, courierId, notifyRestaurant } of cancelled) await notifyCancelled(tripId, courierId, { toRestaurant: notifyRestaurant !== false });
   for (const { tripId, courierId } of unassigned) await notifyUnassigned(tripId, courierId);
   for (const id of delivered) await notifyDelivered(id);

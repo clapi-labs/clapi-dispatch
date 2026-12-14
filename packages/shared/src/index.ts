@@ -7,6 +7,7 @@ export * from "./domain/service-zones";
 export * from "./domain/fare";
 export * from "./domain/return-debts";
 export * from "./domain/errand";
+export * from "./domain/manual-service";
 export * from "./domain/places";
 export * from "./domain/cancel-request";
 export * from "./domain/trip-cancel";
