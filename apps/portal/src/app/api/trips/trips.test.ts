@@ -301,27 +301,27 @@ describe("viajes del portal (Postgres)", { skip: integrationSkip }, () => {
         assert.deepEqual([a.readAt, a.seenAt, a.seenReminderAt, a.atPickupAt, a.pickedUpAt], [null, null, null, null, null]);
       });
 
-      it("«Ya lo recogieron»: 409, no cambia nada y no avisa", async () => {
-        const first = await createCourier({ status: "available" });
-        const second = await createCourier({ status: "available" });
+      it("con el pedido ya recogido la central igual lo pasa a otra moto, y a la primera se le avisa que lo llevaba (14/12)", async () => {
+        const first = await createCourier({ name: "Pedro", status: "available" });
+        const second = await createCourier({ name: "Luis", status: "available" });
         const trip = await assignedTrip(first.id);
         await setAssignment(trip.id, { pickedUpAt: minutesAgo(1) });
         const res = await assignTo(trip.id, second.id);
-        assert.equal(res.status, 409);
-        assert.deepEqual(await res.json(), { error: "Ya lo recogieron" });
-        assert.equal((await getAssignment(trip.id)).courierId, first.id);
-        assert.equal((await getTrip(trip.id)).status, "en_route");
-        assert.equal((await getCourier(second.id)).status, "available");
-        assert.equal(bot.calls.length, 0);
+        assert.equal(res.status, 200);
+        assert.equal((await getAssignment(trip.id)).courierId, second.id);
+        assert.equal((await getAssignment(trip.id)).pickedUpAt, null, "para la nueva moto empieza de cero");
+        assert.equal((await getCourier(first.id)).status, "available");
+        assert.deepEqual(notifications()[0].body, { unassigned: [{ tripId: trip.id, courierId: first.id, pickedUp: true }], assigned: [trip.id] });
       });
 
-      it("«Ya lo recogieron» también si solo se le quiere quitar (courierId nulo)", async () => {
+      it("también recogido si solo se le quiere quitar (courierId nulo): vuelve a pendiente", async () => {
         const first = await createCourier({ status: "available" });
         const trip = await assignedTrip(first.id);
         await setAssignment(trip.id, { pickedUpAt: minutesAgo(1) });
         const res = await assignTo(trip.id, null);
-        assert.equal(res.status, 409);
-        assert.equal((await getAssignment(trip.id)).courierId, first.id);
+        assert.equal(res.status, 200);
+        assert.equal(await getAssignment(trip.id), undefined);
+        assert.equal((await getTrip(trip.id)).status, "pending");
       });
 
       it("un viaje ya entregado no se puede reasignar", async () => {

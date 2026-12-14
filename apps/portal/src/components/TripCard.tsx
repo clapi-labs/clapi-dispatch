@@ -1,6 +1,6 @@
 "use client";
 
-import { isBeforePickup, isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
+import { isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
 import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
@@ -467,8 +467,8 @@ export const TripCard = memo(function TripCard({
                 final no tiene chat con el bot: su número solo llama. */}
             <div className="flex w-full flex-wrap items-center gap-2">
               {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call className="h-8! rounded-xl! px-3! text-xs!" />}
-              {/* Con el pedido en la mano ya no: eso lo arregla la central hablando con él. */}
-              {trip.status === "en_route" && isBeforePickup(tripPhase(trip)) && (
+              {/* Siempre se puede pasar a otra moto, también con el pedido ya recogido: sin botón «Recogí», el GPS marca solo la recogida. */}
+              {trip.status === "en_route" && (
                 <button
                   type="button"
                   onClick={() => setAssigning(true)}

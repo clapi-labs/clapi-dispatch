@@ -623,6 +623,14 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.equal(outbox.length, 0);
     });
 
+    it("si ya lo llevaba recogido, se le dice que lo pasaron a otra moto y espere a la central", async () => {
+      const w = await world();
+      const { trip: t } = await ticketed(w);
+      outbox.length = 0;
+      await notify.notifyUnassigned(t.id, w.courier.id, { pickedUp: true });
+      assert.match(toCourier(w)[0].text, new RegExp(`^📢 El pedido ${t.code} ya no está a tu nombre: la central lo pasó a otra moto\\. Si ya lo tienes contigo, espera la indicación de la central`));
+    });
+
     it("la ficha que se reenvía va en la fase en que está el pedido", { skip: SOLO_PASOS }, async () => {
       const w = await world();
       const { trip: t, assignment } = await ticketed(w);

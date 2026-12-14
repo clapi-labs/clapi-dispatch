@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   } = (await request.json()) as {
     assigned?: number[];
     delivered?: number[];
-    unassigned?: { tripId: number; courierId: number }[];
+    unassigned?: { tripId: number; courierId: number; pickedUp?: boolean }[];
     errandCreated?: number[];
     serviceCreated?: number[];
     cancelled?: { tripId: number; courierId: number | null; notifyRestaurant?: boolean }[];
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
   for (const id of errandCreated) await notifyErrandCreated(id);
   for (const id of serviceCreated) await notifyServiceCreated(id);
   for (const { tripId, courierId, notifyRestaurant } of cancelled) await notifyCancelled(tripId, courierId, { toRestaurant: notifyRestaurant !== false });
-  for (const { tripId, courierId } of unassigned) await notifyUnassigned(tripId, courierId);
+  for (const { tripId, courierId, pickedUp } of unassigned) await notifyUnassigned(tripId, courierId, { pickedUp: pickedUp === true });
   for (const id of delivered) await notifyDelivered(id);
   for (const id of assigned) await notifyAssigned(id);
 
