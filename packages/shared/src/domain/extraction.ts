@@ -359,6 +359,30 @@ export function doorComplete(door: string | null | undefined): boolean {
   return !!door?.trim() && (/\d/.test(door) || /porter[ií]a|recepci[oó]n|lobby/iu.test(door));
 }
 
+/** Hasta cuántos minutos se acepta una hora dicha («para las 6 pm»): más es otro turno. */
+export const MAX_CLOCK_MIN = 12 * 60;
+
+/**
+ * «18:00» (hora de Cali) → minutos desde `now`. La resta la hace el código: el
+ * modelo se comía las horas (14/12: «Hora 6:00pm» a las 14:37 salió «23 min»;
+ * 13/12: «a las 4 pm» a las 14:19, «41 min»). Una hora de la mañana que ya
+ * pasó es de la tarde («a las 7» a las 14:00 = 19:00); una que acaba de pasar
+ * es «ya». Null si no es una hora válida o queda a más de `MAX_CLOCK_MIN`.
+ */
+export function minutesUntilClock(hhmm: string | null | undefined, now: Date): number | null {
+  const m = /^\s*(\d{1,2})(?::(\d{2}))?\s*$/.exec(hhmm ?? "");
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2] ?? 0);
+  if (hour > 23 || minute > 59) return null;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const nowMin = Number(parts.find((p) => p.type === "hour")?.value) * 60 + Number(parts.find((p) => p.type === "minute")?.value);
+  let diff = hour * 60 + minute - nowMin;
+  if (diff < -30 && hour < 12) diff += 12 * 60;
+  if (diff < 0) diff = 0;
+  return diff <= MAX_CLOCK_MIN ? diff : null;
+}
+
 /** Un teléfono de Colombia completo: 10 dígitos (celular o fijo), con o sin el 57. */
 export function isFullPhone(phone: string): boolean {
   const digits = phone.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
@@ -1000,7 +1024,9 @@ Recibes los "Datos ya capturados" del pedido en curso (con su "etapa": "recibien
       "nombreCliente": string | null,
       "valorACobrar": number | null,      // lo que el motorizado le cobra al cliente, en pesos
       "metodoPago": "efectivo" | "transferencia" | "datafono" | null,
-      "listoEnMinutos": number | null,    // en cuántos minutos está lista la comida; 0 si ya está lista
+      "listoEnMinutos": number | null,    // en cuántos minutos está lista la comida; 0 si ya está lista; null si la da como hora
+      "listoALas": string | null,         // si la da como HORA ("a las 6 pm", "para las 7:40"): esa hora en 24 h, "18:00"; si no, null
+      "otroDia": boolean,                 // true si el pedido es para otro día ("mañana", "el jueves", "17 de diciembre"), no para hoy
       "notas": string | null,             // solo lo NUEVO de este mensaje que el motorizado deba saber
       "detalleDireccion": string | null,  // torre, bloque, apartamento, casa, piso, oficina o local: "Torre 3 apto 502"
       "esConjunto": boolean | null,       // true si la dirección es un conjunto, unidad, edificio, condominio o torres
@@ -1052,7 +1078,7 @@ Reglas:
   Varias fotos en el mismo mensaje son varios tickets: cada foto es un pedido distinto y va en su propia entrega, en el orden de las fotos, aunque a alguna le falte el nombre o el teléfono. Nunca juntes datos de dos fotos en una entrega ni pongas la dirección de una foto como direccionAlterna de otra. Si dos fotos son el mismo ticket (la misma dirección y el mismo cliente), es una sola entrega.
   Si en el bloque de la dirección de ese único cliente hay DOS direcciones distintas (dos calles con su número), es la regla de "direccionAlterna": una en "direccionEntrega" y la otra completa en "direccionAlterna", sin repartirlas en entregas.
   Ejemplo de ticket: "Teléfono: 3001234567 / Calle 5#66-20 Los Robles / Torre 4 apt 106 Unidad Las Palmas / Av 4 Norte#23-10 / Torre 2 Apt 707 No. 0 Int. 0" (y el mismo bloque repetido abajo), sin texto del restaurante → UNA entrega: direccionEntrega "Calle 5 # 66-20, Los Robles, Unidad Las Palmas", detalleDireccion "Torre 4 apt 106", direccionAlterna "Av 4 Norte # 23-10, Torre 2 Apt 707", telefonoCliente "3001234567".
-- "listoEnMinutos": la hora impresa en un ticket o factura (la del pedido, la de entrega estimada) NO es el tiempo listo: de una foto, solo si el restaurante lo escribe. "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una hora ("lista a las 7:40"), calcula los minutos desde la "Hora actual" que te paso. Si no dice nada del tiempo, null: nunca lo supongas.
+- "listoEnMinutos": la hora impresa en un ticket o factura (la del pedido, la de entrega estimada) NO es el tiempo listo: de una foto, solo si el restaurante lo escribe. "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una HORA ("lista a las 7:40", "para las 6 pm", "Hora 6:00pm"), NO calcules los minutos: pon esa hora en "listoALas" en formato 24 h ("19:40", "18:00") y deja "listoEnMinutos" en null; el sistema la convierte. Si el pedido es para otro día ("mañana", "el jueves", "Jueves 17 de diciembre"), "otroDia": true y "listoEnMinutos" y "listoALas" en null (la fecha y la hora van en "notas"). Si no dice nada del tiempo, null: nunca lo supongas.
 - "detalleDireccion": SOLO lo que identifica la puerta (torre, bloque, interior, apartamento, casa, piso, oficina, local, o un código como "C202"); el barrio y las indicaciones ("dejar en portería") nunca van ahí. Copia completos la torre Y el apartamento: "Torre 1 apto 604" → "Torre 1 apto 604", nunca solo "Apto 604".  Si llega después en un mensaje suelto ("torre 2 apto 301", "casa 14"), va a la entrega que no lo tenga. No lo repitas en "direccionEntrega" ni en "notas" (si ya va en "valorACobrar" o "metodoPago", tampoco en notas), pero no quites de "direccionEntrega" nada más: el nombre del conjunto o edificio y el barrio se quedan ahí.
   Ejemplo: "Calle 5 # 66-20, Edificio Torre Alta apto 1203, El Refugio" → direccionEntrega "Calle 5 # 66-20, Edificio Torre Alta, El Refugio", detalleDireccion "Apto 1203", esConjunto true.
   Ejemplo con un conjunto por su nombre: "Unidad Reserva campestre, Torre 4 Apto 803" → direccionEntrega "Unidad Reserva campestre", detalleDireccion "Torre 4 Apto 803" (completo: la torre Y el apartamento), esConjunto true. La torre, el bloque, el interior, la manzana, el apartamento, la casa, el piso, la oficina y el local NUNCA se quedan en "direccionEntrega"; «Torre Alta» o «Casa Blanca» (sin número) sí, porque son el nombre del edificio.
