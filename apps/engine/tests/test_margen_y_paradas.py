@@ -34,27 +34,27 @@ def evaluar(motos, listo_min, **extra):
 
 class Margen(unittest.TestCase):
     def test_escalones(self):
-        self.assertEqual(algoritmo.margen_despacho(3), 2.0)
-        self.assertEqual(algoritmo.margen_despacho(5), 2.0)
-        self.assertEqual(algoritmo.margen_despacho(7), 3.0)
-        self.assertEqual(algoritmo.margen_despacho(10), 3.0)
-        self.assertEqual(algoritmo.margen_despacho(12), 4.0)
-        self.assertEqual(algoritmo.margen_despacho(40), 4.0)
+        self.assertEqual(algoritmo.margen_despacho(3), 3.0)
+        self.assertEqual(algoritmo.margen_despacho(5), 3.0)
+        self.assertEqual(algoritmo.margen_despacho(7), 4.0)
+        self.assertEqual(algoritmo.margen_despacho(10), 4.0)
+        self.assertEqual(algoritmo.margen_despacho(12), 5.0)
+        self.assertEqual(algoritmo.margen_despacho(40), 5.0)
 
-    def test_cerca_sale_con_2_min_de_margen(self):
-        # Comida en 10 min, moto a 3: se despacha en 5 (llega en 8, 2 antes que la comida).
+    def test_cerca_sale_con_3_min_de_margen(self):
+        # Comida en 10 min, moto a 3: se despacha en 4 (llega en 7, 3 antes que la comida).
         r = evaluar([moto("Cerca", 3)], listo_min=10)
-        self.assertAlmostEqual(r["despacho"]["faltan_min"], 5.0, delta=0.1)
-
-    def test_lejos_sale_con_4_min_de_margen(self):
-        # Comida en 20 min, moto a 12: se despacha en 4 (llega en 16, 4 antes que la comida).
-        r = evaluar([moto("Lejos", 12)], listo_min=20)
         self.assertAlmostEqual(r["despacho"]["faltan_min"], 4.0, delta=0.1)
 
+    def test_lejos_sale_con_5_min_de_margen(self):
+        # Comida en 20 min, moto a 12: se despacha en 3 (llega en 15, 5 antes que la comida).
+        r = evaluar([moto("Lejos", 12)], listo_min=20)
+        self.assertAlmostEqual(r["despacho"]["faltan_min"], 3.0, delta=0.1)
+
     def test_manda_la_que_llega_primero_con_su_margen(self):
-        # La de 3 min llega primero: se despacha cuando le toca salir a ella (en 15), con 2 de margen.
+        # La de 3 min llega primero: se despacha cuando le toca salir a ella (en 14), con 3 de margen.
         r = evaluar([moto("Cerca", 3), moto("Lejos", 12)], listo_min=20)
-        self.assertAlmostEqual(r["despacho"]["faltan_min"], 15.0, delta=0.1)
+        self.assertAlmostEqual(r["despacho"]["faltan_min"], 14.0, delta=0.1)
         self.assertEqual(r["ganador"], "Cerca")
 
     def test_el_margen_se_puede_cambiar_por_tramo(self):

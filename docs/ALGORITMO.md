@@ -203,13 +203,13 @@ Issue #159, desde la versión `2026.12.2`.
 
 | Viaje hasta el restaurante | Margen |
 |---|---|
-| 5 min o menos (`VIAJE_CORTO_MIN`) | 2 min |
-| Hasta 10 min (`VIAJE_MEDIO_MIN`) | 3 min |
-| Más de 10 min | 4 min, nunca más |
+| 5 min o menos (`VIAJE_CORTO_MIN`) | 3 min |
+| Hasta 10 min (`VIAJE_MEDIO_MIN`) | 4 min |
+| Más de 10 min | 5 min, nunca más |
 
-Por ejemplo, con la comida en 10 min y la moto a 3, se le asigna en 5 y llega en 8. Con la comida en 20 y la moto a 12, se le asigna en 4 y llega en 16. Llegar antes que la comida hasta ese margen no le resta en `F_tiempo`: es lo buscado. Se cambia por tramo en `config`, por ejemplo `{"MARGEN_DESPACHO_MIN": {"largo": 3}}`.
+Por ejemplo, con la comida en 10 min y la moto a 3, se le asigna en 4 y llega en 7. Con la comida en 20 y la moto a 12, se le asigna en 3 y llega en 15. Llegar antes que la comida hasta ese margen no le resta en `F_tiempo`: es lo buscado. Se cambia por tramo en `config`, por ejemplo `{"MARGEN_DESPACHO_MIN": {"largo": 3}}`.
 
-**Tiempo por parada** (`T_PARADA_MIN`, **0 por defecto**). Si se sube, en cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo, y cuenta en la hora de llegada a las paradas que siguen; si llega antes de que la comida esté lista, pasa mientras espera. No cuenta en el desvío (`desvio_min`) ni en la espera a un cliente que no contesta (`W`). Está en 0 porque los 25 km/h ya absorben parquear y entregar; se sube en `config` si lo prometido contra lo real muestra que las motos con varias paradas llegan más tarde de lo calculado.
+**Tiempo por parada** (`T_PARADA_MIN`, **1 por defecto** desde el 14/12). Si se sube, en cada parada de la ruta (recoger, entregar, regresar al restaurante, devolver un pedido) la moto se queda ese tiempo, y cuenta en la hora de llegada a las paradas que siguen; si llega antes de que la comida esté lista, pasa mientras espera. No cuenta en el desvío (`desvio_min`) ni en la espera a un cliente que no contesta (`W`). Estaba en 0 porque los 25 km/h ya absorben parquear y entregar. El 13/12, 29 de 129 pedidos se recogieron más de 5 min después de lo prometido (17 con la moto tarde), así que se subió a 1 y los márgenes de despacho se subieron 1 min por tramo (3, 4 y 5): se avisa antes al domiciliario y una moto con 2 pedidos llega más tarde en la cuenta, de modo que a veces gana una libre. Se revisa con lo prometido contra lo real de los días siguientes.
 
 Los cortes, los márgenes y, si hace falta, el tiempo por parada se ajustarán con lo prometido contra lo real (#163). Pruebas: `tests/test_margen_y_paradas.py`.
 
