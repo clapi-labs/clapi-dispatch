@@ -198,6 +198,10 @@ function normalizeRoadsForGoogle(address: string): string {
   return address
     // «Cl.» escrito a mano se lee «C1» (un uno por la ele): «C1 15 # 20-30» es la Calle 15.
     .replace(/^C1(?=\s+\d)/iu, "Calle")
+    // «CRA 39 con 53-71»: con una placa con guion detrás, el «con» es el «#» (14/12: Google
+    // no la leía como placa y devolvía la carrera entera, que se descarta). Un cruce de
+    // verdad («Cra 39 con 53») no lleva guion y se deja.
+    .replace(new RegExp(String.raw`(${B}${ROAD_PREFIX_RE}\.?\s*\d{1,3}\s?[a-h]?(?:\s+bis)?)\s+con\s+(\d{1,3}\s?[a-h]?\s*-\s*\d{1,3}${E})`, "giu"), "$1 # $2")
     .replace(new RegExp(String.raw`${B}(?:kra|kr|car+e+r+a)\.?(\s*\d)`, "giu"), (m, rest: string) =>
       /^carrera$/iu.test(m.slice(0, m.length - rest.length).replace(/\.$/, "")) ? m : `Carrera${rest}`,
     )
