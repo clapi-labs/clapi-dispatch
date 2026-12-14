@@ -17,6 +17,17 @@ describe("requestedMunicipality y buildGeocodeQuery", () => {
     assert.equal(buildGeocodeQuery("Poblado Campestre, Manzana B Casa 4"), "Poblado Campestre, Manzana B Casa 4, Candelaria, Valle del Cauca");
   });
 
+  it("«CRA 39 con 53-71»: el «con» antes de una placa con guion es el «#» (14/12)", () => {
+    assert.equal(buildGeocodeQuery("CRA 39 con 53-71, Retiro"), "CRA 39 # 53-71, Retiro, Cali, Valle del Cauca");
+    assert.equal(buildGeocodeQuery("Calle 5B con 38-10"), "Calle 5B # 38-10, Cali, Valle del Cauca");
+    assert.equal(buildGeocodeQuery("Cra 85 c con 45 - 20"), "Cra 85C # 45 - 20, Cali, Valle del Cauca");
+  });
+
+  it("un cruce de verdad («Cra 39 con 53») se deja como está", () => {
+    assert.equal(buildGeocodeQuery("Cra 39 con 53"), "Cra 39 con 53, Cali, Valle del Cauca");
+    assert.equal(buildGeocodeQuery("Calle 5 con carrera 38"), "Calle 5 con carrera 38, Cali, Valle del Cauca");
+  });
+
   it("no confunde «Vía Cali - Jamundí» o «Autopista Cali Yumbo» con otro municipio", () => {
     assert.equal(requestedMunicipality("Cra 122 # 18-50 Vía Cali - Jamundí, Pance"), null);
     assert.equal(buildGeocodeQuery("Cra 122 # 18-50 Vía Cali - Jamundí, Pance"), "Cra 122 # 18-50 Vía Cali - Jamundí, Pance, Cali, Valle del Cauca");
