@@ -53,12 +53,12 @@ describe("buildEvaluarRequest: señal de GPS", () => {
     assert.deepEqual(sinSenal([moto(1, ago(30_000)), moto(2, ago(31_000)), moto(3, ago(2 * 60_000))]), { 1: true, 2: true, 3: true });
   });
 
-  it("moto quieta (locationMoving = false) sigue participando hasta los 3 minutos y sale si se apaga después", () => {
+  it("moto quieta (locationMoving = false) sigue participando hasta los 30 minutos y sale si se apaga después", () => {
     assert.deepEqual(
       sinSenal([
         moto(1, ago(105_000), true, false),
-        moto(2, ago(179_000), true, false),
-        moto(3, ago(180_000), true, false),
+        moto(2, ago(30 * 60_000 - 1000), true, false),
+        moto(3, ago(30 * 60_000), true, false),
       ]),
       { 1: false, 2: false, 3: true },
     );
