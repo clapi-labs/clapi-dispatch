@@ -422,7 +422,12 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       await c.say("pedido", understood([complete({ direccionEntrega: "Conjunto Bosques del Lili, Calle 10 # 5-20", esConjunto: true })]));
       assert.match(c.reply, /¿me pasas la torre y el apartamento\?/);
-      assert.equal(c.replyButtons.length, 0);
+      assert.match(c.reply, /Si no aplica, toca \*No aplica\*/);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.NOT_A_UNIT_BUTTON_ID]);
+      // «No aplica» es la salida: sigue sin torre ni apto.
+      await c.press(order.NOT_A_UNIT_BUTTON_ID);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+      assert.equal((await c.draft())?.entregas[0].noEsUnidad, true);
     });
 
     it("la dirección se ubica una sola vez aunque lleguen más mensajes", async () => {
@@ -1466,7 +1471,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const c = chat();
       await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 9A # 8-76, Conjunto Los Pinos", detalleDireccion: "Torre" })]));
       assert.match(c.reply, /torre y el apartamento/);
-      assert.deepEqual(c.replyButtons, []);
+      assert.deepEqual(c.replyButtons.map((b) => b.id), [order.NOT_A_UNIT_BUTTON_ID]);
     });
   });
 
@@ -1907,8 +1912,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         const c = chat();
         await c.say("pedido", understood([complete()]));
         assert.match(c.reply, /¿me pasas la torre y el apartamento\?/);
-        assert.match(c.reply, /🏢 Esa dirección es de unidades\. Si es una casa, dímelo\./);
-        assert.equal(c.replyButtons.length, 0);
+        assert.match(c.reply, /🏢 Esa dirección parece de un conjunto o edificio\./);
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.NOT_A_UNIT_BUTTON_ID]);
         await c.say("no es unidad, es una casa", understood([complete()]));
         assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
         assert.equal((await c.draft())?.entregas[0].noEsUnidad, true);
@@ -2456,6 +2461,40 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("cuanto a palmira?", understood([delivery({ direccionEntrega: "Palmira" })], { intent: "cotizar" }));
       assert.equal(c.reply, "Qué pena 🙏 A Palmira no llegamos: manejamos Cali y Jamundí.");
       assert.deepEqual(geocodeCalls, []);
+      await assertNotEscalated(c);
+    });
+
+    it("cotizar solo cotiza: una dirección sin datos del cliente no se junta con el pedido que llega después (Salchipaisa, 13/12)", async () => {
+      await registered();
+      const c = chat();
+      const quote = delivery({ direccionEntrega: "Calle 10 # 5-20" });
+      await c.say("esta es la dirección calle 10 # 5-20", understood([quote]));
+      await c.say("pedido nuevo", understood([quote, complete({ direccionEntrega: "Calle 40 # 80-10, Los Cerezos" })]));
+      const draft = await c.draft();
+      assert.equal(draft?.entregas.length, 1);
+      assert.equal(draft?.entregas[0].direccionEntrega, "Calle 40 # 80-10, Los Cerezos");
+      assert.ok(outbox.some((m) => /quedó solo cotizado/.test(m.text)), "le avisa que la primera quedó solo cotizada");
+      assert.doesNotMatch(c.reply, /Serían 2 domicilios/);
+    });
+
+    it("«Ya no lo quiero» con una cotización y un pedido: quita la cotización, no el pedido (Delicias, 13/12)", async () => {
+      await registered();
+      const c = chat();
+      const quote = delivery({ direccionEntrega: "Calle 10 # 5-20" });
+      await c.say("calle 10 # 5-20", understood([quote]));
+      await c.say("y otro", understood([quote, complete({ direccionEntrega: "Calle 40 # 80-10, Los Cerezos" })]));
+      await c.say("Ya no lo quiero", understood([]));
+      const draft = await c.draft();
+      assert.equal(draft?.entregas.length, 1);
+      assert.equal(draft?.entregas[0].direccionEntrega, "Calle 40 # 80-10, Los Cerezos");
+    });
+
+    it("«lo cancelaron» con una cotización abierta: la suelta, sin pasar a la central (Súper Droguería, 14/12)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("unidad calicanto 1", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]));
+      await c.say("NO , SEÑOR LO CANCELARON", understood([]));
+      assert.match(c.reply, /no pido nada/);
       await assertNotEscalated(c);
     });
 
