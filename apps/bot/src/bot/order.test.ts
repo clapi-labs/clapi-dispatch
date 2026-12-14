@@ -1472,43 +1472,14 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
 
   describe("escalados: el bot se aparta y la central retoma", () => {
     describe("identidad", () => {
-      it("responde «No» a «¿Hablo con…?»: pasa a la central y conserva el pedido", async () => {
-        const restaurant = await registered();
+      it("número registrado que trae otro nombre: no pregunta «¿Hablo con…?» y sigue con el pedido", async () => {
+        await registered();
         nameScores = (_n, cands) => new Map(cands.map((x) => [x.id, 0.1]));
         const c = chat();
         await c.say("pedido de Burgers Don Pepe", understood([complete()], { nombreRestaurante: "Burgers Don Pepe" }));
-        assert.equal(c.reply, `¿Hablo con ${restaurant.name}?`);
-        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.IDENTITY_YES_BUTTON_ID, order.IDENTITY_NO_BUTTON_ID]);
-        assert.equal((await c.draft())?.preguntaIdentidad, true);
+        assert.equal(outbox.filter((m) => /¿Hablo con/.test(m.text)).length, 0);
+        assert.notEqual((await c.draft())?.preguntaIdentidad, true);
         await assertNotEscalated(c);
-
-        await c.press(order.IDENTITY_NO_BUTTON_ID);
-        await assertEscalated(c, "Escribe desde el número de Pizza Nona, pero dice que no es ese restaurante.", "kept");
-        assert.equal(c.reply, ESCALATION_MESSAGE);
-        assert.equal((await c.draft())?.preguntaIdentidad, false, "ya no se vuelve a preguntar");
-        assert.equal((await allTrips()).length, 0);
-      });
-
-      it("el «No» escrito en texto también lo pasa a la central", async () => {
-        await registered();
-        nameScores = (_n, cands) => new Map(cands.map((x) => [x.id, 0.1]));
-        const c = chat();
-        await c.say("pedido", understood([complete()], { nombreRestaurante: "Burgers Don Pepe" }));
-        await c.say("no, soy otro restaurante", understood([]));
-        await assertEscalated(c, /dice que no es ese restaurante/, "kept");
-      });
-
-      it("«Sí» sigue con el pedido, sin escalar, y no se repite la pregunta", async () => {
-        await registered();
-        nameScores = (_n, cands) => new Map(cands.map((x) => [x.id, 0.1]));
-        const c = chat();
-        await c.say("pedido", understood([complete()], { nombreRestaurante: "Burgers Don Pepe" }));
-        await c.press(order.IDENTITY_YES_BUTTON_ID);
-        await assertNotEscalated(c);
-        assert.equal((await c.draft())?.preguntaIdentidad, false);
-        // El modelo vuelve a decir el mismo nombre: el nombre ya se revisó, no se pregunta otra vez.
-        await c.say("confirmo", understood([complete()], { nombreRestaurante: "Burgers Don Pepe", confirms: true }));
-        assert.equal(outbox.filter((m) => /¿Hablo con/.test(m.text)).length, 1, "la pregunta se hizo una sola vez");
       });
 
       it("número nuevo con el nombre de un restaurante que ya tiene otro número: escala y conserva el pedido", async () => {
@@ -2191,16 +2162,6 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         const c = chat();
         await c.say("¿?", understood([], { confused: true }), { at: new Date(CLOSED_AT) });
-        assert.match(c.reply, /ya no recibimos servicios/);
-        await assertNotEscalated(c);
-      });
-
-      it("responder «No» a la pregunta de identidad fuera de horario no pasa a la central", async () => {
-        await registered();
-        nameScores = (_n, cands) => new Map(cands.map((x) => [x.id, 0.1]));
-        const c = chat();
-        await c.say("pedido", understood([complete()], { nombreRestaurante: "Burgers Don Pepe" }));
-        await c.press(order.IDENTITY_NO_BUTTON_ID, { at: new Date(CLOSED_AT) });
         assert.match(c.reply, /ya no recibimos servicios/);
         await assertNotEscalated(c);
       });

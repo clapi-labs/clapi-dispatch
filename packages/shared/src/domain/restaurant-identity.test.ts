@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  decideKnownNumber,
   decideUnknownNumber,
   exactScores,
   looksLikeName,
@@ -101,24 +100,6 @@ describe("parseNameScores", () => {
   it("una respuesta sin la lista no reconoce a nadie", () => {
     assert.equal(parseNameScores({ otra: 1 }, [1]).size, 0);
     assert.equal(parseNameScores(null, [1]).size, 0);
-  });
-});
-
-describe("número registrado", () => {
-  it("R1: dice su nombre", () => {
-    assert.deepEqual(decideKnownNumber(2, "Lucho", 0.95), { kind: "known", restaurantId: 2 });
-  });
-
-  it("R2: no dice ningún nombre, aunque su perfil sea otro", () => {
-    assert.deepEqual(decideKnownNumber(2, null, null), { kind: "known", restaurantId: 2 });
-  });
-
-  it("R3: dice ser otro restaurante", () => {
-    assert.deepEqual(decideKnownNumber(2, "Pizza Nona", 0.05), { kind: "confirm", restaurantId: 2 });
-  });
-
-  it("si el modelo falla, gana el número", () => {
-    assert.deepEqual(decideKnownNumber(2, "Pizza Nona", null), { kind: "known", restaurantId: 2 });
   });
 });
 

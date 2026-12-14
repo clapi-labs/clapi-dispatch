@@ -5,8 +5,7 @@
  * y qué se hace con la decisión está en `apps/bot/src/bot/restaurant-identity.ts`.
  *
  * | Número        | Nombre                                 | Decisión     |
- * | Registrado    | Coincide, no viene o solo es el perfil | `known`      |
- * | Registrado    | Dice ser otro                          | `confirm`    |
+ * | Registrado    | Cualquiera                             | `known`      |
  * | No registrado | Uno claro, sin número                  | `link`       |
  * | No registrado | Uno claro, con otro número             | `other-number` |
  * | No registrado | Varios parecidos, ninguno o no viene   | `new`        |
@@ -31,7 +30,6 @@ export type NameScores = Map<number, number>;
 
 export type RestaurantIdentity =
   | { kind: "known"; restaurantId: number }
-  | { kind: "confirm"; restaurantId: number }
   | { kind: "link"; restaurantId: number }
   | { kind: "other-number"; restaurantId: number }
   | { kind: "new" };
@@ -104,16 +102,6 @@ export function parseNameScores(raw: unknown, validIds: number[]): NameScores {
     scores.set(id, Math.max(score, scores.get(id) ?? 0));
   }
   return scores;
-}
-
-/**
- * Un número registrado ya dice quién es. Solo lo que el restaurante dice en el
- * mensaje se revisa: el perfil de WhatsApp suele ser personal y no cuenta como
- * conflicto. `ownScore` null = no se pudo comparar: gana el número.
- */
-export function decideKnownNumber(restaurantId: number, saidName: string | null, ownScore: number | null): RestaurantIdentity {
-  if (!saidName || ownScore === null || ownScore >= NAME_MATCH_THRESHOLD) return { kind: "known", restaurantId };
-  return { kind: "confirm", restaurantId };
 }
 
 /** Un número sin registrar: lo reconoce solo un nombre claro y sin rival. */
