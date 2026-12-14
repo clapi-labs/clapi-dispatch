@@ -381,7 +381,7 @@ Ya no hay espera automática: el sistema no da el pedido por no entregado al pas
 ## Cuando la central interviene
 
 - Un pedido pendiente se puede asignar a mano, con la lista de motos ordenada por cuántos pedidos llevan y a qué distancia están.
-- Un pedido sin recoger se puede pasar a otra moto o dejar que se asigne solo. La moto anterior recibe un aviso.
+- Un pedido se puede pasar a otra moto o dejar que se asigne solo **siempre, mientras no esté entregado**, esté recogido o no (14/12: sin botón «Recogí», el GPS marca la recogida solo y antes eso trababa la reasignación). La moto anterior recibe un aviso; si ya lo llevaba recogido, el aviso le dice que espere la indicación de la central.
 - Si se desconecta una moto desde Flota, lo que no ha recogido se asigna de nuevo y termina lo que ya lleva.
 - Un encargo lo asigna siempre la central, y se puede pasar a otra moto mientras no se haya entregado (ver «Encargos»).
 

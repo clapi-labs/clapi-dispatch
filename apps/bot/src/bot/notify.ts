@@ -701,14 +701,18 @@ export async function notifyCustomerComing(tripId: number): Promise<{ courierNam
 }
 
 /** Le quitaron el pedido para dárselo a otra moto. */
-export async function notifyUnassigned(tripId: number, courierId: number) {
+export async function notifyUnassigned(tripId: number, courierId: number, { pickedUp = false }: { pickedUp?: boolean } = {}) {
   const [[courier], [trip]] = await Promise.all([
     db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1),
     db.select().from(schema.trips).where(eq(schema.trips.id, tripId)).limit(1),
   ]);
   if (!courier || !trip) return;
   if (!(await courierWasTold(tripId, courier.phone))) return;
-  await courierSay(courier.id, courier.phone, `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo 🙏`, {
+  // Ya lo llevaba recogido: la central lo pasó a otra moto y le dice qué hacer con él.
+  const text = pickedUp
+    ? `📢 El pedido ${trip.code} ya no está a tu nombre: la central lo pasó a otra moto. Si ya lo tienes contigo, espera la indicación de la central 🙏`
+    : `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo 🙏`;
+  await courierSay(courier.id, courier.phone, text, {
     replyTo: await lastBotMessageAbout(tripId, courier.phone),
     tripId,
   });
