@@ -1,6 +1,7 @@
 import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPositions, refreshUsageDaily, runDemand, releaseIdleControls, runPushAlerts, runRetention, simulatorEnabled } from "@dispatch/shared/db";
 
 import { handleClosing } from "@/bot/closing";
+import { runCourierDayReports } from "@/bot/courier-day-report";
 import { disconnectOwingCouriers, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
@@ -197,6 +198,13 @@ export async function POST(request: Request) {
     alerted = (await runPushAlerts()).length;
   } catch (error) {
     console.error("[tick] no se pudieron mandar las alertas al celular:", error);
+  }
+
+  // Reporte del día a los domiciliarios, si está prendido el envío solo (Finanzas).
+  try {
+    await runCourierDayReports();
+  } catch (error) {
+    console.error("[tick] no se pudo enviar el reporte del día a los domiciliarios:", error);
   }
 
   // La vuelta terminó: `/api/health` usa esta hora para saber si la

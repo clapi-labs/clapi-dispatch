@@ -32,3 +32,4 @@ export * from "./courier-onboarding";
 export * from "./weekly-dues";
 export * from "./finance";
 export * from "./addresses";
+export * from "./courier-day-report";

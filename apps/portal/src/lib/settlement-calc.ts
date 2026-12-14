@@ -1,8 +1,10 @@
 import type { Settlement, SettlementDay, SettlementRow } from "@/lib/types";
 import { bogotaDate, weekRange } from "@/lib/week";
 
-/** La parte de la agencia sobre lo que generan los domicilios. */
-export const AGENCY_RATE = 0.1;
+import { AGENCY_RATE } from "@dispatch/shared/domain/courier-day-report";
+
+/** La parte de la agencia sobre lo que generan los domicilios (la misma del reporte a los domiciliarios). */
+export { AGENCY_RATE };
 
 /** Un viaje entregado, lo mínimo para el cierre. */
 export type DeliveredRow = {

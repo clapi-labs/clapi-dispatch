@@ -20,6 +20,7 @@
     "./domain/errand": "./src/domain/errand.ts",
     "./domain/trip-cancel": "./src/domain/trip-cancel.ts",
     "./domain/week": "./src/domain/week.ts",
+    "./domain/courier-day-report": "./src/domain/courier-day-report.ts",
     "./domain/weekly-dues": "./src/domain/weekly-dues.ts",
     "./auth/password": "./src/auth/password.ts",
     "./media": "./src/media/index.ts"

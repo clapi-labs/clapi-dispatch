@@ -1,3 +1,6 @@
+import { parseYmd } from "@dispatch/shared/domain/week";
+
+import { sendCourierDayReports } from "@/bot/courier-day-report";
 import { notifyAssigned, notifyCancelled, notifyCourierGpsConfig, notifyCourierRemoved, notifyDebtNudge, notifyDelivered, notifyDuesCleared, notifyErrandCreated, notifyUnassigned } from "@/bot/notify";
 
 import { isInternal } from "../auth";
@@ -32,6 +35,7 @@ export async function POST(request: Request) {
     gpsUrl,
     removedCourier,
     duesCleared,
+    courierDayReport,
   } = (await request.json()) as {
     assigned?: number[];
     delivered?: number[];
@@ -43,6 +47,7 @@ export async function POST(request: Request) {
     gpsUrl?: string;
     removedCourier?: number;
     duesCleared?: number;
+    courierDayReport?: string;
   };
 
   if (typeof debtNudge === "number") {
@@ -60,6 +65,11 @@ export async function POST(request: Request) {
   if (typeof removedCourier === "number") {
     await notifyCourierRemoved(removedCourier);
     return Response.json({ ok: true });
+  }
+
+  // «Enviar reporte» en Finanzas: el de esa jornada a cada moto que trabajó.
+  if (typeof courierDayReport === "string" && parseYmd(courierDayReport)) {
+    return Response.json({ ok: true, ...(await sendCourierDayReports(courierDayReport)) });
   }
 
   if (typeof duesCleared === "number") {
