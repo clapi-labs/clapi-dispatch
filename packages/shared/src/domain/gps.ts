@@ -12,16 +12,22 @@
 
 export const NO_SIGNAL_MS = 30_000;
 
-/** Con la moto quieta (`locationMoving === false`), margen para el stationary
- *  heartbeat de Traccar Client (60 s nominales, ~105 s reales en Android) antes
- *  de darla por «sin señal» cuando se apagan los datos o se cierra la app. */
-export const STILL_NO_SIGNAL_MS = 3 * 60_000;
+/** Con la moto quieta (`locationMoving === false`), cuánto sigue valiendo su
+ *  última posición. Una moto parada (esperando en un restaurante o en una
+ *  portería) puede pasar muchos minutos sin reportar aunque el celular esté bien
+ *  (Android duerme a Traccar Client): su posición no cambió, así que no es un GPS
+ *  perdido y no se la excluye de los pedidos ni se la regaña por eso. */
+export const STILL_NO_SIGNAL_MS = 30 * 60_000;
 
 /** Conectada y sin reporte desde hace esto: el bot le avisa a la moto que
  *  revise Traccar y, si lleva un pedido, suena en el celular de la central
  *  (#36: a Alejandra se le apagó el GPS con un pedido y nadie le dijo). Más
  *  que `STILL_NO_SIGNAL_MS`, para no avisar por un heartbeat que se atrasó. */
 export const GPS_LOST_NOTICE_MS = 5 * 60_000;
+
+/** Cuánto sin reportar antes de avisar: una moto que reportó estar quieta tiene
+ *  `STILL_NO_SIGNAL_MS`; en movimiento (o sin el dato), `GPS_LOST_NOTICE_MS`. */
+export const lostNoticeAfterMs = (moving: boolean | null | undefined) => (moving === false ? STILL_NO_SIGNAL_MS : GPS_LOST_NOTICE_MS);
 
 /** No se guarda el recorrido: una posición se borra a las 24 horas. */
 export const POSITION_RETENTION_MS = 24 * 60 * 60_000;

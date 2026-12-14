@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
@@ -24,7 +24,7 @@ import {
   type PushMessage,
   type TripBlockage,
 } from "../domain/alerts";
-import { GPS_LOST_NOTICE_MS } from "../domain/gps";
+import { GPS_LOST_NOTICE_MS, STILL_NO_SIGNAL_MS, lostNoticeAfterMs } from "../domain/gps";
 import { phaseAlertAt, pickupLateAt, tripPhase } from "../domain/phase";
 import { datafonoLateAt, matchRestaurant, type ReturnDebtReason } from "../domain/return-debts";
 import { formatClock, isOpen, lastOpening } from "../domain/service-hours";
@@ -369,7 +369,7 @@ const courierGpsLost: AlertSource<{ id: number; name: string; codes: string[]; s
   current: async () => {
     const rows = await lostGpsCouriers();
     const carrying = rows.filter((r) => r.codes.length > 0);
-    return carrying.map((r) => ({ id: r.id, name: r.name, codes: r.codes, since: caliClock(r.lastReport), at: new Date(r.lastReport.getTime() + GPS_LOST_NOTICE_MS) }));
+    return carrying.map((r) => ({ id: r.id, name: r.name, codes: r.codes, since: caliClock(r.lastReport), at: new Date(r.lastReport.getTime() + lostNoticeAfterMs(r.moving)) }));
   },
   ref: (c) => c.id,
   at: (c) => c.at,
@@ -386,13 +386,14 @@ export function caliClock(date: Date): string {
  * `GPS_LOST_NOTICE_MS` sin reportar, con los pedidos que llevan. Las que nunca
  * configuraron Traccar no entran: eso es otro problema y lo ve Flota.
  */
-export async function lostGpsCouriers(now = new Date()): Promise<{ id: number; name: string; phone: string; lastReport: Date; codes: string[] }[]> {
+export async function lostGpsCouriers(now = new Date()): Promise<{ id: number; name: string; phone: string; lastReport: Date; moving: boolean | null; codes: string[] }[]> {
   const rows = await db
     .select({
       id: couriers.id,
       name: couriers.name,
       phone: couriers.phone,
       lastReport: couriers.locationUpdatedAt,
+      moving: couriers.locationMoving,
       // Con la tabla escrita a mano: en la lista del SELECT Drizzle deja las
       // columnas sin tabla, y aquí "id" sería ambiguo.
       codes: sql<string[]>`coalesce((select array_agg(t.code order by a.assigned_at) from assignments a join trips t on t.id = a.trip_id
@@ -405,7 +406,11 @@ export async function lostGpsCouriers(now = new Date()): Promise<{ id: number; n
         eq(couriers.simulated, false),
         inArray(couriers.status, ["available", "busy"]),
         sql`${couriers.lat} is not null`,
-        lt(couriers.locationUpdatedAt, new Date(now.getTime() - GPS_LOST_NOTICE_MS)),
+        // Una moto que reportó estar quieta no perdió el GPS por callar unos minutos.
+        or(
+          lt(couriers.locationUpdatedAt, new Date(now.getTime() - STILL_NO_SIGNAL_MS)),
+          and(lt(couriers.locationUpdatedAt, new Date(now.getTime() - GPS_LOST_NOTICE_MS)), sql`${couriers.locationMoving} is not false`),
+        ),
       ),
     );
   return rows.flatMap((r) => (r.lastReport ? [{ ...r, lastReport: r.lastReport }] : []));
