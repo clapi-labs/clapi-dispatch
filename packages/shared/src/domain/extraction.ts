@@ -374,7 +374,7 @@ const MULTI_UNIT_WORDS =
  *  «es una clínica»: el restaurante dice que la entrega no es en una unidad, así
  *  que no hay torre ni apto. */
 const NOT_A_UNIT =
-  /\b(?:no\s+(?:es|queda)\s+(?:en\s+)?(?:una?\s+)?(?:unidad|conjunto|edificio|apartamento|apto|torre)|es\s+(?:una\s+)?casa(?!\s*\d)|casa\s+(?:sola|independiente|de\s+familia|propia)|no\s+(?:tiene|hay|lleva)\s+(?:torre|apto|apartamento|unidad)|es\s+(?:una?\s+)?(?:cl[ií]nica|hospital|universidad|colegio|oficina|empresa|local|negocio|bodega))\b|^\s*(?:una\s+)?casa\s*[.!]*\s*$/iu;
+  /\b(?:no\s+(?:es|queda)\s+(?:en\s+)?(?:una?\s+)?(?:unidad|conjunto|edificio|apartamento|apto|torre)|es\s+(?:una\s+)?casa(?!\s*\d+(?!\s*(?:m|min|mins|minutos?)\b))|casa\s+(?:sola|independiente|de\s+familia|propia)|no\s+(?:tiene|hay|lleva)\s+(?:torre|apto|apartamento|unidad)|es\s+(?:una?\s+)?(?:cl[ií]nica|hospital|universidad|colegio|oficina|empresa|local|negocio|bodega))\b|^\s*(?:una\s+)?casa\s*[.!]*\s*$/iu;
 
 export function saysNotAUnit(text: string | null | undefined): boolean {
   return !!text && NOT_A_UNIT.test(text);

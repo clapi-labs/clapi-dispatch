@@ -77,7 +77,7 @@ describe("textos de la cancelación", () => {
 
 describe("looksLikeDropDraft", () => {
   it("desiste de lo que se estaba armando o cotizando", () => {
-    for (const text of ["ya no gracias", "Ya no", "no gracias", "mejor no", "olvídalo", "nono, déjalo así", "cancélalo", "cancela", "ya no lo necesito", "ok ya no va", "bueno no importa", "Olvidar pedido", "olvidar", "olvida el pedido", "Ya no quiero ese pedido"]) {
+    for (const text of ["ya no gracias", "Ya no", "no gracias", "mejor no", "olvídalo", "nono, déjalo así", "cancélalo", "cancela", "ya no lo necesito", "ok ya no va", "bueno no importa", "Olvidar pedido", "olvidar", "olvida el pedido", "Ya no quiero ese pedido", "NO , SEÑOR LO CANCELARON", "CANCELADO", "Este no, pedido cancelado", "ese tampoco", "no ya no"]) {
       assert.equal(looksLikeDropDraft(text), true, text);
     }
   });
@@ -91,6 +91,7 @@ describe("looksLikeDropDraft", () => {
       "no, el teléfono es otro",
       "ya no está en la torre 2 sino en la 3",
       "cancela en efectivo",
+      "este no es el teléfono",
       "",
       null,
     ]) {

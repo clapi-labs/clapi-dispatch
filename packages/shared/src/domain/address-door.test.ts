@@ -272,7 +272,7 @@ describe("torre y apto por el punto (zona de unidades o pedidos anteriores)", ()
   });
 
   it("«es una casa», «no es unidad»: dicen que no es una unidad; «casa 14» o «es en la unidad», no", () => {
-    for (const t of ["es una casa", "no es unidad", "no es en un conjunto", "nono es casa sola", "no tiene torre ni apto", "no es apartamento"]) assert.equal(saysNotAUnit(t), true, t);
+    for (const t of ["es una casa", "no es unidad", "no es en un conjunto", "nono es casa sola", "no tiene torre ni apto", "no es apartamento", "es una casa 5 min"]) assert.equal(saysNotAUnit(t), true, t);
     for (const t of ["casa 14", "es en la unidad Las Palmas", "torre 2 apto 301", "la casa de la esquina", null]) assert.equal(saysNotAUnit(t), false, String(t));
   });
 });

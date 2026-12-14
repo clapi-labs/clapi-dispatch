@@ -87,6 +87,10 @@ const DROP = new RegExp(
  *  «cancela en efectivo» (pagar). */
 const DROP_CANCEL = new RegExp(`${LEAD}(?:cancela(?:lo|la)?|cancelemos|anula(?:lo|la)?)(?:\\s+(?:eso|todo|porfa|por favor|gracias|mejor|la cotizacion|el pedido|ese pedido))*$`);
 
+/** «lo cancelaron», «CANCELADO», «Este no, pedido cancelado», «ese tampoco»
+ *  (13/12: Súper Droguería, Bellamia y Dar Fresas terminaron en la central). */
+const CANCELLED = /(?:^|\s)(?:lo|la|los|las|me lo|me la|nos lo)\s+cancelaron\b|^(?:no\s+)?(?:senor\s+)?(?:pedido\s+)?cancelad[oa]s?$|\bpedido\s+cancelado\b|^(?:no\s+)?(?:este|ese|esta|esa)\s+(?:no|tampoco)(?:\s+(?:va|sale|gracias))?$/;
+
 export function looksLikeDropDraft(raw: string | null | undefined): boolean {
   if (!raw?.trim()) return false;
   const text = norm(raw)
@@ -94,7 +98,7 @@ export function looksLikeDropDraft(raw: string | null | undefined): boolean {
     .replace(/\s+/g, " ")
     .trim();
   if (/\d/.test(text) || text.split(" ").length > 7 || PAYING.test(text)) return false;
-  return DROP.test(text) || DROP_CANCEL.test(text);
+  return DROP.test(text) || DROP_CANCEL.test(text) || CANCELLED.test(text);
 }
 
 /** Lo que se le responde: no se pidió ninguna moto. */
