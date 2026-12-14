@@ -141,7 +141,7 @@ Tipos de parada: `R` recoger, `C` entregar, `W` esperar a un cliente que no cont
 
 ```jsonc
 {
-  "engine_version": "2026.12.5",
+  "engine_version": "2026.12.6",
   "modo": "pico",
   "demanda": "alta",
   "pesos": [0.70, 0.20, 0.10],
@@ -183,7 +183,7 @@ Tres límites, desde la versión `2026.12.1`, para que el score no proponga ruta
 
 | Constante | Valor | Qué evita |
 |---|---|---|
-| `R_MAX_A_BORDO_MIN` | 4 | Devolverse a recoger otro pedido con comida encima si eso le retrasa más de 4 min al cliente que ya va en la maleta. Recién salido del restaurante se devuelve (1 min); a 200 m de entregar, entrega primero (casos 27 y 28). El límite general de `R_MAX_MIN` (10) sigue para los pedidos que aún no recoge |
+| `R_MAX_A_BORDO_MIN` | 4 | Devolverse a recoger otro pedido con comida encima si eso le retrasa más de 4 min al cliente que ya va en la maleta. Recién salido del restaurante se devuelve (1 min); a 200 m de entregar, entrega primero (casos 27 y 28). Desde `2026.12.6` cuenta también lo que el plan recoge **antes** del pedido nuevo y entrega **después**: va en la maleta durante la vuelta aunque al evaluar no esté recogido (caso 33, un caso real del 13/12: subir al norte con la comida del primero encima le costaba 9 min). El límite general de `R_MAX_MIN` (10) sigue para los pedidos que la vuelta no lleva encima |
 | `DESVIO_MAX_MIN` | 7 | Una moto ocupada que se desviaría más de 7 min queda fuera si hay otra libre o con menos desvío (`motivo: desvio`). Si todas se desvían más, se queda la mejor (caso 29) |
 | `ESPERA_COMIDA_MAX_MIN` | 5 | Una moto que haría esperar la comida más de 5 min por encima de la que llega primero queda fuera (`motivo: comida_espera`). En demanda baja la equidad pesa 60 % y una moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado (caso 30) |
 

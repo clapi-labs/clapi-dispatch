@@ -117,6 +117,19 @@ export async function saveCourierRoute(courierId: number, stops: RouteStop[]) {
 }
 
 /**
+ * Borra la evaluación del engine de un viaje y la deja en el historial
+ * (`engine_evaluation_history`), para poder revisar después qué había decidido.
+ */
+async function archiveEvaluation(tripId: number, because: "devuelto" | "cancelado") {
+  await db.execute(sql`
+    with gone as (delete from ${engineEvaluations} where ${engineEvaluations.tripId} = ${tripId} returning *)
+    insert into engine_evaluation_history
+      (trip_id, status, reason, courier_id, engine_version, request, response, mode, demand, created_at, updated_at, decided_at, archived_because)
+    select trip_id, status, reason, courier_id, engine_version, request, response, mode, demand, created_at, updated_at, decided_at, ${because}
+    from gone`);
+}
+
+/**
  * Le quita el viaje a la moto para que se asigne de nuevo, solo si todavía no
  * lo recogió: con el pedido en la mano, eso lo decide una persona. Devuelve la
  * moto que lo tenía, para avisarle; `null` si ya no se podía.
@@ -129,8 +142,8 @@ export async function returnTripToDispatch(tripId: number): Promise<{ courierId:
   if (!removed) return null;
 
   await db.update(trips).set({ status: "pending", updatedAt: new Date() }).where(and(eq(trips.id, tripId), eq(trips.status, "en_route")));
-  // Lo que había decidido el engine ya no vale: que evalúe de nuevo.
-  await db.delete(engineEvaluations).where(eq(engineEvaluations.tripId, tripId));
+  // Lo que había decidido el engine ya no vale: que evalúe de nuevo. Queda en el historial.
+  await archiveEvaluation(tripId, "devuelto");
 
   if (removed.courierId) {
     await db
@@ -232,7 +245,7 @@ export async function cancelTrip(
     });
   if (!trip) return null;
 
-  await db.delete(engineEvaluations).where(eq(engineEvaluations.tripId, tripId));
+  await archiveEvaluation(tripId, "cancelado");
   const courierId = assignment?.courierId ?? null;
   const pickedUp = !!assignment?.pickedUpAt;
   if (assignment) {
