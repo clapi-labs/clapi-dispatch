@@ -145,6 +145,8 @@ export function readyFromCaption(text: string): number | undefined {
 /** Desiste sin tener nada armado: no hay nada que borrar. */
 const NOTHING_TO_DROP_TEXT = "Listo 👍 Cuando necesites un domi, aquí estoy.";
 
+/** «No aplica»: la salida que el bot mismo ofrece, vale siempre que se pidan la torre y el apto. */
+const NOT_APPLICABLE = /^\s*no\s+aplica\b/i;
 /** «No hay», «no tiene», «no aplica»: a la pregunta por la torre y el apto. */
 const BARE_NO = /^\s*(?:no\s+(?:hay|tiene|aplica|lleva)|ninguno|ninguna)\s*[.!]*\s*$/i;
 /** Solo la puerta: «1-202», «T1-202», «3-1106», «C202», «Portería 3». */
@@ -176,6 +178,8 @@ const MAPS_LINK_ADDRESS = "Ubicación de Google Maps";
 export const CONFIRM_BUTTON_ID = "confirmar";
 export const IDENTITY_YES_BUTTON_ID = "identidad_si";
 export const IDENTITY_NO_BUTTON_ID = "identidad_no";
+/** «No aplica» a la pregunta por la torre y el apartamento: no es un conjunto. */
+export const NOT_A_UNIT_BUTTON_ID = "no_es_unidad";
 /** «La 1» o «La 2» del ticket con dos direcciones: `direccion:<entrega>:<1|2>`. */
 export const ALT_ADDRESS_PREFIX = "direccion:";
 
@@ -484,11 +488,15 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
   return [head, origin ? `• ${origin}` : null, ...lines].filter(Boolean).join("\n");
 }
 
-/** Si la torre y el apto se piden por el punto (no porque el mensaje nombre un
- *  conjunto), cómo salir si es una casa. */
+/** Se piden la torre y el apto: por qué, y cómo salir si no es un conjunto
+ *  (13/12: «casa 13», «es una casa» no salían y la central creaba el pedido a mano). */
 function unitHint(quoted: DeliveryDraft[], config: BotConfig): string | null {
-  const byPoint = quoted.some((d) => d.pideUnidad && !d.esConjunto && missingFields(d, config.requiredFields).includes("detalleDireccion"));
-  return byPoint ? "🏢 Esa dirección es de unidades. Si es una casa, dímelo." : null;
+  const pending = quoted.filter((d) => missingFields(d, config.requiredFields).includes("detalleDireccion"));
+  if (!pending.length) return null;
+  const named = pending.every((d) => d.esConjunto);
+  return named
+    ? "🏢 Para un conjunto o edificio necesito la torre y el apartamento (o el número de casa) para pedir la moto. Si no aplica, toca *No aplica* y sigo con el pedido."
+    : "🏢 Esa dirección parece de un conjunto o edificio. Si lo es, necesito la torre y el apartamento (o el número de casa) para pedir la moto. Si no es un conjunto, toca *No aplica* y sigo con el pedido.";
 }
 
 /** El pedido completo tal como se le mostró para confirmar: si cambia algo,
@@ -572,7 +580,11 @@ export function quoteMessage(
       : draft.soloPrecio
         ? `Hasta ${deliveryLabel(quoted[0])} el domicilio vale ${cop(total)} 🛵`
         : `Serían ${cop(total)} hasta ${deliveryLabel(quoted[0])} 🛵`;
-    return { text: join([opts.intro, read, opts.withPrice === false ? null : price, request, unitHint(quoted, opts.config), opts.coverageNote]) };
+    const hint = unitHint(quoted, opts.config);
+    return {
+      text: join([opts.intro, read, opts.withPrice === false ? null : price, request, hint, opts.coverageNote]),
+      ...(hint ? { buttons: [{ id: NOT_A_UNIT_BUTTON_ID, title: "No aplica" }] } : {}),
+    };
   }
 
   const price = several ? `Serían ${quoted.length} domicilios 🛵\n${list}\nTotal: ${cop(total)}` : `Serían ${cop(total)} 🛵`;
@@ -750,6 +762,8 @@ async function respond(ctx: Context) {
   let intent: "cotizar" | "pedir" | null = null;
   /** Direcciones que la central no encontró y se dejaron por fuera al llegar otro pedido. */
   let leftOut: string[] = [];
+  /** Lo que se había mandado sin los datos del cliente y se soltó al llegar otra dirección. */
+  let quotedOnly: string[] = [];
 
   // Lo que trae el turno: el texto (con sus fotos), los pines y los botones
   // que mandó seguido (`bot/turns.ts`). Un mensaje suelto es un turno de uno.
@@ -862,6 +876,11 @@ async function respond(ctx: Context) {
   const written = waiting !== -1 && !imageIds.length ? pickAlternative(text, draft.entregas[waiting]) : null;
   const altPick = buttons.find((id) => id.startsWith(ALT_ADDRESS_PREFIX)) ?? (written ? `${ALT_ADDRESS_PREFIX}${waiting}:${written}` : undefined);
   if (altPick) chooseAddress(draft, altPick);
+  // Tocó «No aplica»: ninguna de las que esperaban la torre y el apto es un conjunto.
+  const pressedNotAUnit = buttons.includes(NOT_A_UNIT_BUTTON_ID);
+  if (pressedNotAUnit) {
+    for (const d of draft.entregas.filter((e) => missingFields(e, []).includes("detalleDireccion"))) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
+  }
 
   if (!reads && !pins.length) {
     // Confirmar pasada la hora límite: el pedido ya no se recibe (y el tick
@@ -876,7 +895,7 @@ async function respond(ctx: Context) {
       return;
     }
     if (pressedConfirm && draft.entregas.some((d) => d.cotizacion)) confirms = true;
-    else if (!(answersIdentity && buttons.includes(IDENTITY_YES_BUTTON_ID)) && !altPick) {
+    else if (!(answersIdentity && buttons.includes(IDENTITY_YES_BUTTON_ID)) && !altPick && !pressedNotAUnit) {
       if (pressedConfirm) await say(conversation.id, message.phone, "No tengo un pedido por confirmar 🤔 Envíame la dirección de entrega para cotizarte.");
       return;
     }
@@ -893,13 +912,17 @@ async function respond(ctx: Context) {
     // cotizando. No hay viaje que cancelar: se borra y se le confirma, sin
     // pasar por el modelo. Si cita un pedido ya creado, es cancelar ese (abajo).
     if (!imageIds.length && !message.replyTo && before.entregas.length > 0 && looksLikeDropDraft(text)) {
-      // Con varias entregas, «Ya no lo quiero» es la última que cotizó, no las
-      // demás (Delicias, 12/12: borró dos pedidos por descartar un precio).
+      // Con varias entregas, «Ya no lo quiero» es lo que solo se cotizó (sin el
+      // teléfono del cliente); si todas tienen datos, la última. No las demás
+      // (Delicias, 12/12: borró dos pedidos por descartar un precio; 13/12:
+      // quitó el pedido de la foto y dejó la cotización).
       if (before.entregas.length > 1 && !DROPS_EVERYTHING.test(text)) {
-        const gone = before.entregas[before.entregas.length - 1];
-        const rest = removeDeliveries(draft, [before.entregas.length]).draft;
+        const quotes = before.entregas.flatMap((d, i) => (d.telefonoCliente ? [] : [i + 1]));
+        const drop = quotes.length && quotes.length < before.entregas.length ? quotes : [before.entregas.length];
+        const gone = drop.map((n) => deliveryLabel(before.entregas[n - 1]));
+        const rest = removeDeliveries(draft, drop).draft;
         await save(ctx, { ...rest, etapa: "recibiendo", resumenMostrado: null, tiempoMostrado: null, soloPrecio: false });
-        await say(conversation.id, message.phone, `Listo, quité el domicilio a ${deliveryLabel(gone)} 👍 Sigo con ${listEs(rest.entregas.map(deliveryLabel))}.`);
+        await say(conversation.id, message.phone, `Listo, quité el domicilio a ${listEs(gone)} 👍 Sigo con ${listEs(rest.entregas.map(deliveryLabel))}.`);
         return;
       }
       await save(ctx, null);
@@ -1123,17 +1146,34 @@ async function respond(ctx: Context) {
     // la cotización se quedaba pegada al pedido nuevo («Serían 2 domicilios»,
     // Succulentas y Delicias, 10/12). Si trae otra dirección y a la cotizada no
     // le agrega nada, es otro pedido.
+    // Cotizar solo cotiza (13/12): una dirección que llegó sin el teléfono del
+    // cliente tampoco es un pedido todavía. Si después llega otra dirección, esa
+    // cotización se suelta en vez de juntarse («Serían 2 domicilios» a
+    // Salchipaisa, Salsa y Ají, Delicias y Bellamia). Solo se juntan las que
+    // llegan con sus datos (Benditarepa: dos pedidos completos seguidos).
     let fields = extraction.fields;
-    if (before.soloPrecio || priceOnly) {
-      const quotedAddress = (e: Interpretation["entregas"][number]) => before.entregas.some((k) => !!k.direccionEntrega && !!e.direccionEntrega && normalizeName(k.direccionEntrega) === normalizeName(e.direccionEntrega));
+    // «y otro a…», «también», «los dos», «y este»: sí quiere sumar otro domicilio.
+    const addsAnother = /\b(?:y\s+otr[oa]|otr[oa]\s+(?:domi|domicilio|pedido|servicio|moto|direcci[oó]n)|tambi[eé]n|son\s+dos|los\s+dos|las\s+dos|ambos|y\s+(?:este|ese|esta|esa))\b/i.test(text);
+    const onlyQuoted = before.entregas.length > 0 && before.entregas.every((d) => !d.telefonoCliente) && !addsAnother;
+    if (before.soloPrecio || priceOnly || onlyQuoted) {
+      // La misma dirección escrita de otra forma («Cra 97 #59-175 Magenta A» y
+      // «Cra 97 # 59-175») tiene las mismas cifras: no es otra.
+      const digits = (a: string) => (a.match(/\d+/g) ?? []).join("-");
+      const sameAddress = (a: string, b: string) => normalizeName(a) === normalizeName(b) || ((a.match(/\d+/g)?.length ?? 0) >= 2 && digits(a) === digits(b));
+      const quotedAddress = (e: Interpretation["entregas"][number]) => before.entregas.some((k) => !!k.direccionEntrega && !!e.direccionEntrega && sameAddress(k.direccionEntrega, e.direccionEntrega));
       const fresh = fields.entregas.filter((e) => e.direccionEntrega && !quotedAddress(e));
-      const addsToQuoted = fields.entregas.some((e) => quotedAddress(e) && (e.nombreCliente || e.telefonoCliente || e.listoEnMinutos != null));
-      if (fresh.length && (!extraction.confirms || !addsToQuoted)) {
+      // El tiempo solo («Listo» con la foto de otro pedido) no completa la cotizada:
+      // el modelo se lo pega y la cotización quedaba junto al pedido (Delicias, 13/12).
+      const addsToQuoted = fields.entregas.some((e) => quotedAddress(e) && (e.nombreCliente || e.telefonoCliente));
+      if (fresh.length && !addsToQuoted) {
         // Lo nuevo todavía no se le ha mostrado: no hay qué confirmar.
         extraction.confirms = false;
+        // Lo que se mandó como pedido (no como pregunta de precio) se le dice
+        // que quedó solo cotizado, para que no crea que va (Rock&Bacoa, 13/12).
+        if (!before.soloPrecio) quotedOnly = before.entregas.filter((d) => d.direccionEntrega).map(deliveryLabel);
         // La cotización anterior no terminó en pedido: lo que costó no es de esta.
         const again = before.entregas.length > 0;
-        draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, ...(again ? { claveMedicion: newOrderKey() } : {}) };
+        draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, resumenMostrado: null, tiempoMostrado: null, ...(again ? { claveMedicion: newOrderKey() } : {}) };
         fields = { ...fields, entregas: fresh, quitar: [] };
       }
     }
@@ -1183,10 +1223,12 @@ async function respond(ctx: Context) {
     // del 2/12: el bot insistía y terminó pasando el chat a un asesor).
     const doorPending = draft.entregas.filter((e) => missingFields(e, []).includes("detalleDireccion"));
     const onlyDoorLeft = doorPending.length === 1 && missingFields(doorPending[0], config.requiredFields).length === 1;
-    if (saysNotAUnit(text) || (onlyDoorLeft && BARE_NO.test(text))) {
+    // «: casa 13» (13/12): sin la puntuación de adelante.
+    const doorText = text.trim().replace(/^[:;,.\-–]+\s*/, "");
+    if (saysNotAUnit(text) || (doorPending.length && NOT_APPLICABLE.test(doorText)) || (onlyDoorLeft && BARE_NO.test(text))) {
       for (const d of doorPending) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
-    } else if (doorPending.length === 1 && images.length <= 1 && (DOOR_ANSWER.test(text) || DOOR_WORDS.test(text) || (onlyDoorLeft && DOOR_NUMBER.test(text)))) {
-      doorPending[0].detalleDireccion = text.trim().replace(/^en\s+/i, "").replace(/^./, (c) => c.toUpperCase());
+    } else if (doorPending.length === 1 && images.length <= 1 && (DOOR_ANSWER.test(doorText) || DOOR_WORDS.test(doorText) || (onlyDoorLeft && DOOR_NUMBER.test(doorText)))) {
+      doorPending[0].detalleDireccion = doorText.replace(/^en\s+/i, "").replace(/^./, (c) => c.toUpperCase());
     }
     // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
     // una foto por pedido, la suya; si no, el mensaje del turno con los datos.
@@ -1386,6 +1428,9 @@ async function respond(ctx: Context) {
   // si la dirección es válida y cuánto vale.
   if (leftOut.length) {
     await say(conversation.id, message.phone, `Dejo por fuera ${leftOut.map((a) => `«${a}»`).join(" y ")}: la central no la encontró. Si sí va, mándame la dirección corregida o la ubicación 🙏`);
+  }
+  if (quotedOnly.length) {
+    await say(conversation.id, message.phone, `${listEs(quotedOnly)} quedó solo cotizado. Si también va, mándamelo completo 🙏`);
   }
   // La central la marcó inválida en «Direcciones»: es como si ya hubiera dicho que no la encuentra.
   for (const d of deliveries) {
