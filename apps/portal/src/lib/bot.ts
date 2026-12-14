@@ -30,7 +30,7 @@ export async function callBot(path: string, body: unknown): Promise<{ ok: boolea
 }
 
 /** Como `callBot`, pero devuelve lo que responde el bot (para consultas). */
-export async function askBot<T>(path: string, body: unknown): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
+export async function askBot<T>(path: string, body: unknown, { timeoutMs = 10_000 } = {}): Promise<{ ok: true; data: T } | { ok: false; reason: string }> {
   const url = process.env.BOT_URL;
   const secret = process.env.INTERNAL_SECRET;
   if (!url || !secret) return { ok: false, reason: "no_bot" };
@@ -41,7 +41,7 @@ export async function askBot<T>(path: string, body: unknown): Promise<{ ok: true
       method: "POST",
       headers: { "Content-Type": "application/json", "x-internal-secret": secret },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, reason: res.status === 401 ? "bad_secret" : `http_${res.status}` };
     return { ok: true, data: (await res.json()) as T };
