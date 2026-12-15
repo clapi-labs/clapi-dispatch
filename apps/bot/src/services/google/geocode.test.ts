@@ -671,3 +671,65 @@ describe("interpretGeocode: otra placa de la escrita (Calle 46 # 120-36, 10/12)"
     assert.equal(outcome.kind === "found" && outcome.otherPlate, undefined);
   });
 });
+
+describe("la placa del resultado tiene que ser la escrita", () => {
+  const otraCuadra = {
+    status: "OK",
+    results: [
+      {
+        formatted_address: "Cra. 50 # 18 - 28, Barrio Uno, Cali, Valle del Cauca, Colombia",
+        geometry: { location: { lat: 3.4, lng: -76.5 }, location_type: "ROOFTOP" },
+        address_components: [
+          { long_name: "18 - 28", types: ["street_number"] },
+          { long_name: "Carrera 50", short_name: "Cra. 50", types: ["route"] },
+          { long_name: "Barrio Uno", types: ["neighborhood"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  };
+  const lamisma = {
+    status: "OK",
+    results: [
+      {
+        formatted_address: "Cra. 50 #28, Comuna 99, Cali, Valle del Cauca, Colombia",
+        geometry: { location: { lat: 3.4, lng: -76.49 }, location_type: "ROOFTOP" },
+        address_components: [
+          { long_name: "28", types: ["street_number"] },
+          { long_name: "Carrera 50", short_name: "Cra. 50", types: ["route"] },
+          { long_name: "Barrio Dos", types: ["neighborhood"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  };
+
+  it("«Cra 50 # 28-47» no se da por ubicada en «Cra 50 # 18-28», aunque Google la marque exacta", () => {
+    assert.deepEqual(interpretGeocode(otraCuadra, "Cra 50 # 28-47, Ciudadela Ejemplo"), { kind: "not_found" });
+  });
+
+  it("la misma cuadra con otro número de puerta sí vale, y «#6934» pegado también", () => {
+    assert.equal(interpretGeocode(lamisma, "Cra 50 # 28-47").kind, "found");
+    const pegada = { ...lamisma, results: [{ ...lamisma.results[0], formatted_address: "Cra. 50 #2847, Cali", address_components: [{ long_name: "2847", types: ["street_number"] }, ...lamisma.results[0].address_components.slice(1)] }] };
+    assert.equal(interpretGeocode(pegada, "Cra 50 # 28-47").kind, "found");
+  });
+
+  it("con el barrio pegado Google mueve la placa: se reintenta solo con la vía y la placa", async () => {
+    const asked: string[] = [];
+    const resolution = await resolveGeocode(
+      "Cra 50 # 28-47, Ciudadela Ejemplo",
+      async (address) => {
+        asked.push(address);
+        return { kind: "response", data: address.includes("Ejemplo") ? otraCuadra : lamisma };
+      },
+      { places: async () => ({ kind: "disabled" }) },
+    );
+    assert.deepEqual(asked, ["Cra 50 # 28-47, Ciudadela Ejemplo", "Cra 50 # 28-47"]);
+    assert.deepEqual(resolution.outcome.kind === "found" && resolution.outcome.location, { lat: 3.4, lng: -76.49 });
+  });
+
+  it("si sin el barrio sigue siendo otra placa, no se ubica", async () => {
+    const resolution = await resolveGeocode("Cra 50 # 28-47, Ciudadela Ejemplo", async () => ({ kind: "response", data: otraCuadra }), { places: async () => ({ kind: "disabled" }) });
+    assert.deepEqual(resolution.outcome, { kind: "not_found" });
+  });
+});
