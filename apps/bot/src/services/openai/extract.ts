@@ -42,6 +42,8 @@ export type ExtractionOutcome = {
   intent: "cotizar" | "pedir" | null;
   confirms: boolean;
   confused: boolean;
+  /** Alguna entrega es para otro día («para mañana»): no se despacha hoy. */
+  otherDay?: boolean;
   failed: boolean;
 };
 
@@ -215,7 +217,7 @@ export async function interpretMessage(
 
     // «Tarjeta» o «datáfono» es pagar con datáfono al recibir, no «ya pagado».
     const entregas = fixPaymentMethod<Interpretation["entregas"][number]>(
-      Array.isArray(raw.entregas) ? raw.entregas.filter((e: unknown): e is Record<string, unknown> => !!e && typeof e === "object").map(parseDelivery) : [],
+      Array.isArray(raw.entregas) ? raw.entregas.filter((e: unknown): e is Record<string, unknown> => !!e && typeof e === "object").map((e: Record<string, unknown>) => parseDelivery(e)) : [],
       messageText,
     );
 
@@ -250,6 +252,7 @@ export async function interpretMessage(
       intent: raw.intencion === "cotizar" || raw.intencion === "pedir" ? raw.intencion : rescue.rescued ? "cotizar" : null,
       confirms: raw.confirma === true,
       confused: rescue.confused && !claim,
+      otherDay: Array.isArray(raw.entregas) && raw.entregas.some((e: unknown) => !!e && typeof e === "object" && (e as Record<string, unknown>).otroDia === true),
       failed: false,
     };
   } catch (error) {

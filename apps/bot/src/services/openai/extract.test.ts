@@ -161,6 +161,38 @@ describe("interpretMessage: el modelo marca confuso o no devuelve la dirección"
     assert.match(system, /que cuesta hasta la unidad de reserva campestre/);
   });
 
+  it("una hora se cuenta desde la hora de ahora, no desde las 7 pm (15/12: «A las 2.40 p.» a la 1:57 salía «ya está lista»)", async () => {
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-15T18:57:00Z") });
+    try {
+      modelSays({ entregas: [{ direccionEntrega: "Calle 5 # 10-20", listoEnMinutos: null, listoALas: "14:40" }] });
+      assert.equal((await interpretMessage("A las 2.40 p.", emptyDraft())).fields.entregas[0].listoEnMinutos, 43);
+      modelSays({ entregas: [{ direccionEntrega: "Calle 5 # 10-20", listoEnMinutos: null, listoALas: "18:00" }] });
+      assert.equal((await interpretMessage("para las 6 pm", emptyDraft())).fields.entregas[0].listoEnMinutos, 243);
+      // La segunda entrega del mismo mensaje también.
+      modelSays({ entregas: [{ direccionEntrega: "Calle 5 # 10-20", listoALas: "14:40" }, { direccionEntrega: "Calle 6 # 10-20", listoALas: "15:00" }] });
+      assert.deepEqual((await interpretMessage("a las 2:40 y a las 3", emptyDraft())).fields.entregas.map((e) => e.listoEnMinutos), [43, 63]);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("de noche también: «a las 9» a las 8:30 pm son 30 min", async () => {
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T01:30:00Z") });
+    try {
+      modelSays({ entregas: [{ direccionEntrega: "Calle 5 # 10-20", listoALas: "21:00" }] });
+      assert.equal((await interpretMessage("a las 9", emptyDraft())).fields.entregas[0].listoEnMinutos, 30);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it("un pedido para otro día queda marcado, sin tiempo de hoy", async () => {
+    modelSays({ entregas: [{ direccionEntrega: "Calle 9 # 40-10", listoALas: "16:40", otroDia: true }] });
+    const out = await interpretMessage("Para mañana a las 4:40 pm", emptyDraft());
+    assert.equal(out.otherDay, true);
+    assert.equal(out.fields.entregas[0].listoEnMinutos, null);
+  });
+
   it("si OpenAI falla, no se confunde con un mensaje confuso", async () => {
     globalThis.fetch = (async () => new Response("no", { status: 400 })) as typeof fetch;
     const out = await interpretMessage(QUESTION, emptyDraft());

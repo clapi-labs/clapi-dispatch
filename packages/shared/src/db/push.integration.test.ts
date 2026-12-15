@@ -112,7 +112,7 @@ describe("alertas al celular (Postgres)", { skip }, () => {
 
     it("una moto que todavía está dentro de los minutos para decir que va (seenAlertMinutes)", async () => {
       const c = await courier();
-      await trip(c, { assignedAt: ago(4) }, "assigned");
+      await trip(c, { assignedAt: ago(9) }, "assigned");
       assert.deepEqual(await run(), []);
     });
 
@@ -151,14 +151,26 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual(await run(), [], "suena una sola vez");
     });
 
-    it("la moto no recoge: pasó pickupLateMinutes desde la asignación", async () => {
+    it("la moto no recoge: al celular, 5 minutos después de pickupLateMinutes desde la asignación", async () => {
       const c = await courier();
-      const t = await trip(c, { assignedAt: ago(11) });
+      const t = await trip(c, { assignedAt: ago(16) });
       const alerts = await run();
       assert.equal(alerts.length, 1);
       assert.equal(alerts[0].severity, "critical");
       assert.match(alerts[0].title, /^🚨 Moto no recoge/);
       assert.equal(alerts[0].url, `/viajes#pedido=${t.id}`);
+    });
+
+    it("a los 11 minutos el tablero ya la pone en rojo, pero al celular todavía no suena: la moto tiene su recordatorio", async () => {
+      const c = await courier();
+      await trip(c, { assignedAt: ago(11), seenAt: ago(10) });
+      assert.deepEqual(await run(), []);
+    });
+
+    it("ya llegó al restaurante y espera la comida: no suena la recogida tarde", async () => {
+      const c = await courier();
+      await trip(c, { assignedAt: ago(30), seenAt: ago(28), atPickupAt: ago(20) });
+      assert.deepEqual(await run(), []);
     });
 
     it("con hora de listo en el futuro, la demora cuenta desde esa hora", async () => {
@@ -193,7 +205,7 @@ describe("alertas al celular (Postgres)", { skip }, () => {
 
     it("el aviso sale una sola vez, no en cada tick", async () => {
       const c = await courier();
-      await trip(c, { assignedAt: ago(11) });
+      await trip(c, { assignedAt: ago(16) });
       assert.equal((await run()).length, 1);
       assert.deepEqual(await run(), []);
     });
@@ -245,23 +257,23 @@ describe("alertas al celular (Postgres)", { skip }, () => {
       assert.deepEqual((await run()).filter((a) => a.tag.startsWith("gps-")), []);
     });
 
-    it("la moto no ha dicho que va a los 5 minutos: no sabemos si ya salió (#47, A-03)", async () => {
+    it("la moto no ha dicho que va a los 10 minutos: no sabemos si ya salió (#47, A-03)", async () => {
       const c = await courier();
-      const t = await trip(c, { assignedAt: ago(6) });
+      const t = await trip(c, { assignedAt: ago(11) });
       const alerts = await push.runPushAlerts();
       assert.equal(alerts.length, 1);
       assert.equal(alerts[0].severity, "attention");
       assert.match(alerts[0].title, /¿Va en camino\? · T\d+/);
-      assert.match(alerts[0].body, new RegExp(`No sabemos si ${c.name} ya va por el ${t.code} \\(Donde Lucho\\): hace 6 min no lee el pedido ni responde\\. Llámalo o pásaselo a otra moto\\.`));
+      assert.match(alerts[0].body, new RegExp(`No sabemos si ${c.name} ya va por el ${t.code} \\(Donde Lucho\\): hace 11 min no lee el pedido ni responde\\. Llámalo o pásaselo a otra moto\\.`));
       assert.equal(alerts[0].url, `/viajes#pedido=${t.id}`);
       assert.deepEqual(await run(), [], "suena una sola vez");
     });
 
     it("la moto leyó el pedido pero no ha dicho que va", async () => {
       const c = await courier();
-      await trip(c, { assignedAt: ago(6), readAt: ago(5) });
+      await trip(c, { assignedAt: ago(11), readAt: ago(10) });
       const [alert] = await push.runPushAlerts();
-      assert.match(alert.body, /leyó el pedido hace 6 min y no responde/);
+      assert.match(alert.body, /leyó el pedido hace 11 min y no responde/);
     });
 
     it("el chat de un restaurante que pide ayuda es naranja", async () => {

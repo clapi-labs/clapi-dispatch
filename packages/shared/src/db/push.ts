@@ -16,6 +16,7 @@ import {
   deliveryStalledMessage,
   isFresh,
   pickupLateMessage,
+  PICKUP_PUSH_EXTRA_MIN,
   pushTopic,
   TAKEOVER_REASON,
   tripBlockage,
@@ -245,6 +246,7 @@ function tripBlockages(kind: TripBlockage["kind"], build: (row: TripAlertRow) =>
             status: trips.status,
             assignedAt: assignments.assignedAt,
             readyAt: trips.readyAt,
+            atPickupAt: assignments.atPickupAt,
             pickedUpAt: assignments.pickedUpAt,
             customerWaitAt: assignments.customerWaitAt,
             undeliveredAt: assignments.undeliveredAt,
@@ -256,9 +258,14 @@ function tripBlockages(kind: TripBlockage["kind"], build: (row: TripAlertRow) =>
           .where(and(inArray(trips.status, ["assigned", "en_route"]), eq(trips.kind, "delivery"))),
       ]);
       const now = Date.now();
+      // Al celular, la recogida tarde suena `PICKUP_PUSH_EXTRA_MIN` después de
+      // ponerse en rojo en el tablero: la moto ya recibió su recordatorio.
+      const pushConfig = { ...config, pickupLateMinutes: config.pickupLateMinutes + PICKUP_PUSH_EXTRA_MIN };
       return rows.flatMap((r) => {
-        const blockage = tripBlockage(r, config);
+        const blockage = tripBlockage(r, pushConfig);
         if (blockage?.kind !== kind || blockage.at.getTime() > now) return [];
+        // Ya está en el restaurante: espera la comida, no hay nada que resolver.
+        if (kind === "pickup_late" && r.atPickupAt) return [];
         const minutes = kind === "return_late" ? config.returnAlertMinutes : config.deliveryAlertMinutes;
         return [{ id: r.id, code: r.code, restaurant: r.restaurant, deliveryAddress: r.deliveryAddress, courierName: r.courierName, blockage, minutes }];
       });
@@ -349,8 +356,8 @@ const courierSilent: AlertSource<{ id: number; code: string; restaurant: string;
       if (phase !== "unread" && phase !== "read") return [];
       const at = phaseAlertAt(r, config, { notNext });
       if (!at || at.getTime() > now) return [];
-      // Ya va tarde para recoger: eso lo avisa `pickup_late`, en rojo.
-      if (pickupLateAt(r, config).getTime() <= now) return [];
+      // Ya sonó la recogida tarde (`pickup_late`, en rojo): ese aviso manda.
+      if (pickupLateAt(r, { ...config, pickupLateMinutes: config.pickupLateMinutes + PICKUP_PUSH_EXTRA_MIN }).getTime() <= now) return [];
       const minutes = Math.max(1, Math.round((now - (r.notifiedAt ?? r.assignedAt).getTime()) / 60_000));
       return [{ id: r.id, code: r.code, restaurant: r.restaurant, courierName: r.courierName, read: phase === "read", minutes, at }];
     });
