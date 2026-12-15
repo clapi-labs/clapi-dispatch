@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
+import { CANT_DO_MESSAGE, ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
 import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, type Restaurant } from "@dispatch/shared/db";
 import {
   closeTestDatabase,
@@ -905,6 +905,110 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("ya está listo", understood([delivery({ listoEnMinutos: 0 })]));
       assert.equal((await allTrips()).length, 0);
       assert.match(c.reply, /¿A qué dirección|Envíame la dirección/, "no hay a qué pedido aplicarlo: pide la dirección");
+    });
+  });
+
+  describe("cita un pedido suyo que no se creó (15/12)", () => {
+    const ANA = { direccionEntrega: "Calle 10 # 5-20", nombreCliente: "Ana Gil", telefonoCliente: "3001234567", listoEnMinutos: 10 };
+    const LUIS = { direccionEntrega: "Carrera 8 # 9-10", nombreCliente: "Luis Paz", telefonoCliente: "3007654321", listoEnMinutos: null };
+
+    /** Como el webhook: el mensaje del restaurante queda en el hilo, con su wamid. */
+    async function stored(c: ReturnType<typeof chat>, sent: { message: { waMessageId: string } }, text: string) {
+      const row = await c.conversation();
+      await db.insert(schema.messages).values({ conversationId: row.id, role: "restaurant", text, waMessageId: sent.message.waMessageId });
+    }
+
+    /** Dos pedidos, se queda con el primero (dice cuál deja por fuera) y lo confirma. */
+    async function keepsFirst(c: ReturnType<typeof chat>) {
+      await c.say("Ana Gil / 3001234567 / Calle 10 # 5-20 / en 10", understood([delivery(ANA)]));
+      const second = await c.say("Luis Paz / 3007654321 / Carrera 8 # 9-10", understood([delivery(ANA), delivery(LUIS)]));
+      await stored(c, second, "Luis Paz / 3007654321 / Carrera 8 # 9-10");
+      const keep = await c.say("Solo el de la Calle 10 por el momento", understood([delivery(ANA)], { quitar: [2] }));
+      assert.ok(
+        texts(keep.sent).some((t) => /dejo por fuera el domicilio a .* cita ese mensaje y escríbeme \*confirmado\*/.test(t)),
+        JSON.stringify(texts(keep.sent)),
+      );
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const trips = await allTrips();
+      assert.equal(trips.length, 1);
+      return { first: trips[0], second };
+    }
+
+    it("«Confirmado este también» citando el pedido que dejó por fuera lo retoma, sin tocar el que ya va", async () => {
+      await registered();
+      const c = chat();
+      const { first, second } = await keepsFirst(c);
+      // El modelo no ve nada en «Confirmado este también»; con el mensaje citado, lee ese pedido.
+      modelQueue.push(understood([]), understood([delivery(LUIS)], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Confirmado este también" }), { replyTo: second.message.waMessageId });
+      assert.equal((await allTrips()).length, 1, "todavía no se crea: falta el tiempo y confirmar");
+      assert.match(c.reply, /¿En cuánto tiempo está listo/);
+      const [still] = await allTrips();
+      assert.equal(still.readyAt?.getTime(), first.readyAt?.getTime(), "el pedido que ya iba no cambia");
+      await c.say("Pueden en 15?", understood([delivery({ ...LUIS, listoEnMinutos: 15 })]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      const trips = await allTrips();
+      assert.equal(trips.length, 2);
+      assert.match(trips[1].deliveryAddress, /Carrera 8 # 9-10/);
+      await assertNotEscalated(c);
+    });
+
+    it("si ya está armando otro pedido, no adivina: pasa a la central", async () => {
+      await registered();
+      const c = chat();
+      const { second } = await keepsFirst(c);
+      await c.say("Calle 20 # 30-40", understood([delivery({ direccionEntrega: "Calle 20 # 30-40" })]));
+      await c.say("Confirmado este también", understood([delivery({ direccionEntrega: "Calle 20 # 30-40" })]), { replyTo: second.message.waMessageId });
+      await assertEscalated(c, /^Citó un pedido suyo que no quedó registrado/, "cleared");
+      assert.equal(c.reply, CANT_DO_MESSAGE);
+      assert.equal((await allTrips()).length, 1);
+    });
+
+    it("«ese ya no» citándolo: no hay nada que soltar", async () => {
+      await registered();
+      const c = chat();
+      const { second } = await keepsFirst(c);
+      await c.say("ese ya no", understood([]), { replyTo: second.message.waMessageId });
+      assert.equal(c.reply, "Listo 👍 Cuando necesites un domi, aquí estoy.");
+      await assertNotEscalated(c);
+    });
+
+    it("citar un mensaje que no es un pedido sigue como siempre", async () => {
+      await registered();
+      const c = chat();
+      const hello = await c.say("hola", understood([]));
+      await stored(c, hello, "hola");
+      const sent = await c.say("Calle 10 # 5-20", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })]), { replyTo: hello.message.waMessageId });
+      await assertNotEscalated(c);
+      assert.ok(!texts(sent.sent).includes(CANT_DO_MESSAGE));
+      assert.equal((await allTrips()).length, 0);
+    });
+
+    it("citar otro mensaje de un pedido ya creado (no el que lo creó) es ese pedido, no uno nuevo", async () => {
+      await registered();
+      const c = chat();
+      const phone = await c.say("Ana Gil 3001234567", understood([delivery({ nombreCliente: "Ana Gil", telefonoCliente: "3001234567" })]));
+      await stored(c, phone, "Ana Gil 3001234567");
+      await c.say("Calle 10 # 5-20 en 10", understood([delivery(ANA)]));
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
+      await c.say("ya está listo", understood([delivery({ listoEnMinutos: 0 })]), { replyTo: phone.message.waMessageId });
+      assert.equal((await allTrips()).length, 1);
+      assert.match(c.reply, /Anotado ✅ .*: la comida ya está lista/);
+    });
+
+    it("«en 15» a un pedido que la moto ya recogió: no le cambia la hora, lo ve la central", async () => {
+      await registered();
+      const c = chat();
+      const trip = await placeOrder(c);
+      const courier = await createCourier({ name: "Jhon", status: "available" });
+      assert.ok(await assignTripTo(trip.id, courier.id));
+      await db.update(schema.assignments).set({ pickedUpAt: new Date() }).where(eq(schema.assignments.tripId, trip.id));
+      const before = (await allTrips())[0].readyAt?.getTime();
+      await c.say("Pueden en 15?", understood([delivery({ listoEnMinutos: 15 })]));
+      assert.equal((await allTrips())[0].readyAt?.getTime(), before);
+      await assertEscalated(c, /cambiar la hora de lista del .*que el domiciliario ya recogió/, "cleared");
+      assert.equal(c.reply, CANT_DO_MESSAGE);
     });
   });
 

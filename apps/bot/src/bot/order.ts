@@ -1,5 +1,6 @@
 import {
   CANCEL_REASONS,
+  CANT_DO_MESSAGE,
   OTHER_DAY_MESSAGE,
   mentionsAnotherDay,
   otherDayReason,
@@ -106,7 +107,7 @@ import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
+import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage } from "@/services/openai/extract";
@@ -366,6 +367,12 @@ const QUOTE_SAID = /Serían \$|Serían \d+ domicilios|el domicilio vale \$|Los d
 
 /** «Ya no lo quiero», «olvídalo»: habla de una sola cosa. «Ya no los quiero», «nada», «todo»: de todo. */
 const DROPS_EVERYTHING = /\b(los|las|todo|todos|todas|nada|ninguno|ninguna|pedido|pedidos)\b/i;
+
+/** Lo que el bot no puede hacer solo: lo dice y pasa el chat a la central. */
+async function cantDo(ctx: Context, reason: string) {
+  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
+  await say(ctx.conversation.id, ctx.message.phone, CANT_DO_MESSAGE);
+}
 
 async function escalate(ctx: Context, reason: string) {
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
@@ -767,6 +774,7 @@ async function respond(ctx: Context) {
   let leftOut: string[] = [];
   /** Lo que se había mandado sin los datos del cliente y se soltó al llegar otra dirección. */
   let quotedOnly: string[] = [];
+  let droppedOrders: string[] = [];
 
   // Lo que trae el turno: el texto (con sus fotos), los pines y los botones
   // que mandó seguido (`bot/turns.ts`). Un mensaje suelto es un turno de uno.
@@ -1029,7 +1037,38 @@ async function respond(ctx: Context) {
 
     // De qué pedido habla: el que citó o, si no citó, el que nombra por su
     // código («¿ya llegó el B-12?»).
-    const quoted = (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ?? (await tripFromCodeInText(conversation.id, text));
+    // Un mensaje suyo que no es el que creó el pedido, pero trae sus datos
+    // (el teléfono o la dirección), también es ese pedido.
+    const quotedOwn = message.replyTo && !images.length && !pins.length && !claim ? await quotedOwnOrder(conversation.id, message.replyTo, now) : null;
+    const quoted =
+      (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ??
+      (quotedOwn && "trip" in quotedOwn ? quotedOwn.trip : null) ??
+      (await tripFromCodeInText(conversation.id, text));
+
+    // Citó uno de sus mensajes con un pedido que no se creó (lo quitó o no lo
+    // confirmó): «confirmado este también», «este sí, en 15» es ese pedido.
+    // Se retoma con lo del mensaje citado y lo que dice ahora. Lo que no se
+    // puede retomar así pasa a la central: nunca se aplica a otro pedido
+    // (15/12: «Pueden en 15?» le cambió la hora al que ya iba en la moto).
+    const quotedOrder = !quoted && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
+    if (quotedOrder) {
+      // «ese ya no» (`dropLastOf`) también: el citado es el que no va.
+      if (extraction.cancel || looksLikeDropDraft(text) || dropLastOf(text, [0, 0]).length) {
+        await say(conversation.id, message.phone, NOTHING_TO_DROP_TEXT);
+        return;
+      }
+      const bringsAddress = extraction.fields.entregas.some((e) => !!e.direccionEntrega);
+      const again = before.entregas.length || bringsAddress ? null : await interpretMessage(`${quotedOrder.text}\n${text}`, draft);
+      if (!again || again.failed || !again.fields.entregas.some((e) => e.direccionEntrega)) {
+        await cantDo(ctx, `Citó un pedido suyo que no quedó registrado y escribió: «${text.trim().slice(0, 200)}»`);
+        return;
+      }
+      extraction.fields = again.fields;
+      extraction.confirms = false;
+      extraction.cancel = null;
+      extraction.query = query = null;
+      extraction.intent = intent = "pedir";
+    }
 
     // Cancelar un pedido ya creado: lo cancela la central. Si se está armando
     // uno y no nombra un pedido creado, sigue abajo (quitar una entrega).
@@ -1270,7 +1309,14 @@ async function respond(ctx: Context) {
     // Si dice cuál se queda, eso manda sobre lo que el modelo quitó: con «solo
     // este domicilio» el modelo quitaba justo el que decía (10/12).
     const keepOne = onlyOneOf(text, draft.entregas);
-    draft = removeDeliveries(draft, keepOne.length ? keepOne : [...new Set([...(fields.quitar ?? []), ...dropLastOf(text, draft.entregas)])]).draft;
+    const drop = keepOne.length ? keepOne : [...new Set([...(fields.quitar ?? []), ...dropLastOf(text, draft.entregas)])];
+    // Un pedido con su cliente que queda por fuera se le dice, y cómo retomarlo
+    // (15/12: «Solo el de Ciudad 2000 por el momento» lo quitó en silencio).
+    droppedOrders = drop.flatMap((n) => {
+      const d = draft.entregas[n - 1];
+      return d && (d.telefonoCliente || d.nombreCliente) && d.direccionEntrega ? [deliveryLabel(d)] : [];
+    });
+    draft = removeDeliveries(draft, drop).draft;
     // Vale solo si lo que acepta es el pedido completo que ya se le mostró
     // (paso 5): dar los datos o el tiempo no es confirmar.
     // «Si», «Perfecto», «Ya puede pasar el domi» con el resumen ya mostrado es
@@ -1440,6 +1486,9 @@ async function respond(ctx: Context) {
   }
   if (quotedOnly.length) {
     await say(conversation.id, message.phone, `${listEs(quotedOnly)} quedó solo cotizado. Si también va, mándamelo completo 🙏`);
+  }
+  if (droppedOrders.length) {
+    await say(conversation.id, message.phone, `Listo, dejo por fuera ${droppedOrders.length > 1 ? "los domicilios a" : "el domicilio a"} ${listEs(droppedOrders)} 👍 Si después lo necesitas, cita ese mensaje y escríbeme *confirmado*.`);
   }
   // La central la marcó inválida en «Direcciones»: es como si ya hubiera dicho que no la encuentra.
   for (const d of deliveries) {
