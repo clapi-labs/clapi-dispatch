@@ -1,6 +1,7 @@
 import { ERRAND_REASON_PREFIX, isErrandReason } from "./errand";
 import { isRemovedCourierReason, REMOVED_COURIER_REASON_PREFIX } from "./fleet-removal";
 import { isNewRestaurantReason } from "./new-restaurant";
+import { isOtherDayReason, OTHER_DAY_REASON_PREFIX } from "./other-day";
 import type { ReturnDebtReason } from "./return-debts";
 
 /**
@@ -103,6 +104,8 @@ export function chatHelpMessage(chat: {
   const removed = !chat.courier && isRemovedCourierReason(chat.reason);
   // Un número que no está registrado escribió: un restaurante nuevo que la central registra.
   const fresh = !chat.courier && isNewRestaurantReason(chat.reason);
+  // Pidió para otro día: la central lo programa con el restaurante.
+  const otherDay = !chat.courier && isOtherDayReason(chat.reason);
   return {
     severity,
     title: errand
@@ -111,7 +114,9 @@ export function chatHelpMessage(chat: {
         ? `🛵 Quiere volver a la flota · ${who}`
         : fresh
           ? `🆕 Restaurante nuevo · ${who}`
-          : `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
+          : otherDay
+            ? `📅 Pedido para otro día · ${who}`
+            : `${SEVERITY_PREFIX[severity]} ${who} pide ayuda`,
     body: clip(
       errand
         ? why.slice(ERRAND_REASON_PREFIX.length).trim()
@@ -119,7 +124,9 @@ export function chatHelpMessage(chat: {
           ? why.slice(REMOVED_COURIER_REASON_PREFIX.length).trim()
           : fresh
             ? `Escribió: «${chat.lastText?.trim() || "hola"}». Regístralo en Restaurantes y devuélvele el chat al bot.`
-            : why,
+            : otherDay
+              ? `${why.slice(OTHER_DAY_REASON_PREFIX.length).trim()} Prográmalo con el restaurante.`
+              : why,
     ),
     // El mismo enlace que usa el portal para abrir un chat por su número.
     url: `/conversaciones#tel=${digits(chat.phone)}`,
@@ -233,6 +240,11 @@ export type TripBlockageInput = {
   undeliveredAt?: Stamp;
   deliveredAt?: Stamp;
 };
+
+/** Minutos que espera el aviso al celular de una recogida tarde después de
+ *  que el tablero la pone en rojo: en ese rato la moto recibe su recordatorio
+ *  y casi siempre lo resuelve sola (14/12: 36 avisos de recogida tarde). */
+export const PICKUP_PUSH_EXTRA_MIN = 5;
 
 export type TripBlockageConfig = { pickupLateMinutes: number; deliveryAlertMinutes: number; returnAlertMinutes: number };
 

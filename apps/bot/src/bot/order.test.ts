@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, type Interpretation, type OrderDraft } from "@dispatch/shared";
+import { ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
 import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, type Restaurant } from "@dispatch/shared/db";
 import {
   closeTestDatabase,
@@ -189,7 +189,7 @@ const delivery = (over: Partial<Fields> = {}): Fields => ({
 const complete = (over: Partial<Fields> = {}): Fields =>
   delivery({ direccionEntrega: "Calle 10 # 5-20", nombreCliente: "Marta Ríos", telefonoCliente: "3001234567", listoEnMinutos: 10, ...over });
 
-type Said = Partial<Pick<Outcome, "query" | "intent" | "confirms" | "confused" | "failed" | "errand" | "cancel">> & { nombreRestaurante?: string | null; quitar?: number[]; origen?: string | null };
+type Said = Partial<Pick<Outcome, "query" | "intent" | "confirms" | "confused" | "failed" | "errand" | "cancel" | "otherDay">> & { nombreRestaurante?: string | null; quitar?: number[]; origen?: string | null };
 
 /** Lo que devuelve el modelo: la lista completa de entregas hasta ahora. */
 const understood = (entregas: Fields[], said: Said = {}): Outcome => ({
@@ -202,6 +202,7 @@ const understood = (entregas: Fields[], said: Said = {}): Outcome => ({
   claim: null,
   errand: said.errand ?? null,
   cancel: said.cancel ?? null,
+  otherDay: said.otherDay ?? false,
 });
 
 let clock = OPEN_AT;
@@ -2068,6 +2069,21 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await c.say("quiero hablar con alguien", understood([], { confused: true }));
         await assertEscalated(c, "El restaurante dio datos confusos o pidió hablar con una persona.", "cleared");
         assert.equal(c.reply, ESCALATION_MESSAGE);
+      });
+
+      it("pedido para otro día: no pregunta el tiempo, pasa a la central con lo que escribió", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Para mañana a las 4:40 pm, Calle 9 # 40-10", understood([delivery({ direccionEntrega: "Calle 9 # 40-10" })], { otherDay: true }));
+        await assertEscalated(c, /^Pedido para otro día: «Para mañana a las 4:40 pm/, "cleared");
+        assert.equal(c.reply, OTHER_DAY_MESSAGE);
+      });
+
+      it("si el texto no nombra otro día, el modelo solo no basta para pasarlo a la central", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Calle 10 # 5-20", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })], { otherDay: true }));
+        await assertNotEscalated(c);
       });
 
       it("confuso con un pedido abierto, aun fuera de horario: sí escala (lo ya confirmado se atiende)", async () => {
