@@ -319,7 +319,20 @@ function matchesWrittenStreet(r: GoogleGeocodeResult, address: string): boolean 
   const askedIntersection = /\bcon\b/iu.test(plain(address));
   if (routeNum && routeNum !== mainNum && !(isIntersection && askedIntersection && routeNum === crossNum)) return false;
   if (!askedIntersection && isIntersection && r.partial_match) return false;
+  // La placa del resultado es otra («Cra 50 # 18-28» para «Cra 50 # 28-47»): misma vía,
+  // otra cuadra. Google la devuelve como exacta, a más de un kilómetro, cuando el barrio
+  // escrito lo atrae a otro lado. Una esquina pedida con «con» no tiene placa que comparar.
+  const plate = resultPlateStart(r, mainNum);
+  if (!askedIntersection && !isIntersection && plate && !plate.startsWith(crossNum) && !crossNum.startsWith(plate)) return false;
   return hasMain || hasCross;
+}
+
+/** El primer número de la placa del resultado («18 - 28» → «18»), de sus componentes o del comienzo de su dirección. */
+function resultPlateStart(r: GoogleGeocodeResult, roadNum: string): string | null {
+  const fromComponent = /^\d+/u.exec(plain(r.address_components?.find((c) => c.types.includes("street_number"))?.long_name ?? ""))?.[0];
+  if (fromComponent) return fromComponent;
+  const head = plain(r.formatted_address?.split(",")[0] ?? "").match(/\d+/gu) ?? [];
+  return head.length >= 2 && head[0] === roadNum ? head[1] : null;
 }
 
 /** Los números de la vía y la placa del resultado («Carrera 95A», «42-141» → 95, 42, 141). */
@@ -567,6 +580,17 @@ export async function resolveGeocode(
     if (i === 0 && !placeNameVariants(clean).length) {
       const found = await placesStep(clean, near, places);
       if (found) return { outcome: found, attempts, via: clean };
+    }
+  }
+  // Con el barrio pegado, Google a veces mueve la placa a otra cuadra y esa respuesta se
+  // descarta: se prueba otra vez solo con la vía y la placa, sin el barrio.
+  const street = clean.split(",")[0]?.trim();
+  if (last.kind === "not_found" && street && street !== clean && WRITTEN_STREET_RE.test(plain(street))) {
+    const response = await request(street);
+    if (response.kind === "response") {
+      const outcome = interpretGeocode(response.data, street);
+      attempts.push({ address: street, query: buildGeocodeQuery(street), data: response.data, outcome });
+      if (outcome.kind === "found") return { outcome, attempts, via: street };
     }
   }
   return { outcome: last, attempts, via };
