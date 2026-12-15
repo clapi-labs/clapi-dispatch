@@ -73,6 +73,7 @@ import {
   type ClaimGroupCandidate,
   type DebtClaim,
   type PhaseInput,
+  type PickupPromise,
 } from "@dispatch/shared";
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
@@ -432,7 +433,7 @@ export async function sendCourierTicket(
  *  se le dijo antes de confirmar, `timeShown`, #160); si se
  *  asignó después, el restaurante ya tiene su confirmación y solo se le
  *  dice quién va. */
-export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean } = {}) {
+export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean; promised?: Extract<PickupPromise, { kind: "ok" }> | null } = {}) {
   const row = await loadTrip(tripId);
   if (!row?.courier || !row.assignment) return;
   if (row.trip.kind === "errand") {
@@ -474,7 +475,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
           opts.timeShown ? null : estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
-          { unlocated: !row.trip.deliveryLocation },
+          { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress, promised: opts.timeShown ? (opts.promised ?? null) : null },
         )
       : courierAssignedText(row.trip.code, row.courier.name);
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });
@@ -577,7 +578,7 @@ export async function notifyServiceCreated(tripId: number) {
   const current = row.courier ? row : await loadTrip(tripId);
   const courier = current?.courier ?? null;
   const estimate = estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier, noCourierYet: !courier });
-  await say(restaurant.id, restaurant.phone, confirmedText(row.trip.code, estimate, courier?.name ?? null, cop(row.trip.deliveryFee), { unlocated: !row.trip.deliveryLocation }), {
+  await say(restaurant.id, restaurant.phone, confirmedText(row.trip.code, estimate, courier?.name ?? null, cop(row.trip.deliveryFee), { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress }), {
     tripId,
   });
 }
