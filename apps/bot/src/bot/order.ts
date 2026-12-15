@@ -1755,14 +1755,14 @@ async function respond(ctx: Context) {
     // y quién va llega después (notifyAssigned).
     // Si el tiempo ya se le dijo antes de confirmar, no se repite: solo quién va.
     if (await dispatchTrip(trip.id)) {
-      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown && !retell });
+      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown && !retell, promised: promised?.kind === "ok" ? promised : null });
     } else {
       // Sin moto todavía: el engine espera a propósito (que la moto llegue
       // justo cuando la comida esté lista), o la asigna la central. No es una
       // demora por la que pedir disculpas, y no hay moto de la cual decir que
       // viene lejos.
       const estimate = shown && !retell ? null : estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, noCourierYet: true, now: message.timestamp });
-      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation }), {
+      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation, address: trip.deliveryAddress, promised: promised?.kind === "ok" ? promised : null }), {
         replyTo: trip.sourceWaMessageId,
         tripId: trip.id,
       });
