@@ -73,7 +73,7 @@ export const DEFAULT_BOT_CONFIG: BotConfig = {
   notifyRestaurantOnAssign: false,
   pickupButtonAfterGoing: false,
   seenReminderMinutes: 3,
-  seenAlertMinutes: 5,
+  seenAlertMinutes: 10,
   readyLeadMinutes: 10,
   pickupLateMinutes: 10,
   deliveryAlertMinutes: 30,

@@ -1,5 +1,8 @@
 import {
   CANCEL_REASONS,
+  OTHER_DAY_MESSAGE,
+  mentionsAnotherDay,
+  otherDayReason,
   cancelReason,
   cancelReceivedText,
   ERRAND_RECEIVED_MESSAGE,
@@ -1015,6 +1018,12 @@ async function respond(ctx: Context) {
       // Sin un pedido a medio armar, puede ser un reclamo de uno ya hecho.
       if (!before.entregas.length) await noteInferredTrips(conversation.id, { text, replyTo: message.replyTo });
       await escalate(ctx, "El restaurante dio datos confusos o pidió hablar con una persona.");
+      return;
+    }
+    // Un pedido para otro día no se despacha hoy: lo programa la central.
+    if (extraction.otherDay && mentionsAnotherDay(text) && !claim) {
+      await updateConversation(conversation.id, { botPaused: true, escalationReason: otherDayReason(text), draft: null, failedAttempts: 0 });
+      await say(conversation.id, message.phone, OTHER_DAY_MESSAGE);
       return;
     }
 
