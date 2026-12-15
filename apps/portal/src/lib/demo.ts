@@ -11,6 +11,7 @@
  * ver llegar la burbuja amarilla y oír la alerta.
  */
 import { needsHelp, TAKEOVER_REASON } from "@/lib/chat";
+import { playAlarm, playChime } from "@/lib/sound";
 import { byDay, onDay, summarize, type DeliveredRow } from "@/lib/settlement-calc";
 import { bogotaDate, weekRange } from "@/lib/week";
 import type {
@@ -399,4 +400,15 @@ export function installDemo() {
     pushMessage(4, "bot", "Te paso con una persona de la central. Ya te escriben.");
     Object.assign(c, { botPaused: true, escalationReason: "El restaurante dio datos confusos o pidió hablar con una persona.", draft: null });
   }, 20_000);
+
+  // A los 40 s, la entrega de Donde Lucho se atasca (bloqueo crítico): suena el aviso grave, distinto al timbre de los chats.
+  setTimeout(() => {
+    const t = trips.find((x) => x.status === "en_route" && x.originRestaurantName === "Donde Lucho");
+    if (t) Object.assign(t, { blockageKind: "delivery_late", blockageAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    // El portal solo vuelve a pedir los viajes con un aviso en vivo o al volver a la pestaña: se simula ese aviso.
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, 40_000);
+
+  // Para oír los sonidos sin esperar: `__sonidos.chat()` y `__sonidos.critico()` en la consola del navegador.
+  Object.assign(window, { __sonidos: { chat: playChime, critico: playAlarm } });
 }
