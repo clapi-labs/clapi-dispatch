@@ -34,6 +34,7 @@ import { copyText } from "@/lib/clipboard";
 import { useSwipePanes } from "@/lib/use-swipe-panes";
 import { useBusiness } from "@/lib/business";
 import { formatPhone, initials, samePhone } from "@/lib/format";
+import { WhatsappText } from "@/components/WhatsappText";
 import { captionOf, mediaKind, mediaUrl, placeholderText } from "@/lib/media";
 import type { ChatMessage, ConversationKind, ConversationSummary } from "@/lib/types";
 import { useLive } from "@/lib/live";
@@ -102,7 +103,7 @@ function Quote({ quote, contactName, onClick }: { quote: NonNullable<ChatMessage
       className="mb-1 block w-full min-w-0 rounded-lg border-l-4 border-clapi bg-ink/5 px-2.5 py-1.5 text-left can-hover:hover:bg-ink/10"
     >
       <span className="block text-[11px] font-semibold text-clapi-ink">{author}</span>
-      <span className="line-clamp-2 whitespace-pre-wrap text-xs text-ink-2">{quote.text}</span>
+      <span className="line-clamp-2 whitespace-pre-wrap text-xs text-ink-2"><WhatsappText text={quote.text} links={false} /></span>
     </button>
   );
 }
@@ -294,7 +295,7 @@ const Bubble = memo(function Bubble({
             }}
           />
         )}
-        {caption}
+        <WhatsappText text={caption} />
         <span aria-hidden className="invisible ml-2 inline-block whitespace-nowrap text-[10px] leading-none">
           {time}
         </span>
