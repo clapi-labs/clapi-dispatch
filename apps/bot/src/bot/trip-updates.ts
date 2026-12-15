@@ -1,11 +1,11 @@
-import { correctedFields, fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripPhase, type TripUpdate } from "@dispatch/shared";
+import { CANT_DO_MESSAGE, correctedFields, fullAddress, type DeliveryDraft, type Interpretation, type OrderDraft, type TripPhase, type TripUpdate } from "@dispatch/shared";
 
 import { newOrderKey, recordSignal, settleOrderKey, tagTurn } from "@dispatch/shared/db";
 
 import { say } from "@/bot/messaging";
 import { notifyCustomerComing, notifyTripUpdated } from "@/bot/notify";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { getTrip, openTrips, openTripsWithPhase, updateTrip, type Trip } from "@/db/queries/trips";
+import { getTrip, openTrips, openTripsWithPhase, tripPickedUp, updateTrip, type Trip } from "@/db/queries/trips";
 
 /**
  * Mensajes sobre un pedido que ya se creó: «ya está listo», «se demora 5 más»,
@@ -59,6 +59,23 @@ export async function applyTripUpdate(ctx: Context, trip: Trip, update: TripUpda
       replyTo: trip.sourceWaMessageId,
       tripId: trip.id,
     });
+    return;
+  }
+
+  // La moto ya tiene la comida: cambiarle la hora de lista no tiene sentido.
+  // «Ya está listo» se deja pasar; otro tiempo es que habla de otro pedido o de
+  // algo que el bot no entendió: lo ve la central (15/12).
+  if (update.listoEnMinutos != null && (await tripPickedUp(trip.id))) {
+    if (update.listoEnMinutos === 0) {
+      await say(ctx.conversation.id, ctx.phone, `El ${trip.code} ya lo recogió el domiciliario y va para allá 🛵`, { replyTo: trip.sourceWaMessageId, tripId: trip.id });
+      return;
+    }
+    await updateConversation(ctx.conversation.id, {
+      botPaused: true,
+      escalationReason: `Pidió cambiar la hora de lista del ${trip.code} («${describe(update)}»), que el domiciliario ya recogió.`,
+      failedAttempts: 0,
+    });
+    await say(ctx.conversation.id, ctx.phone, CANT_DO_MESSAGE);
     return;
   }
 

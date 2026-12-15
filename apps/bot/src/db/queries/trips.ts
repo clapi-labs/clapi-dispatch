@@ -128,6 +128,57 @@ export async function tripFromQuote(conversationId: number, quotedWaMessageId: s
   return bySource ?? null;
 }
 
+/** Cuánto atrás se retoma un pedido que el restaurante cita y no se creó. */
+const QUOTED_ORDER_HOURS = 6;
+
+/**
+ * El mensaje propio que el restaurante citó, cuando no es el que creó un
+ * pedido (`tripFromQuote`). Si sus datos son los de un pedido de las últimas
+ * horas (el mismo teléfono del cliente o la misma dirección), es ese pedido:
+ * un pedido armado con varios mensajes solo queda ligado a uno. Si no, y trae
+ * un pedido (teléfono o dirección con número), es uno que no se creó: lo quitó
+ * o no lo confirmó (15/12: «Confirmado este también» citando el que
+ * había dejado por fuera). `null` si la cita es de otra cosa: un mensaje del
+ * bot, uno sin pedido o uno viejo.
+ */
+export async function quotedOwnOrder(conversationId: number, quotedWaMessageId: string, now: Date): Promise<{ trip: Trip } | { text: string } | null> {
+  const [row] = await db
+    .select({ text: schema.messages.text, role: schema.messages.role, tripId: schema.messages.tripId, at: schema.messages.createdAt })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.waMessageId, quotedWaMessageId)))
+    .limit(1);
+  if (!row || row.role !== "restaurant" || row.tripId || !row.text?.trim()) return null;
+  const since = new Date(now.getTime() - QUOTED_ORDER_HOURS * 60 * 60_000);
+  if (row.at < since) return null;
+  const digits = row.text.replace(/\D/g, "");
+  const numbers = (s: string) => (s.split(" · ")[0].match(/\d+/g) ?? []).join("-");
+  const said = numbers(row.text);
+  const recent = await db
+    .select()
+    .from(schema.trips)
+    .where(and(eq(schema.trips.conversationId, conversationId), gt(schema.trips.createdAt, since)))
+    .orderBy(desc(schema.trips.createdAt));
+  const same = recent.find((t) => {
+    const phone = t.customerPhone?.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
+    const address = numbers(t.deliveryAddress);
+    return (!!phone && phone.length >= 7 && digits.includes(phone)) || (address.split("-").length >= 3 && said.includes(address));
+  });
+  if (same) return { trip: same };
+  // Un pedido trae un teléfono o una dirección con número.
+  if (!/\d{7,}/.test(row.text.replace(/[\s-]/g, "")) && !/(?:calle|cll?|carrera|cra|kr|av|avenida|diagonal|transversal)\b[^\n]*\d|#\s*\d/i.test(row.text)) return null;
+  return { text: row.text };
+}
+
+/** La moto ya tiene el pedido en la mano. */
+export async function tripPickedUp(tripId: number): Promise<boolean> {
+  const [row] = await db
+    .select({ pickedUpAt: schema.assignments.pickedUpAt })
+    .from(schema.assignments)
+    .where(eq(schema.assignments.tripId, tripId))
+    .limit(1);
+  return !!row?.pickedUpAt;
+}
+
 /**
  * El pedido que el restaurante nombra por su código en el texto («¿ya llegó
  * el B-12?», «el pedido b12 ya está listo»), si es suyo. Los códigos se
