@@ -559,8 +559,11 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.press(order.CONFIRM_BUTTON_ID);
       assert.equal((await allTrips()).length, 1);
       assert.match(c.reply, /servicio confirmado/);
-      assert.doesNotMatch(c.reply, /minutos/, "el tiempo ya se dijo: no se repite");
-      assert.match(c.reply, /Te aviso quién va/);
+      // El mismo tiempo que se dijo, ya en firme, con la dirección y cómo preguntar en qué va (15/12).
+      assert.match(c.reply, /📍 Calle 10 # 5-20/);
+      assert.match(c.reply, /El domiciliario estará ahí en máximo 10 minutos\./);
+      assert.match(c.reply, /Para saber cómo va, escríbeme «¿cómo va el [A-Z]-\d{2}\?»/);
+      assert.doesNotMatch(c.reply, /Te aviso quién va/);
       // Queda la promesa en el viaje (#161): el engine no deja que un pedido nuevo la pase.
       const [trip] = await allTrips();
       assert.equal(trip.promisedPickupMin, 10);

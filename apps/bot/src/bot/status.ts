@@ -178,15 +178,24 @@ export const COURIER_CONTACT_NOTE = "Si necesitas algo del domiciliario, escríb
  * La confirmación al restaurante, siempre apenas confirma: haya moto libre
  * o no, el servicio queda confirmado y con un tiempo. La espera por
  * eficiencia del despacho no es suya. Solo el nombre del domiciliario,
- * nunca su número.
+ * nunca su número. Lleva la dirección, para que sepa de cuál pedido habla
+ * con varios seguidos, y cómo preguntar en qué va (15/12: «Te aviso quién va
+ * apenas se asigne» no decía cuándo llegaba y a veces nadie le avisaba).
  */
-export function confirmedText(code: string, estimate: PickupEstimate | null, courierName?: string | null, fee?: string, { unlocated = false } = {}): string {
+export function confirmedText(
+  code: string,
+  estimate: PickupEstimate | null,
+  courierName?: string | null,
+  fee?: string,
+  { unlocated = false, address = null, promised = null }: { unlocated?: boolean; address?: string | null; promised?: Extract<PickupPromise, { kind: "ok" }> | null } = {},
+): string {
   const price = fee ? ` · ${fee}` : "";
-  // Sin estimado: el tiempo ya se le dijo antes de confirmar (#160) y no se repite.
-  const who = courierName ? `Va ${courierName}.${estimate ? " " : ""}` : estimate ? "" : "Te aviso quién va apenas se asigne.";
-  const eta = estimate ? pickupEtaText(estimate) : "";
+  const where = address ? `\n📍 ${address}` : "";
+  // Sin estimado: el tiempo ya se le dijo antes de confirmar (#160); se repite el mismo, ya en firme.
+  const eta = estimate ? pickupEtaText(estimate) : promised ? promiseText(promised).replace(/^🕒 /, "").replace("estaría", "estará") : "";
+  const who = courierName ? `Va ${courierName}.${eta ? " " : ""}` : eta ? "" : "El domiciliario va en camino a recogerlo.";
   const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
-  return `Listo, servicio confirmado ✅\nPedido ${code}${price}\n\n🛵 ${who}${eta}${note}\n\n${COURIER_CONTACT_NOTE}`;
+  return `Listo, servicio confirmado ✅\nPedido ${code}${price}${where}\n\n🛵 ${who}${eta}${note}\n\nPara saber cómo va, escríbeme «¿cómo va el ${code}?». ${COURIER_CONTACT_NOTE}`;
 }
 
 /** Desde aquí se le dice al restaurante que hay mucha demanda, junto con el tiempo. */
