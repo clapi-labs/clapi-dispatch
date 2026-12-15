@@ -419,7 +419,7 @@ describe("POST /api/internal/tick (Postgres)", { skip: integrationSkip }, () => 
     it("un bloqueo real (el pedido lleva rato sin recogerse) suena una sola vez, en el tick que lo ve", async () => {
       const w = await world({ courier: liveCourier() });
       const { trip } = await assignedTrip(w);
-      await setAssignment(trip.id, { assignedAt: minutesAgo(11), seenAt: minutesAgo(9) });
+      await setAssignment(trip.id, { assignedAt: minutesAgo(16), seenAt: minutesAgo(14) });
       const results = await Promise.all([run(), run()]);
       assert.equal(results.reduce((sum, r) => sum + r.alerted, 0), 1);
       assert.equal((await run()).alerted, 0);
