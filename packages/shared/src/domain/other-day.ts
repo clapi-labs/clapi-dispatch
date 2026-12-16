@@ -16,13 +16,41 @@ export function isOtherDayReason(reason: string | null | undefined): boolean {
   return !!reason?.startsWith(OTHER_DAY_REASON_PREFIX);
 }
 
-/** El texto nombra otro día: «mañana», «el jueves», «17 de diciembre», «18/12».
- *  Con el modelo solo, una fecha impresa en un ticket podía pasar por un
- *  pedido programado. */
-const ANOTHER_DAY = /\b(?:pasado\s+)?ma[nñ]ana\b|\b(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b|\b\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b|\b\d{1,2}\/\d{1,2}\b/iu;
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const WEEKDAYS = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 
-export function mentionsAnotherDay(text: string): boolean {
-  return ANOTHER_DAY.test(text);
+/** El día de hoy en Cali: día del mes, mes (1–12) y día de la semana (0 = domingo). */
+function caliToday(now: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Bogota", year: "numeric", month: "numeric", day: "numeric", weekday: "short" }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return { day: Number(get("day")), month: Number(get("month")), weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday")) };
+}
+
+/**
+ * El texto nombra otro día que no es hoy: «mañana», «el jueves», «17 de
+ * diciembre», «18/12». Con el modelo solo, una fecha impresa en un ticket podía
+ * pasar por un pedido programado. La fecha de hoy no cuenta: los pedidos de las
+ * páginas de pedidos traen «🗓️ 15/12/2026 ⏰ 06:12 pm» (Kiosco, 15/12: dos
+ * pedidos de hoy pasaron a la central como si fueran para otro día).
+ */
+export function mentionsAnotherDay(text: string, now = new Date()): boolean {
+  const t = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    // «de la mañana», «en la mañana» es la hora, no el día de mañana.
+    .replace(/\b(?:de|en|por|esta|hoy en)\s+la\s+manana\b/g, " ");
+  const today = caliToday(now);
+  if (/\b(?:pasado\s+)?manana\b/.test(t)) return true;
+  for (const m of t.matchAll(/\b(domingo|lunes|martes|miercoles|jueves|viernes|sabado)\b/g)) if (WEEKDAYS.indexOf(m[1]) !== today.weekday) return true;
+  for (const m of t.matchAll(new RegExp(String.raw`\b(\d{1,2})\s+de\s+(${MONTHS.join("|")}|setiembre)\b`, "g"))) {
+    const month = m[2] === "setiembre" ? 9 : MONTHS.indexOf(m[2]) + 1;
+    if (Number(m[1]) !== today.day || month !== today.month) return true;
+  }
+  for (const m of t.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/g)) {
+    if (Number(m[1]) !== today.day || Number(m[2]) !== today.month) return true;
+  }
+  return false;
 }
 
 /** Lo que se le responde al restaurante. */
