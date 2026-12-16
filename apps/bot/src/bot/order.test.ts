@@ -1430,6 +1430,18 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
   });
 
+  describe("«ya está listo» es 0 aunque el modelo no lo anote (16/12)", () => {
+    it("el modelo no devuelve nada: el tiempo queda en 0 y no lo vuelve a preguntar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Calle 10 # 5-20, Marta Ríos 3001234567", understood([complete({ listoEnMinutos: null })]));
+      assert.match(c.reply, /¿En cuánto tiempo está listo el pedido\?$/);
+      await c.say("Esta listo", understood([]));
+      assert.equal((await c.draft())!.entregas[0].listoEnMinutos, 0);
+      assert.doesNotMatch(c.reply, /cuánto tiempo/);
+    });
+  });
+
   describe("el tiempo de una foto solo si el restaurante lo escribe (A-88, 2/12)", () => {
     it("un ticket sin texto con una hora impresa: no anota «lista en 32 min», pregunta en cuánto está listo", async () => {
       await registered();
@@ -2178,10 +2190,21 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal(c.reply, ESCALATION_MESSAGE);
       });
 
-      it("pedido para otro día: no pregunta el tiempo, pasa a la central con lo que escribió", async () => {
+      it("pedido para otro día: lo cotiza sin pedir el tiempo y no pasa a la central", async () => {
         await registered();
         const c = chat();
         await c.say("Para mañana a las 4:40 pm, Calle 9 # 40-10", understood([delivery({ direccionEntrega: "Calle 9 # 40-10" })], { otherDay: true }));
+        await assertNotEscalated(c);
+        assert.match(c.reply, /\$/);
+        assert.match(c.reply, /otro día/);
+        assert.doesNotMatch(c.reply, /cuánto tiempo/);
+      });
+
+      it("pedido para otro día ya cotizado: al pedir que lo programen pasa a la central con lo que escribió", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Para mañana a las 4:40 pm, Calle 9 # 40-10", understood([delivery({ direccionEntrega: "Calle 9 # 40-10" })], { otherDay: true }));
+        await c.say("sí, programarlo", understood([]));
         await assertEscalated(c, /^Pedido para otro día: «Para mañana a las 4:40 pm/, "cleared");
         assert.equal(c.reply, OTHER_DAY_MESSAGE);
       });
