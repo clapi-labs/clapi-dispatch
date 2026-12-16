@@ -1029,7 +1029,7 @@ async function respond(ctx: Context) {
       return;
     }
     // Un pedido para otro día no se despacha hoy: lo programa la central.
-    if (extraction.otherDay && mentionsAnotherDay(text) && !claim) {
+    if (extraction.otherDay && mentionsAnotherDay(text, now) && !claim) {
       await updateConversation(conversation.id, { botPaused: true, escalationReason: otherDayReason(text), draft: null, failedAttempts: 0 });
       await say(conversation.id, message.phone, OTHER_DAY_MESSAGE);
       return;
