@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Mic, Pause, Paperclip, Play, SendHorizontal, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronUp, FileText, Lock, Mic, Pause, Paperclip, Play, SendHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Modal } from "@/components/Modal";
@@ -256,7 +256,7 @@ export function AttachButton({ upload, disabled }: { upload: Upload; disabled?: 
 }
 
 /** El formato en que graba el navegador: OGG en Firefox, WebM en Chrome, MP4 en
- *  Safari. Cualquiera sirve: el bot lo pasa a nota de voz de WhatsApp. */
+ *  Safari. Cualquiera sirve: el bot lo pasa a un audio que WhatsApp acepta. */
 function recorderType(): string {
   for (const type of ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/mp4", "audio/webm"]) {
     if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type)) return type;
@@ -265,25 +265,49 @@ function recorderType(): string {
 }
 
 const MAX_RECORDING_S = 15 * 60;
+/** Cuánto hay que deslizar (px): hacia arriba para dejarla grabando sola, a la
+ *  izquierda para descartarla. */
+const LOCK_PX = 70;
+const CANCEL_PX = 110;
+/** Un toque corto (menos de esto, en ms) no es mantener: deja la grabación
+ *  bloqueada, como un clic en WhatsApp Web. */
+const TAP_MS = 350;
 
 type Recording = { recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; started: number; context: AudioContext; analyser: AnalyserNode };
+/** `holding`: el dedo sigue en el micrófono; `locked`: graba sola, con papelera y enviar. */
+type Phase = "idle" | "holding" | "locked";
 
 /**
  * Grabar una nota de voz, como en WhatsApp: el micrófono reemplaza el botón de
- * enviar cuando la caja está vacía. Al tocarlo graba, con el tiempo y la onda
- * en vivo; la papelera la descarta y la flecha la manda.
+ * enviar cuando la caja está vacía. Se mantiene presionado para grabar y al
+ * soltar se manda; deslizando hacia arriba queda grabando sola (con papelera y
+ * enviar) y deslizando a la izquierda se descarta. Un toque o un clic también
+ * la deja grabando sola.
  */
 export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (recording: boolean) => void }) {
   const rec = useRef<Recording | null>(null);
-  const [recording, setRecording] = useState(false);
+  const phaseRef = useRef<Phase>("idle");
+  const [phase, setPhaseState] = useState<Phase>("idle");
+  const press = useRef<{ x: number; y: number; at: number; from: Phase } | null>(null);
+  /** Se soltó o descartó antes de que el micrófono arrancara. */
+  const abandoned = useRef(false);
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(28).fill(0.08));
+  const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  function setPhase(next: Phase) {
+    if (phaseRef.current === next) return;
+    phaseRef.current = next;
+    setPhaseState(next);
+    onState(next !== "idle");
+  }
+
   // El tiempo y la onda en vivo mientras graba.
   useEffect(() => {
-    if (!recording) return;
+    if (!live) return;
     let frame = 0;
     const data = new Uint8Array(256);
     const tick = () => {
@@ -305,12 +329,13 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     return () => cancelAnimationFrame(frame);
     // `finish` cambia en cada pintada; el bucle solo depende de si está grabando.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recording]);
+  }, [live]);
 
   // Si se cierra el chat grabando, se suelta el micrófono.
   useEffect(() => () => stopAll(), []);
 
   function stopAll() {
+    abandoned.current = true;
     const r = rec.current;
     if (!r) return;
     if (r.recorder.state !== "inactive") r.recorder.stop();
@@ -320,7 +345,9 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
 
   async function start() {
     setError(null);
+    abandoned.current = false;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setPhase("idle");
       setError("Este navegador no deja grabar audio.");
       return;
     }
@@ -328,7 +355,13 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     } catch {
+      setPhase("idle");
       setError("Permite el micrófono en el navegador para grabar.");
+      return;
+    }
+    // Se soltó o se descartó mientras el navegador pedía el micrófono.
+    if (abandoned.current || phaseRef.current === "idle") {
+      stream.getTracks().forEach((t) => t.stop());
       return;
     }
     const type = recorderType();
@@ -341,16 +374,22 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.start(250);
     rec.current = { recorder, stream, chunks, started: Date.now(), context, analyser };
+    navigator.vibrate?.(15);
     setSeconds(0);
     setLevels(Array(28).fill(0.08));
-    setRecording(true);
-    onState(true);
+    setLive(true);
   }
 
   async function finish(send: boolean) {
+    setDrag({ x: 0, y: 0 });
+    setPhase("idle");
     const r = rec.current;
-    if (!r) return;
+    if (!r) {
+      abandoned.current = true;
+      return;
+    }
     rec.current = null;
+    setLive(false);
     const stopped = new Promise<void>((resolve) => {
       r.recorder.onstop = () => resolve();
     });
@@ -358,8 +397,6 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     await stopped;
     r.stream.getTracks().forEach((t) => t.stop());
     void r.context.close().catch(() => {});
-    setRecording(false);
-    onState(false);
     const elapsed = (Date.now() - r.started) / 1000;
     // Un toque sin querer (menos de un segundo) no se manda.
     if (!send || elapsed < 1) return;
@@ -370,54 +407,135 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     if (failed) setError(failed);
   }
 
-  if (!recording) {
-    return (
-      <>
-        {error && <p className="absolute bottom-full left-3 right-3 mb-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger lg:left-5 lg:right-5">{error}</p>}
+  function onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
+    if (busy || e.button !== 0) return;
+    press.current = { x: e.clientX, y: e.clientY, at: Date.now(), from: phaseRef.current };
+    if (phaseRef.current !== "idle") return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDrag({ x: 0, y: 0 });
+    setPhase("holding");
+    void start();
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
+    const p = press.current;
+    if (!p || phaseRef.current !== "holding") return;
+    const x = Math.min(0, e.clientX - p.x);
+    const y = Math.min(0, e.clientY - p.y);
+    if (-y >= LOCK_PX) {
+      navigator.vibrate?.(15);
+      setDrag({ x: 0, y: 0 });
+      setPhase("locked");
+    } else if (-x >= CANCEL_PX) {
+      press.current = null;
+      void finish(false);
+    } else {
+      // Se mueve en un solo sentido a la vez, el que más se deslizó.
+      setDrag(-x > -y ? { x, y: 0 } : { x: 0, y });
+    }
+  }
+
+  function onPointerUp() {
+    const p = press.current;
+    press.current = null;
+    if (!p) return;
+    if (p.from === "locked") {
+      if (phaseRef.current === "locked") void finish(true);
+      return;
+    }
+    if (phaseRef.current !== "holding") return;
+    if (Date.now() - p.at < TAP_MS) {
+      setDrag({ x: 0, y: 0 });
+      setPhase("locked");
+    } else void finish(true);
+  }
+
+  // Con el teclado (Enter o espacio): empieza bloqueada y el segundo la manda.
+  function onKeyboardClick(e: React.MouseEvent<HTMLButtonElement>) {
+    if (e.detail !== 0 || busy) return;
+    if (phaseRef.current === "idle") {
+      setPhase("locked");
+      void start();
+    } else if (phaseRef.current === "locked") void finish(true);
+  }
+
+  const cancelProgress = Math.min(1, -drag.x / CANCEL_PX);
+  const lockProgress = Math.min(1, -drag.y / LOCK_PX);
+
+  // El botón no cambia de lugar en el árbol: si se volviera a montar, el
+  // navegador soltaría el dedo a mitad del gesto.
+  return (
+    <div className={phase === "idle" ? "contents" : "flex min-w-0 flex-1 items-center gap-2"}>
+      {phase === "idle" && error && (
+        <p className="absolute bottom-full left-3 right-3 mb-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger lg:left-5 lg:right-5">{error}</p>
+      )}
+      {phase === "locked" && (
+        <button
+          type="button"
+          onClick={() => void finish(false)}
+          aria-label="Descartar nota de voz"
+          title="Descartar"
+          className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-3 hover:bg-danger-soft hover:text-danger"
+        >
+          <Trash2 size={18} />
+        </button>
+      )}
+      {phase !== "idle" && (
+        <div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-xl bg-sunken px-3">
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${cancelProgress > 0.6 ? "bg-ink-3" : "animate-pulse bg-danger"}`} />
+          <span className="w-10 shrink-0 text-sm font-semibold tabular-nums text-ink">{clockOf(seconds)}</span>
+          {phase === "holding" ? (
+            <span
+              style={{ transform: `translateX(${drag.x}px)`, opacity: 1 - cancelProgress * 0.8 }}
+              className="flex min-w-0 flex-1 select-none items-center justify-center gap-1 whitespace-nowrap text-xs font-medium text-ink-3"
+            >
+              <ChevronLeft size={14} className="shrink-0" /> Desliza para cancelar
+            </span>
+          ) : (
+            <span className="flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden">
+              {levels.map((l, i) => (
+                <span key={i} style={{ height: `${Math.round(l * 100)}%` }} className="w-[3px] shrink-0 rounded-full bg-clapi/70" />
+              ))}
+            </span>
+          )}
+        </div>
+      )}
+      <span className="relative shrink-0">
+        {phase === "holding" && (
+          <span
+            style={{ transform: `translate(-50%, ${drag.y * 0.6}px)`, opacity: 0.7 + lockProgress * 0.3 }}
+            className="pointer-events-none absolute bottom-full left-1/2 mb-3 flex flex-col items-center gap-1 rounded-full bg-surface px-2 pb-1.5 pt-2 text-ink-2 shadow-lg ring-1 ring-line"
+          >
+            <Lock size={15} className={lockProgress > 0.6 ? "text-clapi" : undefined} />
+            <ChevronUp size={14} className="animate-bounce" />
+          </span>
+        )}
         <button
           type="button"
           disabled={busy}
-          onClick={() => void start()}
-          aria-label="Grabar nota de voz"
-          title="Grabar nota de voz"
-          className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi text-white disabled:opacity-60"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => {
+            press.current = null;
+            if (phaseRef.current === "holding") void finish(false);
+          }}
+          onClick={onKeyboardClick}
+          onContextMenu={(e) => e.preventDefault()}
+          aria-label={phase === "locked" ? "Enviar nota de voz" : "Mantén presionado para grabar una nota de voz"}
+          title={phase === "locked" ? "Enviar" : "Mantén presionado para grabar · desliza arriba para bloquear"}
+          style={phase === "holding" ? { transform: `translate(${drag.x * 0.3}px, ${drag.y * 0.3}px) scale(1.25)` } : undefined}
+          className="ease-ui flex h-10 w-10 touch-none select-none items-center justify-center rounded-xl bg-clapi text-white disabled:opacity-60 [-webkit-touch-callout:none]"
         >
-          {busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Mic size={17} />}
+          {busy ? (
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+          ) : phase === "locked" ? (
+            <SendHorizontal size={16} />
+          ) : (
+            <Mic size={17} />
+          )}
         </button>
-      </>
-    );
-  }
-
-  return (
-    <div className="flex min-w-0 flex-1 items-center gap-2">
-      <button
-        type="button"
-        onClick={() => void finish(false)}
-        aria-label="Descartar nota de voz"
-        title="Descartar"
-        className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-3 hover:bg-danger-soft hover:text-danger"
-      >
-        <Trash2 size={18} />
-      </button>
-      <div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-xl bg-sunken px-3">
-        <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger" />
-        <span className="w-10 shrink-0 text-sm font-semibold tabular-nums text-ink">{clockOf(seconds)}</span>
-        <span className="flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden">
-          {levels.map((l, i) => (
-            <span key={i} style={{ height: `${Math.round(l * 100)}%` }} className="w-[3px] shrink-0 rounded-full bg-clapi/70" />
-          ))}
-        </span>
-      </div>
-      <button
-        type="button"
-        onClick={() => void finish(true)}
-        aria-label="Enviar nota de voz"
-        title="Enviar"
-        className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi text-white"
-      >
-        <SendHorizontal size={16} />
-      </button>
+      </span>
     </div>
   );
 }
-
