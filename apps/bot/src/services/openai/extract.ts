@@ -7,6 +7,7 @@ import {
   looksLikeCancelRequest,
   looksLikeErrand,
   MAX_CLOCK_MIN,
+  mentionsAnotherDay,
   mentionsCancelNotAsOrder,
   mergeDebtClaim,
   minutesUntilClock,
@@ -157,6 +158,12 @@ function horaCali() {
   return new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
 }
 
+/** «miércoles 16 de diciembre de 2026»: sin la fecha, el modelo tomaba la de
+ *  hoy («16 de Dic», 16/12) por otro día y borraba el tiempo. */
+function fechaCali() {
+  return new Intl.DateTimeFormat("es-CO", { timeZone: "America/Bogota", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(new Date()).replace(",", "");
+}
+
 /** Más de 3 horas no es un domicilio que se esté pidiendo ahora: mejor repreguntar. */
 const MAX_LISTO_MIN = 180;
 
@@ -171,7 +178,7 @@ export async function interpretMessage(
   known: OrderDraft,
   images: DownloadedImage[] = [],
 ): Promise<ExtractionOutcome> {
-  const prompt = `Hora actual: ${horaCali()}\n\nDatos ya capturados:\n${JSON.stringify(knownForModel(known))}\n\nMensaje nuevo del restaurante:\n${messageText || "(sin texto)"}`;
+  const prompt = `Hoy es ${fechaCali()}. Hora actual: ${horaCali()}\n\nDatos ya capturados:\n${JSON.stringify(knownForModel(known))}\n\nMensaje nuevo del restaurante:\n${messageText || "(sin texto)"}`;
   // Las fotos van como parte del mensaje nuevo: una captura del pedido se lee
   // igual que si la hubieran escrito.
   const userContent = images.length
@@ -214,10 +221,15 @@ export async function interpretMessage(
 
     const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
     const raw = JSON.parse(data.choices?.[0]?.message?.content ?? "{}");
+    // El modelo marca «otro día» con solo ver una fecha («Hoy 16 de diciembre,
+    // 7:30 pm», 16/12) y la hora se perdía. Sin otro día en el
+    // texto, es para hoy y la hora cuenta. Con fotos manda el modelo.
+    const sayToday = !images.length && !!messageText.trim() && !mentionsAnotherDay(messageText);
+    const today = (e: Record<string, unknown>) => (sayToday && e.otroDia === true ? { ...e, otroDia: false } : e);
 
     // «Tarjeta» o «datáfono» es pagar con datáfono al recibir, no «ya pagado».
     const entregas = fixPaymentMethod<Interpretation["entregas"][number]>(
-      Array.isArray(raw.entregas) ? raw.entregas.filter((e: unknown): e is Record<string, unknown> => !!e && typeof e === "object").map((e: Record<string, unknown>) => parseDelivery(e)) : [],
+      Array.isArray(raw.entregas) ? raw.entregas.filter((e: unknown): e is Record<string, unknown> => !!e && typeof e === "object").map((e: Record<string, unknown>) => parseDelivery(today(e))) : [],
       messageText,
     );
 
@@ -252,7 +264,7 @@ export async function interpretMessage(
       intent: raw.intencion === "cotizar" || raw.intencion === "pedir" ? raw.intencion : rescue.rescued ? "cotizar" : null,
       confirms: raw.confirma === true,
       confused: rescue.confused && !claim,
-      otherDay: Array.isArray(raw.entregas) && raw.entregas.some((e: unknown) => !!e && typeof e === "object" && (e as Record<string, unknown>).otroDia === true),
+      otherDay: !sayToday && Array.isArray(raw.entregas) && raw.entregas.some((e: unknown) => !!e && typeof e === "object" && (e as Record<string, unknown>).otroDia === true),
       failed: false,
     };
   } catch (error) {

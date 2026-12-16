@@ -44,8 +44,13 @@ describe("pickupPromise", () => {
     assert.deepEqual(pickupPromise({ arrivalMin: 52, free: false, readyInMin: 0 }), { kind: "full", retryMin: 15 });
     assert.deepEqual(pickupPromise({ arrivalMin: 41, free: false, readyInMin: 0 }), { kind: "full", retryMin: 10 });
     assert.deepEqual(pickupPromise({ arrivalMin: 75, free: false, readyInMin: 0 }), { kind: "full", retryMin: 20 });
-    // La moto es la que no llega: aunque la comida tarde, no se recibe.
-    assert.deepEqual(pickupPromise({ arrivalMin: 45, free: false, readyInMin: 50 }), { kind: "full", retryMin: 10 });
+  });
+
+  it("con la comida lista en más de 40, la moto tiene hasta entonces (16/12)", () => {
+    assert.deepEqual(pickupPromise({ arrivalMin: 74.4, free: false, readyInMin: 90 }), ok(90, true));
+    assert.deepEqual(pickupPromise({ arrivalMin: 45, free: false, readyInMin: 50 }), ok(50, true));
+    // Si llega después de que esté lista y pasados los 40, no se recibe.
+    assert.deepEqual(pickupPromise({ arrivalMin: 102, free: false, readyInMin: 90 }), { kind: "full", retryMin: 15 });
   });
 });
 

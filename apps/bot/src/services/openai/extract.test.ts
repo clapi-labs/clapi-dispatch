@@ -193,6 +193,19 @@ describe("interpretMessage: el modelo marca confuso o no devuelve la dirección"
     assert.equal(out.fields.entregas[0].listoEnMinutos, null);
   });
 
+  it("con la fecha de hoy no es otro día y la hora cuenta (16/12)", async () => {
+    // Miércoles 16 de diciembre, 2:50 pm en Cali.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T19:50:00Z") });
+    try {
+      modelSays({ entregas: [{ direccionEntrega: "Carrera 8 # 9-10", listoALas: "19:30", otroDia: true }] });
+      const out = await interpretMessage("Hoy miercoles 16 de diciembre\n7:30 pm\nCarrera 8 #9-10", emptyDraft());
+      assert.equal(out.otherDay, false);
+      assert.equal(out.fields.entregas[0].listoEnMinutos, 280);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
   it("si OpenAI falla, no se confunde con un mensaje confuso", async () => {
     globalThis.fetch = (async () => new Response("no", { status: 400 })) as typeof fetch;
     const out = await interpretMessage(QUESTION, emptyDraft());

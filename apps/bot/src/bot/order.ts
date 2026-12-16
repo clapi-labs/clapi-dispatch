@@ -2,6 +2,7 @@ import {
   CANCEL_REASONS,
   CANT_DO_MESSAGE,
   OTHER_DAY_MESSAGE,
+  OTHER_DAY_QUOTE_NOTE,
   mentionsAnotherDay,
   otherDayReason,
   cancelReason,
@@ -110,7 +111,9 @@ import { updateConversation, type Conversation } from "@/db/queries/conversation
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
-import { interpretMessage } from "@/services/openai/extract";
+import { interpretMessage, parseDelivery } from "@/services/openai/extract";
+
+import { saysReadyNow } from "./ready-now";
 import { downloadImage, type DownloadedImage } from "@/services/whatsapp/client";
 import type { IncomingMessage, TurnPin } from "@/services/whatsapp/types";
 
@@ -590,9 +593,11 @@ export function quoteMessage(
       : draft.soloPrecio
         ? `Hasta ${deliveryLabel(quoted[0])} el domicilio vale ${cop(total)} 🛵`
         : `Serían ${cop(total)} hasta ${deliveryLabel(quoted[0])} 🛵`;
-    const hint = unitHint(quoted, opts.config);
+    // Para otro día no se piden los datos de la moto: lo programa la central si lo pide.
+    const scheduled = draft.otroDia && draft.soloPrecio ? OTHER_DAY_QUOTE_NOTE : null;
+    const hint = scheduled ? null : unitHint(quoted, opts.config);
     return {
-      text: join([opts.intro, read, opts.withPrice === false ? null : price, request, hint, opts.coverageNote]),
+      text: join([opts.intro, read, opts.withPrice === false ? null : price, scheduled ?? request, hint, opts.coverageNote]),
       ...(hint ? { buttons: [{ id: NOT_A_UNIT_BUTTON_ID, title: "No aplica" }] } : {}),
     };
   }
@@ -775,6 +780,8 @@ async function respond(ctx: Context) {
   /** Lo que se había mandado sin los datos del cliente y se soltó al llegar otra dirección. */
   let quotedOnly: string[] = [];
   let droppedOrders: string[] = [];
+  /** El mensaje de un pedido para otro día: se cotiza y se guarda para pasarlo a la central si lo pide. */
+  let scheduled: string | null = null;
 
   // Lo que trae el turno: el texto (con sus fotos), los pines y los botones
   // que mandó seguido (`bot/turns.ts`). Un mensaje suelto es un turno de uno.
@@ -987,6 +994,14 @@ async function respond(ctx: Context) {
           return i >= before.entregas.length || e.listoEnMinutos !== known ? { ...e, listoEnMinutos: said } : e;
         });
       }
+    } else if (!extraction.failed && saysReadyNow(text)) {
+      // «Ya está listo», «Esta listo»: es 0, aunque el modelo no lo anote (16/12,
+      // dos restaurantes: el bot volvía a preguntar el tiempo o callaba).
+      const count = Math.max(extraction.fields.entregas.length, extraction.fields.entregas.length ? 0 : before.entregas.length);
+      extraction.fields.entregas = Array.from({ length: count }, (_, i) => {
+        const e = extraction.fields.entregas[i] ?? parseDelivery({});
+        return e.listoEnMinutos == null && before.entregas[i]?.listoEnMinutos == null ? { ...e, listoEnMinutos: 0 } : e;
+      });
     }
     query = extraction.query;
     intent = extraction.intent;
@@ -1028,11 +1043,25 @@ async function respond(ctx: Context) {
       await escalate(ctx, "El restaurante dio datos confusos o pidió hablar con una persona.");
       return;
     }
-    // Un pedido para otro día no se despacha hoy: lo programa la central.
-    if (extraction.otherDay && mentionsAnotherDay(text, now) && !claim) {
-      await updateConversation(conversation.id, { botPaused: true, escalationReason: otherDayReason(text), draft: null, failedAttempts: 0 });
+    // Un pedido para otro día no se despacha hoy: primero se cotiza, y a la
+    // central (que lo programa) pasa solo cuando dice que sí lo quiere pedir
+    // (16/12: «¿no es para saber qué valor tiene?»).
+    const scheduledOrder = before.otroDia ?? null;
+    const asksToSchedule =
+      !!scheduledOrder &&
+      !claim &&
+      (pressedConfirm ||
+        extraction.confirms ||
+        /\b(?:ag[eé]nd|program|p[ií]del|p[ií]dalo|res[eé]rv|m[aá]nd[ae]l|conf[ií]rm|lo\s+quiero|s[ií]\s+(?:lo\s+)?(?:quiero|pido)|d[aá]le)/i.test(text)) &&
+      !extraction.fields.entregas.some((e) => e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega));
+    if (asksToSchedule) {
+      await updateConversation(conversation.id, { botPaused: true, escalationReason: otherDayReason(scheduledOrder), draft: null, failedAttempts: 0 });
       await say(conversation.id, message.phone, OTHER_DAY_MESSAGE);
       return;
+    }
+    if (extraction.otherDay && mentionsAnotherDay(text, now) && !claim) {
+      extraction.intent = intent = "cotizar";
+      scheduled = text;
     }
 
     // De qué pedido habla: el que citó o, si no citó, el que nombra por su
@@ -1296,6 +1325,7 @@ async function respond(ctx: Context) {
     fresh.forEach((d) => (d.deFoto = images.length > 0));
     draft.entregas.forEach((d) => (d.mensajeOrigen ??= draft.mensajeOrigen ?? dataMessageId(message)));
     draft.soloPrecio = priceOnly || (extraction.intent !== "pedir" && !!before.soloPrecio && draft.entregas.length > 0);
+    draft.otroDia = scheduled ?? (draft.soloPrecio && draft.entregas.length ? (before.otroDia ?? null) : null);
     if (restaurant) draft.origenRestaurante = restaurant.name;
     fromImage = images.length > 0;
     // El modelo repite el tiempo ya capturado: solo cuando cambia es un dato
