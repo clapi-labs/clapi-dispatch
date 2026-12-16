@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.6"
+ENGINE_VERSION = "2026.12.7"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -40,6 +40,11 @@ DEFAULTS = {
     # (14/12, por lo prometido contra lo real del 13/12): una moto con 2 pedidos llega más tarde en la
     # cuenta y, con una libre a poca diferencia, a veces gana la libre.
     "T_PARADA_MIN": 1.0,
+    # Lo más que un pedido ya recogido puede ir en la maleta: un pedido nuevo no puede hacer que se
+    # entregue después de recogido + esto (si ya iba pasado, al menos no lo empeora). Nulo: sin tope.
+    # Apagado: en la simulación de 350 pedidos con 16 motos, 35 min dejaba más pedidos tarde contra
+    # lo prometido (22 % contra 15 %) sin acortar la maleta; con 30 motos no cambiaba nada.
+    "MALETA_MAX_MIN": None,
 
     # F_ruta
     "D50_MIN": 4.0,               # desvío con el que una moto ocupada queda igual que una libre
@@ -61,7 +66,7 @@ DEFAULTS = {
     "F_RUTA_LIBRE": 50.0,
     # Tope de pedidos por moto (#162), igual con demanda alta o baja. Lo que manda son los tiempos: una
     # moto recibe otro solo si se cumplen todas las reglas de retraso, desvío y espera de la comida.
-    "MAX_PEDIDOS": {"pico": 3, "valle": 3},
+    "MAX_PEDIDOS": {"pico": 3, "normal": 3, "valle": 3},
 
     # F_equidad
     "S_EQUIDAD": 2.0,             # escala de F_carga, en entregas
@@ -80,8 +85,23 @@ DEFAULTS = {
     # administradores, los dos la tienen y se turnan por la equidad (docs/ALGORITMO.md, «Administradores»).
     "VENTAJA_ADMIN": 3.5,
 
-    "PESOS": {"pico": (0.70, 0.20, 0.10), "valle": (0.30, 0.10, 0.60)},
-    "BETA": {"pico": 0.2, "valle": 0.5},
+    "PESOS": {"pico": (0.70, 0.20, 0.10), "normal": (0.50, 0.15, 0.35), "valle": (0.30, 0.10, 0.60)},
+    "BETA": {"pico": 0.2, "normal": 0.35, "valle": 0.5},
+
+    # Reglas por nivel de demanda (docs/ALGORITMO.md, «Asignación por nivel»), como asigna la central a
+    # mano. Con una moto libre que llega a tiempo, una ocupada solo se lleva el pedido si le queda de
+    # camino: se desvía hasta `desvio` min y no retrasa lo que ya lleva más de `retraso`. En muy alta,
+    # una ocupada que no lo tiene de camino solo entra si termina lo que lleva en `por_terminar` min: el
+    # pedido espera en el restaurante (con el tiempo ya dicho) y no en una maleta, y a la moto que se
+    # libera le caen los que tiene cerca, en lote. Sin `nivel` en la petición no aplica nada de esto.
+    "REGLAS_NIVEL": {
+        "baja": {"max_pedidos": 3, "desvio": 2.0, "retraso": 3.0},
+        "normal": {"max_pedidos": 3, "desvio": 2.0, "retraso": 5.0},
+        "alta": {"max_pedidos": 3, "desvio": 4.0, "retraso": 8.0},
+        "muy_alta": {"max_pedidos": 3, "desvio": 4.0, "retraso": 10.0, "por_terminar": 5.0},
+    },
+    # Una libre «llega a tiempo» si la comida no la espera más que esto.
+    "LIBRE_TARDE_MAX_MIN": 5.0,
 }
 
 # Si el cliente no contesta, se le espera esto y luego el pedido vuelve al restaurante. Lo usa
@@ -94,7 +114,8 @@ NOMBRES_FACTOR = {"tiempo": "tiempo de llegada al restaurante", "ruta": "optimiz
 
 # La demanda decide cuándo se vuelve al restaurante. Mientras el sistema no la mida (#59), sale del
 # modo: pico = alta, valle = baja.
-DEMANDA_DEL_MODO = {"pico": "alta", "valle": "baja"}
+DEMANDA_DEL_MODO = {"pico": "alta", "normal": "baja", "valle": "baja"}
+NIVELES = ("baja", "normal", "alta", "muy_alta")
 MOTIVOS = ("datafono", "plata")
 
 
@@ -263,6 +284,10 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     # hora. Si ya iba tarde, al menos no la empeora.
     tope_r = {p["pedido"]: max(p["prometido"], t) for p, t in zip(paradas, llegadas_base)
               if p["tipo"] == "R" and p.get("prometido") is not None}
+    # Lo que va en la maleta: no se entrega después de recogido + MALETA_MAX_MIN (o de cuando ya iba).
+    tope_c = {} if c["MALETA_MAX_MIN"] is None else {
+        p["pedido"]: max(p["recogido"] + c["MALETA_MAX_MIN"], t) for p, t in zip(paradas, llegadas_base)
+        if p["tipo"] == "C" and p.get("recogido") is not None}
     # Lo que ya recogió: su entrega está en la ruta y su recogida no.
     a_bordo = {p["pedido"] for p in paradas if p["tipo"] == "C"} - {p["pedido"] for p in paradas if p["tipo"] == "R"}
     t_b = tiempo(restaurante, cliente) if cliente else 0.0
@@ -295,6 +320,9 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
                    for p, t in zip(secuencia, llegadas)):
                 continue
+            if any(p["tipo"] == "C" and p["pedido"] in tope_c and t > tope_c[p["pedido"]] + 1e-6
+                   for p, t in zip(secuencia, llegadas)):
+                continue
             if mejor and llegadas[-1] >= mejor["fin"]:
                 continue
             if regresos_con_comida(secuencia, c) > malos_base:
@@ -319,6 +347,8 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
         "retraso_actual_min": mejor["retraso"],
         # Cuánto se demora lo que ya lleva en la maleta por devolverse a recoger el nuevo (0 si no se devuelve).
         "retraso_a_bordo_min": mejor["retraso_a_bordo"],
+        # Cuándo terminaba lo que ya llevaba, sin el pedido nuevo.
+        "fin_base_min": llegadas_base[-1] if llegadas_base else 0.0,
         "plan": mejor["secuencia"],  # paradas en el orden elegido; las del pedido nuevo tienen pedido=None
         "aprovecha": aprovecha,
         "aplazados": aplazados,
@@ -375,7 +405,7 @@ def reservar(motos, reservas, radio_km, max_pedidos, multipedido, tiempo, c, dem
 
 
 def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0.0, multipedido=True,
-            tiempo=None, c=DEFAULTS, demanda=None, restaurante_id=None, prometido=None, reservas=()):
+            tiempo=None, c=DEFAULTS, demanda=None, restaurante_id=None, prometido=None, reservas=(), nivel=None):
     """Calcula el Score de cada moto para un pedido y las ordena de mejor a peor.
 
     motos: dicts con id, lat, lon, sin_senal, entregas, cuota, disponible_desde_ts, paradas
@@ -383,6 +413,7 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
     (t_listo) van en minutos desde `ahora`.
     tiempo: función (a, b) -> minutos de viaje. Por defecto, Haversine × FACTOR_RUTA.
     demanda: "alta" o "baja"; por defecto, la del modo.
+    nivel: el nivel de demanda (baja, normal, alta, muy_alta): las reglas de REGLAS_NIVEL. Sin nivel, no aplican.
     prometido: minutos hasta la hora que se le prometió al restaurante (#161). Si alguna moto llega
     a tiempo, solo compiten esas.
     reservas: pedidos confirmados, con hora prometida, que todavía esperan moto: {pedido, restaurante,
@@ -393,7 +424,8 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
     tiempo = tiempo or tiempo_haversine(c)
     demanda = demanda or DEMANDA_DEL_MODO[modo]
     w1, w2, w3 = pesos(modo, multipedido, c)
-    max_pedidos = c["MAX_PEDIDOS"][modo]
+    reglas = c["REGLAS_NIVEL"][nivel] if nivel else None
+    max_pedidos = reglas["max_pedidos"] if reglas else c["MAX_PEDIDOS"][modo]
     antes = [r for r in reservas if not r.get("posterior")]
     despues = [r for r in reservas if r.get("posterior")]
     if antes:
@@ -440,6 +472,28 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
                 r.update(motivo="desvio", motivo_texto=f"Se desviaría {ruta['desvio_min']:.0f} min "
                                                         f"y hay otra moto con menos de {c['DESVIO_MAX_MIN']:g}")
         candidatas = sin_vuelta
+
+    # Por nivel: con una libre que llega a tiempo, la ocupada solo si le queda de camino; en muy alta,
+    # la ocupada que no lo tiene de camino solo si está por terminar.
+    if reglas:
+        def de_camino(ruta):
+            return ruta["desvio_min"] <= reglas["desvio"] and ruta["retraso_actual_min"] <= reglas["retraso"]
+
+        hay_libre = any(libre(m) and max(0.0, ruta["t_a"] - t_listo) <= c["LIBRE_TARDE_MAX_MIN"]
+                        for m, _, ruta in candidatas)
+        quedan = []
+        for m, r, ruta in candidatas:
+            if libre(m) or de_camino(ruta):
+                quedan.append((m, r, ruta))
+            elif hay_libre:
+                r.update(motivo="hay_libre", motivo_texto=f"Se desviaría {ruta['desvio_min']:.0f} min o retrasaría "
+                                                          f"{ruta['retraso_actual_min']:.0f} lo que lleva, y hay una moto libre que llega a tiempo")
+            elif "por_terminar" in reglas and ruta["fin_base_min"] > reglas["por_terminar"]:
+                r.update(motivo="muy_alta", motivo_texto=f"Termina lo que lleva en {ruta['fin_base_min']:.0f} min y no le queda "
+                                                         f"de camino: con demanda muy alta el pedido espera en el restaurante")
+            else:
+                quedan.append((m, r, ruta))
+        candidatas = quedan
 
     # Lo prometido al restaurante (#161): si alguna moto llega a tiempo, compiten solo esas.
     if prometido is not None:
@@ -538,12 +592,12 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
     # Sin ganadora porque todas tienen el cupo lleno (lo reservado cuenta): en cuánto llegaría al
     # restaurante la primera que termine lo que lleva. Con esto el bot le dice al restaurante el tiempo
     # de verdad, o que no se puede, en vez del de siempre (#160).
-    llenas = {r["id"] for r in resultados if r["motivo"] == "capacidad"}
+    llenas = {r["id"] for r in resultados if r["motivo"] in ("capacidad", "muy_alta")}
     sin_cupo = None
     if ganador is None and llenas:
         sin_cupo = min(recorrer((m["lat"], m["lon"]), m["paradas"] + [{"tipo": "R", "punto": restaurante, "pedido": None}],
                                 tiempo, c["T_PARADA_MIN"])[0][-1] for m in motos if m["id"] in llenas)
-    return {"motos": elegibles + excluidas, "pesos": [w1, w2, w3], "modo": modo, "demanda": demanda,
+    return {"motos": elegibles + excluidas, "pesos": [w1, w2, w3], "modo": modo, "demanda": demanda, "nivel": nivel,
             "llegada_sin_cupo_min": sin_cupo,
             "despacho": despacho, "ganador": ganador, "plan": planes.get(ganador), "explicacion": explicacion}
 
@@ -598,6 +652,9 @@ def evaluar_peticion(peticion):
     demanda = peticion.get("demanda") or DEMANDA_DEL_MODO[modo]
     if demanda not in ("alta", "baja"):
         raise ValueError(f"Demanda desconocida: {demanda}")
+    nivel = peticion.get("nivel")
+    if nivel is not None and nivel not in NIVELES:
+        raise ValueError(f"Nivel de demanda desconocido: {nivel}")
     pedido = peticion["pedido"]
     if not pedido.get("cliente"):
         raise ValueError("pedido.cliente es obligatorio")
@@ -612,6 +669,8 @@ def evaluar_peticion(peticion):
             q["t_listo"] = minutos_hasta(p["listo_ts"])
         if p.get("prometido_ts") is not None:
             q["prometido"] = minutos_hasta(p["prometido_ts"])
+        if p.get("recogido_ts") is not None:
+            q["recogido"] = (p["recogido_ts"] - ahora) / 60  # ya pasó: negativo
         return q
 
     motos = [dict(m, paradas=[con_minutos(p) for p in m.get("paradas", [])]) for m in peticion["motos"]]
@@ -627,7 +686,7 @@ def evaluar_peticion(peticion):
                  multipedido=bool(peticion["multipedido"]), tiempo=tiempo, c=c, demanda=demanda,
                  restaurante_id=pedido.get("restaurante_id"),
                  prometido=minutos_hasta(pedido["prometido_ts"]) if pedido.get("prometido_ts") is not None else None,
-                 reservas=reservas)
+                 reservas=reservas, nivel=nivel)
     if pedidos == "osrm":
         usos = tiempo.usos
         tiempos.update(tramos_calle=usos["calle"], tramos_linea_recta=usos["linea_recta"],
@@ -652,6 +711,7 @@ def evaluar_peticion(peticion):
         "engine_version": ENGINE_VERSION,
         "modo": ev["modo"],
         "demanda": ev["demanda"],
+        "nivel": ev["nivel"],
         "pesos": ev["pesos"],
         "despacho": {"listo_ts": pedido["listo_ts"], "despachar_ts": round(ahora + faltan * 60),
                      "faltan_min": round(faltan, 1)},
