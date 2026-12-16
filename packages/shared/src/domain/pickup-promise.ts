@@ -38,11 +38,15 @@ const ceil5 = (n: number) => Math.ceil(n / 5) * 5;
  * - `readyInMin`: minutos hasta que la comida esté lista (0 si ya lo está).
  */
 export function pickupPromise({ arrivalMin, free, readyInMin }: { arrivalMin: number; free: boolean; readyInMin: number }): PickupPromise {
-  if (arrivalMin > MAX_PICKUP_MIN) {
-    // Un pedido que entre en X min espera lo mismo menos X: la moto sigue su ruta igual.
-    return { kind: "full", retryMin: Math.min(RETRY_MAX, Math.max(RETRY_MIN, ceil5(arrivalMin - MAX_PICKUP_MIN))) };
-  }
   const ready = Math.max(0, Math.ceil(readyInMin));
+  // Con la comida lista en más de 40 min, la moto tiene hasta entonces: solo no
+  // se recibe si llega después (16/12: lista en 90, la moto
+  // llegaba en 74 y se rechazó por demanda).
+  const limit = Math.max(MAX_PICKUP_MIN, ready);
+  if (arrivalMin > limit) {
+    // Un pedido que entre en X min espera lo mismo menos X: la moto sigue su ruta igual.
+    return { kind: "full", retryMin: Math.min(RETRY_MAX, Math.max(RETRY_MIN, ceil5(arrivalMin - limit))) };
+  }
   // La comida tarda más que la moto: llega para cuando esté lista. No es una demora nuestra.
   if (ready > STANDARD_PICKUP_MIN && ready >= arrivalMin) return { kind: "ok", minutes: ready, food: true };
   const t = Math.max(arrivalMin, ready);

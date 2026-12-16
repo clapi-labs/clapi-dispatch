@@ -235,6 +235,20 @@ La salud en vivo (disco, base, memoria) también se ve en el portal, en **Salud 
 
 ---
 
+## 5. Prueba de un día de 350 pedidos
+
+Simulación de punta a punta (bot, engine de verdad, base desechable, motos que se mueven y entregan; sin WhatsApp). El ritmo sale de la curva por hora del sábado 12/12 (179 pedidos) llevada al doble, con picos de unos 84 por hora, los restaurantes pidiendo en la proporción de ese día y, a veces, otro pedido seguido del mismo restaurante. Solo se usaron conteos y tiempos.
+
+```bash
+# base «test» migrada (DATABASE_URL=… npm run db:migrate)
+TEST_DATABASE_URL=postgres://…/test npm run bot:demanda-350
+DEMANDA_MOTOS=30 npm run bot:demanda-350                  # cuántas motos hacen falta
+DEMANDA_OPENAI_PCT=15 npm run bot:demanda-350             # 15 % de los pedidos lo lee OpenAI de verdad
+DEMANDA_ESCALA=0.05 DEMANDA_MOTOS=6 npm run bot:demanda-350   # prueba rápida de que todo arranca (20 s)
+```
+
+Por defecto, 20 restaurantes y 16 motos (las del sábado), todo con la lectura de OpenAI simulada: no cuesta nada. Con `DEMANDA_OPENAI_PCT` se gasta la llave de `.env.local` (unos 0,2 centavos de dólar por pedido leído; 350 pedidos al 100 % no pasan de unos 2 dólares). Imprime pedidos recibidos, no recibidos por demanda, pendientes y carga máximos, tiempos hasta el restaurante contra lo prometido, tiempo en la maleta y lo raro (moto libre con pedido esperando, promesas incumplidas, pedidos sin terminar). No prueba los límites de Meta ni el comportamiento real de los domiciliarios.
+
 ## Resumen
 
 - Escribir en Conversaciones ya no repinta la bandeja ni el hilo, y el envío nunca bloquea la caja.

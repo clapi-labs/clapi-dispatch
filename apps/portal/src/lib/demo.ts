@@ -11,6 +11,7 @@
  * ver llegar la burbuja amarilla y oír la alerta.
  */
 import { needsHelp, TAKEOVER_REASON } from "@/lib/chat";
+import { playAlarm, playChime } from "@/lib/sound";
 import { byDay, onDay, summarize, type DeliveredRow } from "@/lib/settlement-calc";
 import { bogotaDate, weekRange } from "@/lib/week";
 import type {
@@ -145,6 +146,11 @@ const threads = new Map<number, ChatMessage[]>([
   [
     2,
     [
+      msg(
+        "bot",
+        "🛵 *Juan, tienes un nuevo pedido E-94*\n\n*Recoge en:* Tortas del Gordo · zona comercial Altos del Caney, Cra. 86 #38 111 Local 11, Comuna 17, Cali, Valle del Cauca\nhttps://www.google.com/maps/dir/?api=1&destination=3.3793962041312406,-76.52097309563567\n\n*Está listo:* ya, desde las 11:02.\n\n*Llévalo a:* Univ. Autónoma\n\n*Cliente:* Paula Delgado · 310 891 6201\n\n💵 *Tu domicilio:* $ 9.000, te lo paga el restaurante.\n\n*Indicaciones:* _cuando llegue por la portería, pregunta por Paula_. Si no contesta, escribe ~cancelado~ aquí.\n- Pide la factura\n- Cobra solo el domicilio",
+        40,
+      ),
       msg("restaurant", "Ya recogí en Donde Lucho", 14),
       msg("bot", "¡Perfecto! Entrega en Calle 18 #122-35, Valle del Lili. Cobra $45.000 en efectivo.", 14),
       msg("restaurant", "El cliente no contesta", 9),
@@ -399,4 +405,15 @@ export function installDemo() {
     pushMessage(4, "bot", "Te paso con una persona de la central. Ya te escriben.");
     Object.assign(c, { botPaused: true, escalationReason: "El restaurante dio datos confusos o pidió hablar con una persona.", draft: null });
   }, 20_000);
+
+  // A los 40 s, la entrega de Donde Lucho se atasca (bloqueo crítico): suena el aviso grave, distinto al timbre de los chats.
+  setTimeout(() => {
+    const t = trips.find((x) => x.status === "en_route" && x.originRestaurantName === "Donde Lucho");
+    if (t) Object.assign(t, { blockageKind: "delivery_late", blockageAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    // El portal solo vuelve a pedir los viajes con un aviso en vivo o al volver a la pestaña: se simula ese aviso.
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, 40_000);
+
+  // Para oír los sonidos sin esperar: `__sonidos.chat()` y `__sonidos.critico()` en la consola del navegador.
+  Object.assign(window, { __sonidos: { chat: playChime, critico: playAlarm } });
 }
