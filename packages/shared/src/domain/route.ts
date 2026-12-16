@@ -1,4 +1,4 @@
-import type { DemandLevel } from "./demand";
+import { isBusyDemand, type DemandLevel } from "./demand";
 import { orderStops, type RouteStop, type StopKind } from "./phase";
 import { normalizeName } from "./restaurant-identity";
 import type { ReturnDebtReason } from "./return-debts";
@@ -53,7 +53,7 @@ export function orderRoute(
   const all = orderStops(plan, [...trips, ...routed.map((r) => ({ id: r.id, stops: ["B" as StopKind] }))]);
   const known = (s: RouteStop) => plan?.some((p) => p.tipo === s.tipo && p.pedido === s.pedido) ?? false;
   const fresh = all.filter((s) => s.tipo === "B" && !known(s));
-  if (level === "alta" || !fresh.length) return all;
+  if (isBusyDemand(level) || !fresh.length) return all;
 
   const route = all.filter((s) => !fresh.includes(s));
   const at = firstEmptyHanded(route);
