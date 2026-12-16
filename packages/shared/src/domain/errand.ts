@@ -106,3 +106,64 @@ export function errandAssignedText(code: string, courierName: string | null | un
 export function errandDeliveredText(code: string, at: string): string {
   return `🛍️ Encargo ${code} entregado a las ${at} ✅`;
 }
+
+// ---------------------------------------------------------------------------
+// El encargo que la central crea a mano desde el chat
+// ---------------------------------------------------------------------------
+
+export type ManualErrandInput = {
+  /** Qué hay que hacer, en palabras de la central. */
+  request: string;
+  /** Dónde se compra o se recoge, si se sabe. */
+  place: string | null;
+  /** Dónde se entrega cuando no es en el restaurante. */
+  deliverTo: string | null;
+  /** La plata que va en la compra, aparte de lo que vale el encargo. */
+  purchase: number | null;
+  /** Lo que vale el encargo, el que fijó la central. */
+  price: number;
+};
+
+/** La línea de la nota que dice que se entrega en otra parte. */
+const DELIVER_TO_LABEL = "Entregar en: ";
+
+/** Lo que mandó el formulario, ya limpio, o el primer error en palabras de la central. */
+export function parseManualErrand(body: unknown): { ok: true; value: ManualErrandInput } | { ok: false; error: string } {
+  const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+  const line = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) || null : null);
+  const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : null);
+
+  // Los renglones se conservan: una lista de compras se lee mejor así.
+  const request =
+    typeof b.request === "string"
+      ? b.request
+          .split("\n")
+          .map((l) => l.replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .join("\n")
+          .slice(0, 350)
+      : "";
+  if (!request) return { ok: false, error: "Falta qué hay que hacer" };
+
+  const price = amount(b.price);
+  if (price === null) return { ok: false, error: "Falta el valor del encargo" };
+
+  return { ok: true, value: { request, place: line(b.place, 80), deliverTo: line(b.deliverTo, 100), purchase: amount(b.purchase), price } };
+}
+
+/** Lo que guarda el encargo y lee el domiciliario: todo en la nota del viaje. */
+export function errandNotes({ request, place, deliverTo, purchase }: ManualErrandInput): string {
+  return [
+    request,
+    place ? `Dónde: ${place}` : null,
+    purchase ? `Plata para la compra: $ ${purchase.toLocaleString("es-CO")}` : null,
+    deliverTo ? `${DELIVER_TO_LABEL}${deliverTo}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Si el encargo se entrega en una dirección distinta del restaurante. */
+export function errandElsewhere({ notes, deliveryAddress }: { notes: string | null; deliveryAddress: string }): boolean {
+  return !!notes?.split("\n").includes(`${DELIVER_TO_LABEL}${deliveryAddress}`);
+}
