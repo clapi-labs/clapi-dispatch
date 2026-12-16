@@ -9,9 +9,9 @@ import path from "node:path";
  *
  * - **Para guardar** y escucharlas en el portal: M4A (AAC), que suena en
  *   cualquier navegador, también en el iPhone, donde un OGG no.
- * - **Para enviar** por WhatsApp: OGG con Opus, el único formato que WhatsApp
- *   muestra como nota de voz. Lo que graba el navegador (WebM en Chrome, MP4 en
- *   Safari) no lo acepta tal cual.
+ * - **Para enviar** por WhatsApp lo que graba la central: el mismo M4A, como
+ *   audio. Lo que graba el navegador (WebM en Chrome) WhatsApp no lo acepta, y
+ *   como nota de voz (`toWhatsAppVoice`) Meta no la entregaba (131053).
  *
  * Sin ffmpeg (en local, por ejemplo) devuelve `null` y quien llama decide.
  */

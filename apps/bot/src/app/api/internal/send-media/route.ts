@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, getBusinessState, recordSignal, schema } from "@dispatch/shared/db";
 
 import { recordMessage } from "@/db/queries/conversation";
-import { toWhatsAppVoice } from "@/services/media/audio";
+import { toPortalAudio } from "@/services/media/audio";
 import { MAX_AUDIO_BYTES, MAX_DOCUMENT_BYTES, storeFile, storeImageBytes } from "@/services/media/store";
 import { MAX_IMAGE_BYTES, sendMedia, uploadMedia } from "@/services/whatsapp/client";
 
@@ -32,8 +32,10 @@ type Body = { conversationId?: number; kind?: string; mime?: string; filename?: 
  * (`/api/internal/send`): el chat queda intervenido y el mensaje en el hilo
  * como `agent`, con su archivo guardado para verlo u oírlo ahí.
  *
- * La nota de voz llega como la grabó el navegador (WebM, MP4 u OGG) y se pasa
- * a OGG/Opus, el formato de las notas de voz de WhatsApp.
+ * La nota de voz llega como la grabó el navegador (WebM, MP4 u OGG) y sale a
+ * WhatsApp como audio M4A (AAC). Como nota de voz (OGG/Opus con `voice`) Meta
+ * la aceptaba al enviarla pero no la entregaba (131053): en producción no llegó
+ * ninguna.
  */
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response("Unauthorized", { status: 401 });
@@ -56,17 +58,17 @@ export async function POST(request: Request) {
   const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
   if (!conversation) return Response.json({ error: "No existe" }, { status: 404 });
 
-  // Lo que se manda a WhatsApp: la foto o el documento tal cual; el audio, como nota de voz.
-  const filename = (body.filename?.trim() || (kind === "document" ? "documento" : kind === "image" ? "foto.jpg" : "nota-de-voz.ogg")).slice(0, 200);
+  // Lo que se manda a WhatsApp: la foto o el documento tal cual; el audio, en M4A.
+  const filename = (body.filename?.trim() || (kind === "document" ? "documento" : kind === "image" ? "foto.jpg" : "nota-de-voz.m4a")).slice(0, 200);
   let out: { bytes: Buffer; mime: string } = { bytes, mime };
   if (kind === "audio") {
-    const voice = await toWhatsAppVoice(bytes);
-    if (!voice) return Response.json({ error: "No se pudo preparar la nota de voz", reason: "convert_failed" }, { status: 502 });
-    out = { bytes: voice.bytes, mime: voice.mime };
+    const audio = await toPortalAudio(bytes);
+    if (!audio) return Response.json({ error: "No se pudo preparar la nota de voz", reason: "convert_failed" }, { status: 502 });
+    out = { bytes: audio.bytes, mime: audio.mime };
   }
 
-  // Lo que se guarda para verlo en el chat del portal.
-  const stored = kind === "image" ? await storeImageBytes(bytes) : await storeFile({ bytes, mime }, kind, kind === "document" ? filename : null);
+  // Lo que se guarda para verlo en el chat del portal (el audio ya va en M4A).
+  const stored = kind === "image" ? await storeImageBytes(bytes) : await storeFile(out, kind, kind === "document" ? filename : null);
 
   // Como un texto de la central: el chat queda intervenido (salvo en la pausa general).
   if (!(await getBusinessState()).paused) {
@@ -77,11 +79,11 @@ export async function POST(request: Request) {
     if (!conversation.botPaused) await recordSignal("takeover");
   }
 
-  const mediaId = await uploadMedia(out.bytes, out.mime, kind === "audio" ? "nota-de-voz.ogg" : filename, max);
+  const mediaId = await uploadMedia(out.bytes, out.mime, kind === "audio" ? "nota-de-voz.m4a" : filename, max);
   const sent: { ok: true; messageId: string | null } | { ok: false; reason: string } = mediaId
     ? await sendMedia(
         conversation.phone,
-        kind === "audio" ? { kind, id: mediaId, voice: true } : kind === "document" ? { kind, id: mediaId, filename, caption } : { kind, id: mediaId, caption },
+        kind === "audio" ? { kind, id: mediaId, voice: false } : kind === "document" ? { kind, id: mediaId, filename, caption } : { kind, id: mediaId, caption },
       )
     : { ok: false, reason: "upload_failed" };
 
