@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, sql } from "drizzle-orm";
 
 import { db, meterTurn, needsHelpCondition, recordSignal, schema } from "@dispatch/shared/db";
@@ -15,6 +17,12 @@ import { THREAD_PAGE, type ThreadPage } from "@/lib/thread";
  *  WhatsApp son la misma persona. */
 function last10(phone: string) {
   return phone.replace(/\D/g, "").slice(-10);
+}
+
+/** El enlace a la foto (`app/api/foto`), con una huella que cambia si cambia la foto. */
+function photoUrl(kind: "moto" | "restaurante", id: number, photo: string | null): string | null {
+  if (!photo) return null;
+  return `/api/foto/${kind}/${id}?v=${createHash("sha1").update(photo).digest("hex").slice(0, 12)}`;
 }
 
 /** Cuántos chats trae la bandeja. */
@@ -58,19 +66,20 @@ export async function listConversations() {
       .limit(INBOX_LIMIT),
     lastMessages(INBOX_LIMIT),
     db
-      .select({ name: schema.couriers.name, phone: schema.couriers.phone, photo: schema.couriers.photo })
+      .select({ id: schema.couriers.id, name: schema.couriers.name, phone: schema.couriers.phone, photo: schema.couriers.photo })
       .from(schema.couriers)
       .where(eq(schema.couriers.active, true)),
     db
-      .select({ name: schema.restaurants.name, phone: schema.restaurants.phone, photo: schema.restaurants.photo })
+      .select({ id: schema.restaurants.id, name: schema.restaurants.name, phone: schema.restaurants.phone, photo: schema.restaurants.photo })
       .from(schema.restaurants)
       .where(and(eq(schema.restaurants.active, true), isNotNull(schema.restaurants.phone))),
   ]);
 
   const lastByConversation = new Map(recent.map((m) => [Number(m.conversation_id), m]));
 
-  const courierByPhone = new Map(fleet.map((c) => [last10(c.phone), { name: c.name, photo: c.photo }]));
-  const restaurantByPhone = new Map(restaurants.flatMap((r) => (r.phone ? [[last10(r.phone), { name: r.name, photo: r.photo }]] : [])));
+  // La foto va como enlace (`/api/foto/…`), no la imagen entera: la lista se baja con cada mensaje.
+  const courierByPhone = new Map(fleet.map((c) => [last10(c.phone), { name: c.name, photo: photoUrl("moto", c.id, c.photo) }]));
+  const restaurantByPhone = new Map(restaurants.flatMap((r) => (r.phone ? [[last10(r.phone), { name: r.name, photo: photoUrl("restaurante", r.id, r.photo) }]] : [])));
 
   return conversations
     .map((c) => {

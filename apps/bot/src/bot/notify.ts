@@ -36,6 +36,8 @@ import {
 } from "@dispatch/shared/db";
 import {
   aboardBefore,
+  isBusyDemand,
+  returnsDemand,
   courierCancelledText,
   courierRemovedText,
   customerWaitEndsAt,
@@ -808,9 +810,9 @@ export async function notifyFinished(tripId: number, word: "terminado" | "devuel
     await courierSay(row.courier.id, row.courier.phone, done, { replyTo, tripId });
     return;
   }
-  // Con demanda baja y libre, la plata no se anota y ya: que aproveche y pase
+  // Con demanda baja o normal y libre, la plata no se anota y ya: que aproveche y pase
   // a pagar (entra en su ruta). Así no le llegan dos mensajes seguidos.
-  const idle = (await getDemandLevel()) === "baja" && !(await hasOpenTrips(row.courier.id));
+  const idle = !isBusyDemand(await getDemandLevel()) && !(await hasOpenTrips(row.courier.id));
   for (const [i, debt] of debts.entries()) {
     const text = idle && debt.reason === "plata" ? await idlePayReminder(debt) : await debtReminder(debt);
     if (!text) continue;
@@ -847,7 +849,7 @@ async function idlePayReminder(debt: ReturnDebtView) {
  * alta la plata nunca genera un regreso. Devuelve los pendientes que avisó.
  */
 export async function nudgeIdlePayments(): Promise<number[]> {
-  if ((await getDemandLevel()) !== "baja") return [];
+  if (isBusyDemand(await getDemandLevel())) return [];
   const idle = await db
     .select({ id: schema.couriers.id, phone: schema.couriers.phone })
     .from(schema.couriers)
@@ -946,7 +948,7 @@ export async function handleRestaurantDebtClaim(
     };
   });
 
-  const decision = decideDebtClaim(input.claim, candidates, demand);
+  const decision = decideDebtClaim(input.claim, candidates, returnsDemand(demand));
   if (decision.kind === "auto") {
     const targetGroups = groups.filter(
       (g) => g.courierId === decision.courierId && (!input.claim.reason || g.reason === input.claim.reason),
@@ -1034,7 +1036,7 @@ export async function remindClosingDebts(now = new Date()): Promise<number[]> {
         busy: await hasOpenTrips(p.courierId),
       });
     }
-    const decision = decideDebtClaim({ reason: g.reason, closing: true }, candidates, demand);
+    const decision = decideDebtClaim({ reason: g.reason, closing: true }, candidates, returnsDemand(demand));
     if (decision.kind !== "auto" || decision.courierId !== g.courierId) continue;
 
     const ids = g.debts.map((d) => d.id);

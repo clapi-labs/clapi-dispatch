@@ -28,7 +28,7 @@ def peticion(motos, listo_en=0, **extra):
 class Respuesta(unittest.TestCase):
     def test_campos(self):
         r = algoritmo.evaluar_peticion(peticion([moto("Ana")]))
-        self.assertEqual(set(r), {"engine_version", "modo", "demanda", "pesos", "despacho", "ganador", "plan", "motos",
+        self.assertEqual(set(r), {"engine_version", "modo", "demanda", "nivel", "pesos", "despacho", "ganador", "plan", "motos",
                                   "explicacion", "tiempos", "llegada_sin_cupo_min"})
         self.assertEqual(r["tiempos"], {"pedido": "haversine", "fuente": "haversine", "respaldo": None})
         self.assertEqual(r["engine_version"], algoritmo.ENGINE_VERSION)

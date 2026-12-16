@@ -39,12 +39,12 @@ import { env } from "@/env";
 const ENGINE_TIMEOUT_MS = 3_000;
 
 /** La configuración del engine, el interruptor de km por calle y la demanda
- *  medida en vivo (alta = pico, baja = valle; docs/ALGORITMO.md, «Demanda»),
+ *  medida en vivo (baja, normal, alta, muy alta; docs/ALGORITMO.md, «Demanda»),
  *  con los números que la decidieron. */
 type EngineRunConfig = EngineConfig & {
   porCalle: boolean;
   demanda: DemandLevel;
-  modo: "pico" | "valle";
+  modo: "pico" | "normal" | "valle";
   demand: { level: DemandLevel; metrics: DemandMetrics | null };
 };
 
@@ -196,6 +196,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
         ...a.trip,
         phase: tripPhase({ ...a.assignment, status: a.trip.status }),
         customerWaitEndsAt: a.assignment.customerWaitAt ? customerWaitEndsAt({ customerWaitAt: a.assignment.customerWaitAt }, botConfig) : null,
+        pickedUpAt: a.assignment.pickedUpAt,
       })),
   }));
 }

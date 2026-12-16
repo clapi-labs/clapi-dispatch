@@ -2,6 +2,7 @@ import {
   hasSignal,
   modeForDemand,
   orderRoute,
+  returnsDemand,
   stopsForPhase,
   type DemandLevel,
   type ReturnDebtReason,
@@ -33,7 +34,12 @@ export type SnapshotTrip = {
 };
 
 /** Un viaje que el motorizado lleva encima: qué le falta depende de la fase. */
-export type SnapshotActiveTrip = SnapshotTrip & { phase: TripPhase; customerWaitEndsAt: Date | null };
+export type SnapshotActiveTrip = SnapshotTrip & {
+  phase: TripPhase;
+  customerWaitEndsAt: Date | null;
+  /** Cuándo lo recogió: el engine no le alarga la maleta más allá de `MALETA_MAX_MIN`. */
+  pickedUpAt?: Date | null;
+};
 
 export type SnapshotCourier = {
   id: number;
@@ -65,10 +71,11 @@ export type SnapshotReturn = {
 
 /** `porCalle` (settings.routing_config): los minutos de viaje con los km por
  *  calle de OSRM, los mismos con que se cotiza. Si no, línea recta × 1,3.
- *  `demanda`: alta o baja, medida en vivo (#59); decide el modo (alta = pico,
- *  baja = valle) y cuándo se vuelve al restaurante (#60). El algoritmo no
+ *  `demanda`: el nivel medido en vivo (baja, normal, alta, muy alta; #59):
+ *  decide los pesos, las reglas de asignación de cada nivel (`nivel`) y cuándo
+ *  se vuelve al restaurante (`demanda`, alta o baja; #60). El algoritmo no
  *  supone regresos: solo cuentan los pendientes que existen. */
-export type EngineSettings = { radioKm: number; multipedido: boolean; porCalle?: boolean; demanda: DemandLevel; modo?: "pico" | "valle" };
+export type EngineSettings = { radioKm: number; multipedido: boolean; porCalle?: boolean; demanda: DemandLevel; modo?: "pico" | "normal" | "valle" };
 
 type Parada = {
   tipo: StopKind;
@@ -78,6 +85,8 @@ type Parada = {
   listo_ts?: number;
   /** En `R`, la hora prometida al restaurante: un pedido nuevo no la puede pasar (#161). */
   prometido_ts?: number;
+  /** En `C`, cuándo se recogió: lo que va en la maleta no se alarga más allá del tope. */
+  recogido_ts?: number;
   motivo?: EngineReason;
   restaurante_id?: number;
 };
@@ -93,8 +102,11 @@ const engineReason = (reason: ReturnDebtReason): EngineReason => (reason === "pl
 
 export type EvaluarRequest = {
   ahora: number;
-  modo: "pico" | "valle";
-  demanda: DemandLevel;
+  modo: "pico" | "normal" | "valle";
+  /** Para los regresos al restaurante: baja y normal van como baja. */
+  demanda: "alta" | "baja";
+  /** El nivel de demanda: las reglas con que se asigna en cada uno. */
+  nivel: DemandLevel;
   multipedido: boolean;
   radio_km: number;
   pedido: { id: number; restaurante: [number, number]; cliente: [number, number]; listo_ts: number; prometido_ts?: number; restaurante_id?: number };
@@ -159,6 +171,7 @@ function paradasDe(c: SnapshotCourier, trips: SnapshotActiveTrip[], level: Deman
       };
     }
     if (tipo === "W" && t.customerWaitEndsAt) return { tipo, punto, pedido, listo_ts: seconds(t.customerWaitEndsAt) };
+    if (tipo === "C" && t.pickedUpAt) return { tipo, punto, pedido, recogido_ts: seconds(t.pickedUpAt) };
     return { tipo, punto, pedido };
   });
 }
@@ -227,7 +240,8 @@ export function buildEvaluarRequest(
     request: {
       ahora: seconds(now),
       modo: settings.modo ?? modeForDemand(settings.demanda),
-      demanda: settings.demanda,
+      demanda: returnsDemand(settings.demanda),
+      nivel: settings.demanda,
       multipedido: settings.multipedido && !unlocated,
       radio_km: settings.radioKm,
       pedido: {

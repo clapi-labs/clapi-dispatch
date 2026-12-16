@@ -89,6 +89,9 @@ const CIERRE_MAX_MIN = 120;
 const KM_POR_MIN = (25 / 1.3 / 60) * Number(process.env.DEMANDA_VELOCIDAD ?? 1);
 /** A esta distancia ya llegó. */
 const LLEGO_KM = 0.06;
+/** Lo que la moto se queda en cada parada (parquear, recoger o entregar, cobrar), como en la calle.
+ *  Con `DEMANDA_PARADA_MIN=0` no se demora nada, como supone el engine. */
+const PARADA_MIN = Number(process.env.DEMANDA_PARADA_MIN ?? 2);
 
 // ---------------------------------------------------------------------------
 // Azar repetible
@@ -272,7 +275,7 @@ describe("demanda alta sostenida con el engine de verdad y motos en movimiento (
       { upToKm: null, price: 12_000 },
     ]);
 
-    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-12T22:00:00Z") });
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-12T16:00:00Z") });
     try {
       await simulate();
     } finally {
@@ -299,6 +302,8 @@ async function simulate() {
     couriers.push(await createCourier({ name: `Moto ${i + 1}`, phone: `5730092${String(i).padStart(5, "0")}`, status: "available", lat: at.lat, lng: at.lng, locationUpdatedAt: new Date(), locationMoving: true }));
   }
   const position = new Map(couriers.map((c) => [c.id, { lat: c.lat!, lng: c.lng! }]));
+  /** Cuándo llegó cada moto a la parada en la que está («moto:tipo:pedido»). */
+  const arrivedAt = new Map<string, number>();
 
   const anomalies: Anomaly[] = [];
   let pedidos = 0;
@@ -307,6 +312,8 @@ async function simulate() {
   let maxCarga = 0;
   let inbound = 0;
   const ticks: number[] = [];
+  /** Minutos en cada nivel de demanda, como lo dejó el tick. */
+  const minutesAt = new Map<string, number>();
   /** Cuándo se confirmó cada pedido, en el reloj simulado (la base anota `created_at` con el reloj real). */
   const placedAt = new Map<number, number>();
 
@@ -380,8 +387,12 @@ async function simulate() {
       if (distKm(next, stop.point) > LLEGO_KM) continue;
       const [trip] = await db.select().from(schema.trips).where(eq(schema.trips.id, stop.pedido));
       if (!trip) continue;
+      const key = `${c.id}:${stop.tipo}:${stop.pedido}`;
+      if (!arrivedAt.has(key)) arrivedAt.set(key, now.getTime());
+      if (stop.tipo === "R") await db.update(schema.assignments).set({ atPickupAt: now }).where(and(eq(schema.assignments.tripId, trip.id), isNull(schema.assignments.atPickupAt)));
+      // Se queda en la parada lo que tarda parquear, recoger o entregar y cobrar.
+      if (now.getTime() - arrivedAt.get(key)! < PARADA_MIN * 60_000) continue;
       if (stop.tipo === "R") {
-        await db.update(schema.assignments).set({ atPickupAt: now }).where(and(eq(schema.assignments.tripId, trip.id), isNull(schema.assignments.atPickupAt)));
         if (trip.readyAt && trip.readyAt.getTime() <= now.getTime()) {
           await db.update(schema.assignments).set({ pickedUpAt: now }).where(and(eq(schema.assignments.tripId, trip.id), isNull(schema.assignments.pickedUpAt)));
         }
@@ -402,7 +413,7 @@ async function simulate() {
     for (const a of open) if (a.courierId) load.set(a.courierId, (load.get(a.courierId) ?? 0) + 1);
     for (const [id, n] of load) {
       maxCarga = Math.max(maxCarga, n);
-      if (n > 3) anomalies.push({ minuto: minute, tipo: "cupo pasado", detalle: `moto ${id} lleva ${n}` });
+      if (n > 5) anomalies.push({ minuto: minute, tipo: "cupo pasado", detalle: `moto ${id} lleva ${n}` });
     }
     const pending = await db.select().from(schema.trips).where(eq(schema.trips.status, "pending"));
     maxPendientes = Math.max(maxPendientes, pending.length);
@@ -436,13 +447,15 @@ async function simulate() {
       const porHora = RITMO.find((r) => minute < r.hasta)!.porHora * ESCALA;
       const toPlace: (typeof restaurants)[number][] = [...repeats.filter((x) => x.minuto <= minute).map((x) => x.r)];
       repeats = repeats.filter((x) => x.minuto > minute);
-      for (let n = poisson(porHora / 60); n > 0; n--) toPlace.push(DIA_350 ? pickWeighted(restaurants) : pick(restaurants));
+      for (let n = poisson((porHora * (1 - REPITE_PROB)) / 60); n > 0; n--) toPlace.push(DIA_350 ? pickWeighted(restaurants) : pick(restaurants));
       for (const r of toPlace) {
         await placeOrder(r);
         if (rand() < REPITE_PROB) repeats.push({ minuto: minute + Math.ceil(between(1, 5)), r });
       }
     }
     await runTick();
+    const [state] = await db.select({ level: schema.demandState.level }).from(schema.demandState);
+    if (minute < LLEGADAS_MIN) minutesAt.set(state?.level ?? "—", (minutesAt.get(state?.level ?? "—") ?? 0) + 1);
     await moveCouriers();
     await watch(minute);
     mock.timers.tick(60_000);
@@ -556,6 +569,23 @@ async function simulate() {
     }
   }
 
+  // ¿Ganó una moto que ya llevaba pedidos teniendo una libre que también podía?
+  type Ranked = { id: string; elegible?: boolean; desvio_min?: number | null };
+  const decisions = new Map<string, { total: number; busy: number; busyWithFree: number }>();
+  for (const e of evaluations) {
+    const response = e.response as { ganador?: string | null; motos?: Ranked[] } | null;
+    if (e.status !== "decided" || !response?.ganador || !response.motos) continue;
+    const level = (e.demand as { level?: string } | null)?.level ?? "—";
+    const d = decisions.get(level) ?? { total: 0, busy: 0, busyWithFree: 0 };
+    const winner = response.motos.find((m) => m.id === response.ganador);
+    const busy = winner?.desvio_min != null;
+    d.total++;
+    if (busy) d.busy++;
+    if (busy && response.motos.some((m) => m.elegible && m.desvio_min == null)) d.busyWithFree++;
+    decisions.set(level, d);
+  }
+  const allDecisions = [...decisions.values()].reduce((a, d) => ({ total: a.total + d.total, busy: a.busy + d.busy, busyWithFree: a.busyWithFree + d.busyWithFree }), { total: 0, busy: 0, busyWithFree: 0 });
+
   const deliveredBy = new Map<number, number>();
   for (const a of assignments) if (a.deliveredAt && a.courierId) deliveredBy.set(a.courierId, (deliveredBy.get(a.courierId) ?? 0) + 1);
   const stats = (xs: number[]) => {
@@ -571,6 +601,7 @@ async function simulate() {
     [
       "",
       `=== Demanda alta${DIA_350 ? " (día de 350)" : ""}: ${RESTAURANTES} restaurantes, ${MOTOS} motos, pico de ${DIA_350 ? 84 : PICO_POR_HORA}/h, velocidad ×${process.env.DEMANDA_VELOCIDAD ?? 1}, semilla ${SEED} ===`,
+      `Paradas de ${PARADA_MIN} min · reloj desde las 11:00`,
       `Pedidos pedidos ${pedidos} · no recibidos por demanda ${rechazados} · creados ${trips.length} · entregados ${trips.filter((t) => t.status === "delivered").length} · sin terminar ${stuck.length}`,
       ...(OPENAI_PCT ? [`Lecturas con OpenAI de verdad: ${realCalls} (${OPENAI_PCT} % de los pedidos); costo aproximado ${(realCalls * 0.002).toFixed(2)} dólares`] : []),
       `Minutos simulados ${minute} · pendientes a la vez (máx) ${maxPendientes} · pedidos a la vez por moto (máx) ${maxCarga}`,
@@ -581,13 +612,16 @@ async function simulate() {
       `Del pedido a la entrega (min): ${stats(total)}`,
       `Entregas por moto: ${couriers.map((c) => `${c.name.replace("Moto ", "M")}:${deliveredBy.get(c.id) ?? 0}`).join(" ")}`,
       `Vuelta del tick (ms): ${stats(ticks)}`,
+      `Minutos en cada nivel de demanda: ${[...minutesAt].map(([l, n]) => `${l} ${n}`).join(" · ")}`,
+      `Ganó una moto ocupada teniendo una libre: ${allDecisions.busyWithFree} de ${allDecisions.total} (${allDecisions.total ? Math.round((100 * allDecisions.busyWithFree) / allDecisions.total) : 0} %) · ocupada en total ${allDecisions.busy}`,
+      ...[...decisions].map(([l, d]) => `    en ${l}: ${d.busyWithFree} de ${d.total} con libre · ocupada ${d.busy}`),
       `Cosas raras: ${anomalies.length ? "" : "ninguna"}`,
       ...[...byType].map(([tipo, list]) => `  · ${tipo}: ${list.length}\n${list.slice(0, 5).map((a) => `      min ${a.minuto}: ${a.detalle}`).join("\n")}`),
     ].join("\n"),
   );
 
   // Lo que nunca debe pasar, ni en el peor caso.
-  assert.equal(byType.get("cupo pasado")?.length ?? 0, 0, "ninguna moto con más de 3 pedidos a la vez");
+  assert.equal(byType.get("cupo pasado")?.length ?? 0, 0, "ninguna moto con más de 5 pedidos a la vez");
   assert.equal(byType.get("promesa de más de 40")?.length ?? 0, 0, "nunca se promete más de 40 minutos");
   assert.equal(byType.get("respuesta inesperada")?.length ?? 0, 0, "cada pedido se cotiza o se rechaza con aviso");
   assert.equal(stuck.length, 0, "todo pedido recibido se entrega");

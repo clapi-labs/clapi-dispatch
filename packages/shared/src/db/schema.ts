@@ -762,7 +762,7 @@ export const engineEvaluations = pgTable(
     evaluations: integer("evaluations").notNull().default(0),
     /** Con qué modo se evaluó (pico o valle) y la demanda que lo decidió, en la
      *  última evaluación. Nulos en las de antes de medir la demanda. */
-    mode: text("mode").$type<"pico" | "valle">(),
+    mode: text("mode").$type<"pico" | "normal" | "valle">(),
     demand: jsonb("demand").$type<{ level: DemandLevel; metrics: DemandMetrics | null }>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -792,7 +792,7 @@ export const engineEvaluationHistory = pgTable(
     engineVersion: text("engine_version"),
     request: jsonb("request"),
     response: jsonb("response"),
-    mode: text("mode").$type<"pico" | "valle">(),
+    mode: text("mode").$type<"pico" | "normal" | "valle">(),
     demand: jsonb("demand").$type<{ level: DemandLevel; metrics: DemandMetrics | null }>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),

@@ -1,6 +1,6 @@
 "use client";
 
-import type { DemandConfig, DemandLevel, DemandMetrics, DemandSignal } from "@dispatch/shared/domain/demand";
+import { DEMAND_LABEL, DEMAND_LEVELS, type DemandConfig, type DemandLevel, type DemandMetrics, type DemandSignal } from "@dispatch/shared/domain/demand";
 import { Ban, ChevronDown, Gauge, TrendingDown, TrendingUp } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -26,10 +26,14 @@ export type DemandData = {
 /** Más viejo que esto, la última medición no es de ahora: el worker no está corriendo. */
 export const STALE_MS = 60_000;
 
-export const LEVEL = {
-  alta: { label: "Demanda alta", mode: "pico", dot: "bg-warn", tone: "bg-warn-soft text-warn" },
-  baja: { label: "Demanda baja", mode: "valle", dot: "bg-ok", tone: "bg-ok-soft text-ok" },
-} as const;
+export const LEVEL: Record<DemandLevel, { label: string; mode: string; dot: string; tone: string }> = {
+  baja: { label: DEMAND_LABEL.baja, mode: "valle", dot: "bg-ok", tone: "bg-ok-soft text-ok" },
+  normal: { label: DEMAND_LABEL.normal, mode: "normal", dot: "bg-ink-3", tone: "bg-sunken text-ink-2" },
+  alta: { label: DEMAND_LABEL.alta, mode: "pico", dot: "bg-warn", tone: "bg-warn-soft text-warn" },
+  muy_alta: { label: DEMAND_LABEL.muy_alta, mode: "pico", dot: "bg-danger", tone: "bg-danger-soft text-danger" },
+};
+
+const rises = (from: DemandLevel, to: DemandLevel) => DEMAND_LEVELS.indexOf(to) > DEMAND_LEVELS.indexOf(from);
 
 /** La demanda en vivo, con o sin el registro de cambios. Se pone al día con
  *  los viajes, las asignaciones y cada cambio de nivel, y cada 15 s por las
@@ -56,10 +60,11 @@ export function useDemand(withLog = false) {
   return { data, failed, refresh };
 }
 
-/** «Sube a alta en 2 min si sigue así». */
-export function pendingLabel(pending: DemandData["pending"]) {
+/** «Sube a alta en 1 min si sigue así», «Baja a normal en 2 min si sigue así». */
+export function pendingLabel(pending: DemandData["pending"], level: DemandLevel) {
   if (!pending) return null;
-  const verb = pending.to === "alta" ? "Sube a alta" : "Baja";
+  const to = DEMAND_LABEL[pending.to].replace("Demanda ", "");
+  const verb = rises(level, pending.to) ? `Sube a ${to}` : `Baja a ${to}`;
   return pending.minutesLeft <= 0 ? `${verb} ya` : `${verb} en ${pending.minutesLeft} min si sigue así`;
 }
 
@@ -87,7 +92,7 @@ export function DemandBar({ className = "" }: { className?: string }) {
 
   const level = LEVEL[data.level];
   const stale = !data.measuredAt || now - Date.parse(data.measuredAt) > STALE_MS;
-  const pending = pendingLabel(data.pending);
+  const pending = pendingLabel(data.pending, data.level);
   const rejected = rejectedLabel(data.rejected);
   const since = data.since ? `hace ${durationLabel((now - Date.parse(data.since)) / 1000)}` : null;
   return (
@@ -110,7 +115,7 @@ export function DemandBar({ className = "" }: { className?: string }) {
         <span className="flex-1 sm:hidden" />
         {pending && (
           <span title={pending} className="shrink-0 text-ink-2 sm:hidden">
-            {data.pending?.to === "alta" ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+            {data.pending && rises(data.level, data.pending.to) ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
           </span>
         )}
         {rejected && (
