@@ -146,6 +146,11 @@ const threads = new Map<number, ChatMessage[]>([
   [
     2,
     [
+      msg(
+        "bot",
+        "🛵 *Juan, tienes un nuevo pedido E-94*\n\n*Recoge en:* Tortas del Gordo · zona comercial Altos del Caney, Cra. 86 #38 111 Local 11, Comuna 17, Cali, Valle del Cauca\nhttps://www.google.com/maps/dir/?api=1&destination=3.3793962041312406,-76.52097309563567\n\n*Está listo:* ya, desde las 11:02.\n\n*Llévalo a:* Univ. Autónoma\n\n*Cliente:* Paula Delgado · 310 891 6201\n\n💵 *Tu domicilio:* $ 9.000, te lo paga el restaurante.\n\n*Indicaciones:* _cuando llegue por la portería, pregunta por Paula_. Si no contesta, escribe ~cancelado~ aquí.\n- Pide la factura\n- Cobra solo el domicilio",
+        40,
+      ),
       msg("restaurant", "Ya recogí en Donde Lucho", 14),
       msg("bot", "¡Perfecto! Entrega en Calle 18 #122-35, Valle del Lili. Cobra $45.000 en efectivo.", 14),
       msg("restaurant", "El cliente no contesta", 9),
