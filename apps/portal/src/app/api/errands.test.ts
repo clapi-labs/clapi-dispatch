@@ -133,6 +133,43 @@ describe("encargos en el portal (Postgres)", { skip: integrationSkip }, () => {
     });
   });
 
+  describe("«Crear encargo» a mano, desde un chat tomado", () => {
+    const manual = { action: "manual_errand", request: "Comprar 3 paquetes de tortillas\ny un queso", place: "Ara de la 25", purchase: 20_000, price: 9_000 };
+
+    it("crea el encargo aunque el bot no lo haya detectado, con todo en la nota, y devuelve el chat", async () => {
+      const chat = await createConversation({ displayName: "Burgers", botPaused: true });
+      await createRestaurant({ name: "Burgers 77", phone: chat.phone, knownPickupAddress: "Cra 66 # 9-50", knownPickupLocation: { lat: 3.42, lng: -76.54 } });
+      const res = await act(chat.id, manual);
+      assert.equal(res.status, 200);
+      const { tripId } = (await res.json()) as { tripId: number };
+      const trip = await getTrip(tripId);
+      assert.deepEqual(
+        [trip.kind, trip.status, trip.deliveryFee, trip.deliveryAddress, trip.notes],
+        ["errand", "pending", 9_000, "Cra 66 # 9-50", "Comprar 3 paquetes de tortillas\ny un queso\nDónde: Ara de la 25\nPlata para la compra: $ 20.000"],
+      );
+      assert.equal((await getConversation(chat.id)).botPaused, false);
+      assert.deepEqual(notifications(), [{ errandCreated: [tripId] }]);
+      assert.equal((await act(chat.id, manual)).status, 409, "con dos toques no salen dos");
+    });
+
+    it("con otra dirección de entrega no usa el punto del restaurante", async () => {
+      const chat = await createConversation({ botPaused: true });
+      await createRestaurant({ phone: chat.phone, knownPickupAddress: "Cra 66 # 9-50", knownPickupLocation: { lat: 3.42, lng: -76.54 } });
+      const { tripId } = (await (await act(chat.id, { ...manual, deliverTo: "Calle 5 # 10-20" })).json()) as { tripId: number };
+      const trip = await getTrip(tripId);
+      assert.deepEqual([trip.deliveryAddress, trip.deliveryLocation], ["Calle 5 # 10-20", null]);
+      assert.match(trip.notes ?? "", /Entregar en: Calle 5 # 10-20/);
+    });
+
+    it("sin descripción o sin valor no crea nada y el chat sigue tomado", async () => {
+      const chat = await createConversation({ botPaused: true });
+      assert.equal((await act(chat.id, { ...manual, request: "  " })).status, 400);
+      assert.equal((await act(chat.id, { ...manual, price: 0 })).status, 400);
+      assert.equal((await db.select().from(schema.trips)).length, 0);
+      assert.equal((await getConversation(chat.id)).botPaused, true);
+    });
+  });
+
   describe("en Viajes", () => {
     it("sale marcado como encargo, en Pendiente, sin motivo del engine ni alertas aunque lleve rato", async () => {
       const { chat } = await errandChat();
