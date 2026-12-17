@@ -107,6 +107,20 @@ Lo que dice y lo que no:
 - **Faltan los pedidos que no entraron en la medición**: los cancelados, los 15 sin promesa y los que no tienen hora de recogida (50 % tarde, 4 pedidos). Los «errores muy grandes» que vio el dueño pueden estar ahí o en el tiempo hasta la entrega al cliente, que esta consulta no mide.
 - Es un día, con 110 pedidos medidos y un cambio de código a mitad de la jornada.
 
+### Los 16 pedidos que llegaron más de 5 min tarde (16/12)
+
+Uno por uno, sin nombres. Se separan en dos grupos con causas distintas:
+
+- **6 esperaron sin moto entre 12 y 49 min** después de confirmarse (los 3 peores se pasaron 43, 17 y 14 min). Cuando se asignaron, la hora prometida ya había pasado. Es lo que pasa cuando se promete y no hay moto libre: las 20 a las 21 hubo pocas motos para la demanda. Lo único que arregla el algoritmo es **prometer más tiempo o no recibir el pedido** (decisión 4).
+- **10 se asignaron al instante, pero la moto ya llevaba 1 o 2 pedidos** y llegó entre 6 y 15 min después de lo prometido (9 de los 10 con demanda alta). Aquí el tramo «Voy en camino» a llegar fue largo (14 a 30 min en 6 de ellos) y la comida esperó 9 a 34 min en el restaurante. Este grupo es el de «seguir la ruta» y el cálculo corto: la moto venía de otra entrega que se demoró más de lo calculado.
+
+Otros datos del 16/12:
+- 10 de los 16 tarde cayeron entre las 20:03 y las 20:36, con 7 a 9 motos conectadas.
+- 26 de los 150 entregados no tienen decisión del engine (asignación a mano de la central o reasignación): 5 salieron tarde. Los otros 124: 10 tarde.
+- Cancelados por la central: 7. Pedidos sin promesa guardada: 16.
+- Servicio completo (de confirmar a entregar), mediana y p90: baja 25 y 43 min, normal 28 y 42, alta 38 y 57.
+- Quejas de demora en el chat de restaurantes (13 mensajes, 7 de ellos a las 20 h): 10 restaurantes. De esos, 8 tuvieron un pedido tarde ese día. De los 14 restaurantes con un pedido tarde, 8 escribieron una queja.
+
 ### Antes de los cuatro niveles
 
 La línea base del PR #256: con 30 motos «ocupada con libre» bajó de 23 % a 4 %, y con 16 motos los que llegan más de 5 min tarde bajaron de 20 % a 12 % (simulación, no calle).
