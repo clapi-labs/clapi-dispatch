@@ -5,7 +5,8 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "dr
 import { hashPassword } from "../auth/password";
 import { AGENCY_RATE } from "../domain/courier-day-report";
 import { appActionsFor, APP_PHASE, debtFree, needsCollection, revealsCustomer, tripInTurn, type AppAction, type AppTone, type TurnStop } from "../domain/courier-app";
-import { phaseSince, tripPhase, type TripPhase } from "../domain/phase";
+import { isBeforePickup, phaseSince, tripPhase, type TripPhase } from "../domain/phase";
+import { TIMING, travelMinutes, type StepTiming } from "../domain/courier-timing";
 import { routeLineText } from "../domain/route";
 import { DEBT_REASON_LABEL, type ReturnDebtReason } from "../domain/return-debts";
 import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues";
@@ -231,6 +232,9 @@ export type AppTrip = {
    *  ruta manda, no el domiciliario. Un encargo no tiene paradas y siempre se puede cerrar. */
   current: boolean;
   actions: AppAction[];
+  /** El reloj de la parada de ahora: a qué hora debe estar allá y los minutos de viaje desde
+   *  donde está (domain/courier-timing.ts). Null en un encargo o sin hora. */
+  timing: StepTiming | null;
 };
 
 /** Una parada de la ruta, para decirle qué sigue y en qué orden. */
@@ -271,6 +275,7 @@ export type AppHome = {
 function tripView(
   row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { phone: string | null; detail: string | null } | null },
   route: readonly TurnStop[],
+  position: LatLng | null = null,
 ): AppTrip {
   const { trip, assignment } = row;
   const phase = tripPhase({ ...assignment, status: trip.status });
@@ -313,12 +318,46 @@ function tripView(
     errandText: kind === "errand" ? trip.notes : null,
     current,
     actions: current ? appActionsFor(phase, kind) : [],
+    timing: stepTiming(trip, assignment, phase, position),
   };
+}
+
+/**
+ * La hora a la que tiene que estar en la parada de ahora y cuánto le falta de
+ * viaje. Para recoger, lo que se le prometió al restaurante (o, sin promesa,
+ * cuándo está lista la comida). Para entregar no hay promesa: desde que
+ * recogió, el viaje del restaurante al cliente más un margen para entregar.
+ */
+function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignments.$inferSelect, phase: TripPhase, position: LatLng | null): StepTiming | null {
+  if (trip.kind === "errand") return null;
+  const minutesTo = (to: LatLng | null | undefined) => (position && to ? Math.round(travelMinutes(position, to) * 10) / 10 : null);
+  if (isBeforePickup(phase)) {
+    const target = trip.promisedPickupAt ?? trip.readyAt;
+    return {
+      stop: "pickup",
+      target: target?.toISOString() ?? null,
+      travelMin: minutesTo(trip.pickupLocation),
+      arrivedAt: phase === "at_pickup" ? (assignment.atPickupAt?.toISOString() ?? null) : null,
+      waitingSince: null,
+    };
+  }
+  if (phase === "carrying" || phase === "at_delivery" || phase === "waiting_customer") {
+    const direct = trip.pickupLocation && trip.deliveryLocation ? travelMinutes(trip.pickupLocation, trip.deliveryLocation) : null;
+    const target = assignment.pickedUpAt && direct !== null ? new Date(assignment.pickedUpAt.getTime() + (direct + TIMING.deliveryAllowanceMin) * 60_000) : null;
+    return {
+      stop: "delivery",
+      target: target?.toISOString() ?? null,
+      travelMin: minutesTo(trip.deliveryLocation),
+      arrivedAt: phase === "at_delivery" ? (assignment.atDeliveryAt?.toISOString() ?? null) : null,
+      waitingSince: phase === "waiting_customer" ? (assignment.customerWaitAt?.toISOString() ?? null) : null,
+    };
+  }
+  return null;
 }
 
 /** Los pedidos abiertos del domiciliario en el orden de su ruta; el resto, por asignación. */
 export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[]): Promise<AppTrip[]> {
-  const [rows, route] = await Promise.all([
+  const [rows, route, [me]] = await Promise.all([
     db
       .select({ trip: trips, assignment: assignments, restaurantPhone: restaurants.phone, restaurantDetail: restaurants.pickupDetail })
       .from(assignments)
@@ -327,12 +366,15 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
       .where(and(eq(assignments.courierId, courierId), openTripCondition()))
       .orderBy(asc(assignments.assignedAt)),
     knownRoute ?? knownCourierRoute(courierId),
+    db.select({ lat: couriers.lat, lng: couriers.lng }).from(couriers).where(eq(couriers.id, courierId)).limit(1),
   ]);
+  // Sin posición no se calcula el viaje: el reloj dice solo la hora.
+  const here = me && me.lat !== null && me.lng !== null ? { lat: me.lat, lng: me.lng } : null;
   const position = new Map<number, number>();
   route.forEach((s, i) => {
     if (s.tipo !== "B" && !position.has(s.pedido)) position.set(s.pedido, i);
   });
-  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { phone: r.restaurantPhone, detail: r.restaurantDetail } }, route));
+  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { phone: r.restaurantPhone, detail: r.restaurantDetail } }, route, here));
   // Lo que la ruta conoce, en su orden; lo demás (un encargo, un pedido que espera) al final, por asignación.
   return views
     .map((v, i) => ({ v, at: position.get(v.id) ?? Number.MAX_SAFE_INTEGER, i }))

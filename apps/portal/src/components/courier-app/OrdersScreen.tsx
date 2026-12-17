@@ -2,10 +2,11 @@
 
 import type { AppDebt, AppTrip } from "@dispatch/shared/db";
 import { type AppAction, clock, navigationLinks, pesos, telHref } from "@dispatch/shared/domain/courier-app";
+import { timingView, type TimingTone } from "@dispatch/shared/domain/courier-timing";
 import { signalState } from "@dispatch/shared/domain/gps";
 import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";
-import { MapPin, MapPinOff } from "lucide-react";
-import { useState } from "react";
+import { CheckCircle2, Clock, MapPin, MapPinOff } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { useNow } from "@/lib/use-now";
 
@@ -23,7 +24,14 @@ import { ConfirmSheet } from "./ui";
  */
 export function OrdersScreen() {
   const { home, offline } = useCourierApp();
+  const [toast, setToast] = useState<{ text: string; id: number } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(id);
+  }, [toast]);
   if (!home) return <p className="p-6 text-center text-sm text-ink-3">Cargando…</p>;
+  const done = (text: string) => setToast({ text, id: Date.now() });
 
   const turn = home.trips.find((t) => t.current) ?? null;
   const first = home.steps[0] ?? null;
@@ -35,7 +43,14 @@ export function OrdersScreen() {
     <div className="flex flex-1 flex-col">
       <Header />
       {offline && <p className="mx-4 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-warn">Sin conexión: lo que ves puede estar desactualizado.</p>}
-      {turn ? <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} /> : debtTurn ? <DebtStep key={`debt:${debtTurn.id}`} debt={debtTurn} /> : <Idle waiting={hasRoute} />}
+      {turn ? (
+        <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} moving={home.gps.moving} onDone={done} />
+      ) : debtTurn ? (
+        <DebtStep key={`debt:${debtTurn.id}`} debt={debtTurn} onDone={done} />
+      ) : (
+        <Idle waiting={hasRoute} />
+      )}
+      {toast && <Toast key={toast.id} text={toast.text} />}
     </div>
   );
 }
@@ -136,12 +151,13 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function OrderStep({ trip }: { trip: AppTrip }) {
+function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | null; onDone: (text: string) => void }) {
   const { busy, run } = useCourierApp();
   const [pending, setPending] = useState<AppAction | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const now = useNow(30_000);
+  // El reloj corre cada segundo: la cuenta y el «Sal ya» cambian sin esperar el sondeo.
+  const now = useNow(1000);
 
   const errand = trip.kind === "errand";
   const toPickup = trip.delivery.address === null && !errand;
@@ -164,7 +180,9 @@ function OrderStep({ trip }: { trip: AppTrip }) {
     if (failed) {
       setLeaving(false);
       setError(failed);
+      return;
     }
+    onDone(doneText(action.id, trip.code));
   }
 
   const phone = trip.delivery.customerPhone;
@@ -174,6 +192,8 @@ function OrderStep({ trip }: { trip: AppTrip }) {
         <h1 className="text-[26px] font-extrabold leading-none tracking-tight">{title}</h1>
         <CodeChip code={trip.code} />
       </div>
+
+      <TimingBar view={timingView(trip.timing, trip.phase, new Date(now), moving)} />
 
       <div>
         {errand || giveBack || toPickup ? (
@@ -199,7 +219,7 @@ function OrderStep({ trip }: { trip: AppTrip }) {
           trip.errandText && <Fact label="Lo que pidió:">{trip.errandText}</Fact>
         ) : toPickup ? (
           <>
-            <Fact label="Está listo:">{!readyAt ? "el restaurante no dijo la hora." : readyAt.getTime() > now ? `a las ${clock(readyAt)}` : `ya, desde las ${clock(readyAt)}.`}</Fact>
+            <Fact label="Está listo:">{!readyAt ? "el restaurante no dijo la hora" : readyAt.getTime() > now ? `a las ${clock(readyAt)}` : `ya, desde las ${clock(readyAt)}`}</Fact>
             {trip.delivery.zone && <Fact label="Lo llevas a:">{trip.delivery.zone}</Fact>}
           </>
         ) : giveBack ? (
@@ -222,7 +242,10 @@ function OrderStep({ trip }: { trip: AppTrip }) {
           </p>
         )}
         {primary && <HoldButton label={primary.label} disabled={busy} onComplete={() => void perform(primary)} />}
-        {others.map((action) => (
+        {others.map((action) =>
+          HOLD.has(action.id) ? (
+            <HoldButton key={action.id} label={action.label} disabled={busy} onComplete={() => void perform(action)} />
+          ) : (
           <button
             key={action.id}
             type="button"
@@ -232,7 +255,8 @@ function OrderStep({ trip }: { trip: AppTrip }) {
           >
             {action.label}
           </button>
-        ))}
+          ),
+        )}
       </div>
 
       {pending && (
@@ -269,8 +293,71 @@ function CustomerPhone({ phone, name }: { phone: string; name: string | null }) 
   );
 }
 
+/** Los pasos que se marcan manteniendo presionado (los que entregan el pedido). Los demás piden confirmar. */
+const HOLD = new Set<string>(["delivered", "gate"]);
+
+/** El aviso corto de que quedó hecho: «Pedido A-56 entregado». */
+function doneText(action: string, code: string): string {
+  switch (action) {
+    case "going":
+      return `Vas en camino a recoger el ${code}`;
+    case "picked":
+    case "picked_datafono":
+    case "picked_plata":
+      return `Pedido ${code} recogido`;
+    case "delivered":
+      return `Pedido ${code} entregado`;
+    case "gate":
+      return `Pedido ${code} en portería`;
+    case "no_answer":
+      return `Le avisamos a la central: el cliente del ${code} no contesta`;
+    case "returned":
+      return `Pedido ${code} devuelto al restaurante`;
+    case "decline":
+      return `Pedido ${code} cancelado: se le pasa a otra moto`;
+    default:
+      return "Listo";
+  }
+}
+
+/** Suave en todo menos en «muy tarde»: un minuto tarde no puede estresar a nadie. */
+const TIMING_STYLE: Record<TimingTone, string> = {
+  ok: "border-ok/25 bg-ok-soft text-ok",
+  tight: "border-warn/30 bg-warn-soft text-warn",
+  go: "border-warn/30 bg-warn-soft text-warn",
+  late: "border-danger/30 bg-danger-soft text-danger",
+  urgent: "border-danger bg-danger text-white",
+};
+
+/** A qué hora tiene que estar allá y cómo va: a tiempo, justo, hora de salir o atrasado. Si tiene que hacer algo ya, solo el borde pulsa despacio. */
+function TimingBar({ view }: { view: ReturnType<typeof timingView> }) {
+  if (!view) return null;
+  return (
+    <div className={`rounded-xl border px-3 py-2 ${TIMING_STYLE[view.tone]} ${view.blink ? "animate-border-pulse" : ""}`} role={view.tone === "urgent" ? "alert" : "status"}>
+      <div className="flex items-start gap-2">
+        <Clock size={16} className="mt-0.5 shrink-0" aria-hidden />
+        <p className="min-w-0 flex-1 text-[15px] font-extrabold leading-snug">{view.title}</p>
+        {view.countdown && <p className="shrink-0 pt-0.5 text-[13px] font-bold tabular-nums">{view.countdown}</p>}
+      </div>
+      <p className="mt-0.5 pl-6 text-[13px] font-medium opacity-85">{view.detail}</p>
+    </div>
+  );
+}
+
+/** El aviso que queda arriba un momento cuando un paso queda hecho. */
+function Toast({ text }: { text: string }) {
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4" role="status" aria-live="polite">
+      <div className="animate-toast-in flex max-w-sm items-center gap-2 rounded-2xl bg-ink px-4 py-3 text-[15px] font-semibold text-surface shadow-lg">
+        <CheckCircle2 size={20} className="shrink-0 text-ok" aria-hidden />
+        {text}
+      </div>
+    </div>
+  );
+}
+
 /** El pendiente de regreso que la ruta pone de primero: sin verlo no podría seguir con lo demás. */
-function DebtStep({ debt }: { debt: AppDebt }) {
+function DebtStep({ debt, onDone }: { debt: AppDebt; onDone: (text: string) => void }) {
   const { busy, run } = useCourierApp();
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -282,7 +369,9 @@ function DebtStep({ debt }: { debt: AppDebt }) {
     if (failed) {
       setLeaving(false);
       setError(failed);
+      return;
     }
+    onDone(`Listo: ${debt.label.toLowerCase()} devuelto en ${debt.restaurant}`);
   }
 
   return (
