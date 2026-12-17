@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { CANT_DO_MESSAGE, ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
+import { CANT_DO_MESSAGE, ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_APART_NOTE, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
 import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, type Restaurant } from "@dispatch/shared/db";
 import {
   closeTestDatabase,
@@ -2287,6 +2287,24 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await c.say("sí, programarlo", understood([]));
         await assertEscalated(c, /^Pedido para otro día: «Para mañana a las 4:40 pm/, "cleared");
         assert.equal(c.reply, OTHER_DAY_MESSAGE);
+      });
+
+      it("un pedido de hoy en curso y otro para otro día: no se juntan (17/12)", async () => {
+        await registered();
+        const c = chat();
+        const today = { direccionEntrega: "Calle 10 # 5-20", nombreCliente: "Ana", telefonoCliente: "3001234567" };
+        await c.say("Calle 10 # 5-20 / Ana / 3001234567", understood([delivery(today)]));
+        assert.match(c.reply, /¿En cuánto tiempo está listo/);
+        await c.say("Para mañana a las 3:30 pm, Calle 9 # 40-10 / Luis / 3007654321", understood([delivery({ direccionEntrega: "Calle 9 # 40-10", nombreCliente: "Luis", telefonoCliente: "3007654321" })], { otherDay: true }));
+        assert.equal(c.reply, OTHER_DAY_APART_NOTE);
+        await assertNotEscalated(c);
+        const draft = normalizeDraft(await c.draft());
+        assert.equal(draft.entregas.length, 1, "el de otro día no entra al borrador");
+        assert.equal(draft.entregas[0].direccionEntrega, "Calle 10 # 5-20");
+        assert.ok(!draft.otroDia && !draft.soloPrecio, "el de hoy sigue siendo un pedido, no una cotización");
+        // El de hoy sigue su camino con normalidad.
+        await c.say("en 10", understood([delivery({ ...today, listoEnMinutos: 10 })]));
+        assert.match(c.reply, /confírmame los datos/i);
       });
 
       it("si el texto no nombra otro día, el modelo solo no basta para pasarlo a la central", async () => {
