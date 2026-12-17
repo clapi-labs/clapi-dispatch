@@ -59,3 +59,7 @@ export const OTHER_DAY_MESSAGE = "Listo 📅 Se lo paso a la central para progra
 
 /** Va con la cotización de un pedido para otro día: todavía no pasa a la central. */
 export const OTHER_DAY_QUOTE_NOTE = "📅 Es para otro día. Si lo quieres pedir, escríbeme «programarlo» y la central te lo deja agendado.";
+
+/** Hay un pedido de hoy en curso y llega uno para otro día: no se juntan (17/12). */
+export const OTHER_DAY_APART_NOTE =
+  "📅 Ese otro es para otro día, así que lo cotizo aparte para no mezclarlo con el de hoy. Primero terminemos el pedido que tienes en curso; cuando quede, escríbeme de nuevo el de otro día y te doy el precio.";
