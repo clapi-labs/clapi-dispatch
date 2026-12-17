@@ -330,6 +330,13 @@
       "when": 1797277856348,
       "tag": "0046_aviso_del_pedido_y_ruta",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797478923603,
+      "tag": "0047_app_motorizados",
+      "breakpoints": true
     }
   ]
 }

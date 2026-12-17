@@ -616,6 +616,44 @@ export const courierProfiles = pgTable("courier_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * El acceso del domiciliario a la app web (`/m` en el portal): su cuenta, con
+ * la clave que le fija la central desde Flota. Tabla aparte y no columnas en
+ * `couriers`, por la misma razón que `courier_profiles`: esa fila la lee el bot
+ * en cada mensaje. Sin fila, el domiciliario sigue solo con WhatsApp.
+ */
+export const courierAppAccounts = pgTable("courier_app_accounts", {
+  courierId: integer("courier_id")
+    .primaryKey()
+    .references(() => couriers.id, { onDelete: "cascade" }),
+  passwordHash: text("password_hash").notNull(),
+  /** `true`: los pedidos le llegan por la app y por WhatsApp solo un aviso corto
+   *  («tienes un pedido, ábrelo en la app»). `false`: la app es una vista más y
+   *  WhatsApp sigue como antes. La central lo cambia por domiciliario. */
+  replacesWhatsapp: boolean("replaces_whatsapp").notNull().default(true),
+  passwordSetAt: timestamp("password_set_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+});
+
+/** Cada inicio de sesión en la app del domiciliario: como `portal_sessions`,
+ *  la cookie va firmada y lleva este id; si la fila no existe, está cerrada. */
+export const courierAppSessions = pgTable(
+  "courier_app_sessions",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    /** Abierta desde la app instalada en la pantalla de inicio. */
+    installed: boolean("installed").notNull().default(false),
+    device: text("device").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("courier_app_sessions_courier_idx").on(t.courierId)],
+);
+
 /** El orden en que la moto hace sus paradas: el `plan` del engine en su última
  *  asignación. Solo el orden: qué le falta sale de la fase de cada viaje
  *  (`domain/phase`), y así lo ya hecho no hay que borrarlo de aquí. */

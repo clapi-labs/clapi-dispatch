@@ -6,6 +6,7 @@ import { hashPassword } from "@dispatch/shared/auth/password";
 import { assignTripTo, db, schema } from "@dispatch/shared/db";
 import { createConversation, createCourier, createRestaurant, createTrip } from "@dispatch/shared/db/test-db";
 
+import { COURIER_COOKIE } from "@/lib/courier-session";
 import { SESSION_COOKIE } from "@/lib/session";
 
 /**
@@ -27,7 +28,7 @@ export const SESSION_SECRET = "secreto-de-sesion-de-prueba-de-al-menos-32-caract
 export const PASSWORD = "clave-de-prueba-larga";
 
 /** La cookie que el «navegador» manda con cada petición. */
-export const browser: { cookie: string | undefined } = { cookie: undefined };
+export const browser: { cookie: string | undefined; courierCookie: string | undefined } = { cookie: undefined, courierCookie: undefined };
 
 export type BotCall = { path: string; body: unknown; secret: string | null };
 export const botCalls: BotCall[] = [];
@@ -50,9 +51,12 @@ export async function installMocks() {
     namedExports: {
       ...headers,
       cookies: async () => ({
-        get: (name: string) => (name === SESSION_COOKIE && browser.cookie ? { name, value: browser.cookie } : undefined),
-        has: (name: string) => name === SESSION_COOKIE && !!browser.cookie,
-        getAll: () => (browser.cookie ? [{ name: SESSION_COOKIE, value: browser.cookie }] : []),
+        get: (name: string) => {
+          const value = name === SESSION_COOKIE ? browser.cookie : name === COURIER_COOKIE ? browser.courierCookie : undefined;
+          return value ? { name, value } : undefined;
+        },
+        has: (name: string) => (name === SESSION_COOKIE && !!browser.cookie) || (name === COURIER_COOKIE && !!browser.courierCookie),
+        getAll: () => [...(browser.cookie ? [{ name: SESSION_COOKIE, value: browser.cookie }] : []), ...(browser.courierCookie ? [{ name: COURIER_COOKIE, value: browser.courierCookie }] : [])],
       }),
     },
   });
@@ -71,10 +75,12 @@ export async function installMocks() {
 
 export function resetMocks() {
   browser.cookie = undefined;
+  browser.courierCookie = undefined;
   botCalls.length = 0;
   botHandler = null;
   // Las sesiones que `lib/auth.ts` recuerda 15 s: cada prueba empieza sin memoria.
   (globalThis as { __portalSessions?: Map<number, unknown> }).__portalSessions?.clear();
+  (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
   process.env.SESSION_SECRET = SESSION_SECRET;
   process.env.BOT_URL = "http://bot.test";
   process.env.INTERNAL_SECRET = "secreto-interno-de-prueba";

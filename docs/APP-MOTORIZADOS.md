@@ -1,0 +1,70 @@
+# App de los domiciliarios
+
+Una vista del portal pensada para el celular en la calle (`/m`), para que el domiciliario vea su pedido, su ruta y sus finanzas en una pantalla clara en vez de seguir mensajes de WhatsApp. Es otra cara del mismo portal: no hay una app que publicar en tiendas; se abre desde el navegador y se instala en la pantalla de inicio, con su propio ícono y nombre («Domiciliarios»). Los pasos del pedido son los de [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md); aquí está lo que cambia.
+
+## Qué ve
+
+Tres pestañas abajo:
+
+| Pestaña | Qué trae |
+|---|---|
+| **Pedidos** | Saludo y botón de turno («En turno» / «Fuera de turno»), la señal del GPS («enviando ubicación · hace 5 s»), el pedido de ahora con su siguiente paso, los que vienen después y lo que debe devolver a los restaurantes (datáfono, plata, pedido) |
+| **Ruta** | Mapa con el trazado por calle (OSRM propio, línea recta si no responde; nunca Google), las paradas en orden, km y minutos (a 25 km/h, lo mismo que supone el algoritmo) y «Abrir en el mapa» (Waze) |
+| **Finanzas** | Lo generado hoy, la semana y el mes (lo mismo que cuenta Finanzas en el portal), lo de hoy viaje por viaje, las barras de la semana, y la parte de la agencia con el estado del cuadre semanal |
+
+El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, el barrio de la entrega y el cobro; **desde que recoge** ve la dirección exacta, el cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
+
+Pasos (`domain/courier-app.ts`, los mismos botones de WhatsApp): «Voy en camino», «Ya recogí» (o recoger llevando el datáfono / quedando debiendo), «Entregado», «Lo dejé en portería» y «El cliente no contesta» (estos dos piden confirmar), «Ya devolví el pedido», y cerrar un pendiente de regreso. Se rechaza un paso que no corresponde a la fase de ahora (otro celular, la central ya lo marcó).
+
+El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está abierta).
+
+## La ruta manda
+
+El domiciliario **no escoge por dónde ir**: la app le dice qué sigue y solo tiene que marcar. Los tiempos prometidos a los restaurantes dependen de que cada quien haga la ruta que calculó el algoritmo (`courier_routes`, la misma que ven Flota y los mensajes de WhatsApp); si entrega antes de recoger lo que la ruta dice, se descuadran todos.
+
+- **Pedidos** muestra un solo «Ahora» con su botón (la primera parada de la ruta) y debajo «Luego, en este orden», numerado y sin botones: «2 Recoge A-08 en…», «3 Entrega A-07 (El Caney)». Antes de recoger, la entrega dice solo el barrio.
+- **El servidor lo exige**, no solo la pantalla: el bot rechaza (`out_of_turn`, 409) cualquier paso sobre un pedido que no es el de la primera parada, y el mensaje dice cuál sigue («Todavía no te toca. Sigue la ruta: ahora recoge A-11 en…»). Un toque viejo o de otro celular sigue siendo «stale» si ya no aplica a la fase.
+- Si el algoritmo reordena la ruta, el turno cambia con ella en el siguiente toque o refresco.
+- Un pedido que todavía no se le avisó (espera su turno, `notified_at` nulo) no está en la ruta que conoce y no se puede tocar.
+- **Pendientes de regreso:** el datáfono o el pedido a devolver es una parada más (`B`) y se cierra cuando es la primera. La plata que la central no ha pedido pasar a pagar solo se cierra con la ruta vacía; con pedidos por hacer dice «La central te dice cuándo pasar».
+- **Encargos** no tienen paradas (la central los sigue por su chat): se cierran cuando quiera.
+- La central no queda atada: desde el portal marca lo que necesite.
+
+La regla pura está en `tripInTurn`, `debtInTurn` y `debtFree` (`domain/courier-app.ts`); el portal la usa para pintar y el bot para negar.
+
+## Cómo entra
+
+- **No hay registro.** La central crea el acceso en **Flota → «Ver más» → App del domiciliario**: fija la clave (mínimo 6 caracteres) y se la da al domiciliario junto con la dirección `/m` del portal. Entra con su **número de WhatsApp y esa clave**.
+- La sesión dura **30 días** en el celular (instalada o no) y se guarda en `courier_app_sessions`. Cambiar la clave o quitar el acceso cierra todas sus sesiones. Una moto quitada de la flota deja de entrar.
+- Cinco fallos seguidos del mismo número y la misma IP bloquean 15 minutos (como el login de la central), y un número que no existe tarda lo mismo que uno que sí.
+- `/m` y `/api/m` no pasan por el proxy del portal: tienen su cookie (`courier_session`, firmada aparte de la de la central, así que una no sirve como la otra) y cada página y cada ruta la revisa. El domiciliario sale siempre de la sesión, nunca del cuerpo de la petición.
+
+## Qué pasa con WhatsApp
+
+Por domiciliario, la central elige en Flota si **la app reemplaza a WhatsApp** (viene prendido al crear el acceso):
+
+- **Reemplaza:** al asignarle un pedido le llega **una línea** («🛵 Pedido nuevo A-24. Ábrelo en la app: …») en vez de la ficha con botones, y no le llegan la ruta, el «voy en camino» aparte, la nota de «después de entregar tienes otro», ni el «✅ A-24 terminado». Esa línea es lo que lo avisa si no tiene la app abierta y mantiene abierta la ventana de 24 horas de WhatsApp.
+- **Sigue por WhatsApp (la app es una vista más):** todo llega como siempre, con botones.
+- **Lo importante nunca se reemplaza:** cancelaciones, que le quiten un pedido, avisos de la central, recordatorios y reclamos de datáfono y plata, GPS perdido, cuadre semanal, la activación inicial y todo lo que él escriba. Escribir «activo», «desactivado» o una novedad por WhatsApp funciona igual.
+
+Sin cuenta de la app, nada cambia. Quitar el acceso lo devuelve a WhatsApp.
+
+## Cómo funciona por dentro
+
+- **Datos:** `courier_app_accounts` (clave con scrypt y el interruptor «reemplaza a WhatsApp») y `courier_app_sessions`, en tablas aparte de `couriers` porque el bot lee esa fila en cada mensaje (migración `0047`). La cuenta y lo que ve en cada pantalla: `packages/shared/src/db/courier-app.ts`; las fases, los pasos, los textos y los enlaces (puro, con pruebas): `domain/courier-app.ts`.
+- **Los pasos los hace el bot**, no el portal: la app llama a `POST /api/m/action`, que autentica la sesión y le pasa el id al bot en `/api/internal/courier-action` (`x-internal-secret`). El bot ejecuta el mismo código que el botón de WhatsApp (`courier.ts`) —marca la hora, entrega el viaje, avisa al restaurante y a la central— desde `apps/bot/src/bot/courier-app-actions.ts`. Si el bot no responde, el paso **no** se hizo y la app lo dice (a diferencia de la central, que guarda el estado aunque WhatsApp falle).
+- **El aviso corto** sale de `courierSay` (`notify.ts`): cada llamada dice qué hacer si el domiciliario usa la app (reemplazar por una línea, no mandar nada, o mandar igual).
+- **Sondeo:** `/api/m/home` cada 4 s mientras la app está a la vista; la ruta, cada 10 s o cuando cambia lo que lleva; finanzas, cada 30 s.
+- El dominio del portal para el enlace del aviso sale de `PORTAL_HOST` del bot; sin él, el aviso dice «Ábrelo en la app de Clapi» sin enlace.
+
+## Probar
+
+Pruebas automáticas (con Postgres de pruebas, ver `docs/OPERACION.md`): `bot/courier-app-actions.test.ts` (los pasos y el aviso corto), `bot/courier-app-route-order.test.ts` (el orden de la ruta, dobles toques, la central que reasigna a mitad, y 12 y 30 domiciliarios a la vez con rutas al azar y intentos de salirse de ella) y `apps/portal/src/app/api/m/m.test.ts` (login, sesiones, lo que trae cada pantalla).
+
+**Carga con servidores de verdad:** con el portal y el bot prendidos (`BOT_ACTIVE=false`), `npm run bot:app:carga -- --motos 100 --pedidos 4` arma domiciliarios «Carga N» en la base local, los hace entrar y seguir su ruta toque a toque todos a la vez (con toques fuera de turno y dobles toques a propósito), revisa en la base que cada quien hizo su ruta completa y en orden, imprime los tiempos y borra lo que creó. Con 100 domiciliarios y 400 pedidos (800 pasos y 662 toques fuera de turno negados, sin pausa entre toques, en `next dev` en un portátil) no se coló ninguno; los pasos tardaron p50 1,3 s y p95 3,4 s, y el refresco de «Pedidos» p50 0,45 s: es el peor caso, todos a la vez y sin pensar.
+
+**A mano:** con el compose local, crear un domiciliario en Flota, ponerle clave, abrir `/m` en el celular (o el navegador con vista móvil), asignarle un pedido desde Viajes y tocar los pasos mirando la tarjeta en el portal. Las pruebas sin base son `packages/shared/src/domain/courier-app.test.ts` y `apps/portal/src/lib/courier-session.test.ts`.
+
+## Lo que no hace todavía
+
+Ver [PLAN.md](PLAN.md), «App de los domiciliarios».

@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, describe, it } from "node:test";
+
+import { eq } from "drizzle-orm";
+
+import { db, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
+
+import { assignedTrip, bot, botCalls, browser, createCourier, forgetSessions, installMocks, params, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
+import { COURIER_COOKIE } from "@/lib/courier-session";
+
+/**
+ * La app del domiciliario (`/m`, docs/APP-MOTORIZADOS.md): entrar con número y
+ * clave, ver solo lo suyo y mandar sus pasos al bot con su id de la sesión.
+ * Las rutas se llaman tal cual, contra la base de pruebas. Sin
+ * `TEST_DATABASE_URL` se salta.
+ */
+
+let login: typeof import("./login/route");
+let logout: typeof import("./logout/route");
+let home: typeof import("./home/route");
+let action: typeof import("./action/route");
+let finance: typeof import("./finanzas/route");
+let access: typeof import("../couriers/[id]/app/route");
+
+before(async () => {
+  if (integrationSkip) return;
+  await installMocks();
+  login = await import("./login/route");
+  logout = await import("./logout/route");
+  home = await import("./home/route");
+  action = await import("./action/route");
+  finance = await import("./finanzas/route");
+  access = await import("../couriers/[id]/app/route");
+});
+
+beforeEach(async () => {
+  if (integrationSkip) return;
+  await resetDatabase();
+  resetMocks();
+});
+
+const PASSWORD = "clave-del-domiciliario";
+let ipSeq = 0;
+const freshIp = () => `10.9.${Math.floor(++ipSeq / 250)}.${(ipSeq % 250) + 1}`;
+
+/** Un domiciliario con acceso a la app. */
+async function withApp(over: Parameters<typeof createCourier>[0] = {}) {
+  const courier = await createCourier({ phone: "573001112233", ...over });
+  await setCourierAppAccess({ courierId: courier.id, password: PASSWORD });
+  return courier;
+}
+
+/** Entra como ese domiciliario: el «navegador» guarda la cookie que le piden guardar. */
+async function signIn(phone: string, password = PASSWORD) {
+  const res = await login.POST(request("POST", "/api/m/login", { body: { phone, password }, headers: { "x-forwarded-for": freshIp() } }));
+  const raw = res.headers.getSetCookie().find((c) => c.startsWith(`${COURIER_COOKIE}=`));
+  if (raw) browser.courierCookie = raw.split(";")[0].slice(COURIER_COOKIE.length + 1);
+  return res;
+}
+
+describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
+  after(async () => {
+    restoreMocks();
+    await closeTestDatabase();
+  });
+
+  describe("POST /api/m/login", () => {
+    it("con su número (en cualquier formato) y su clave: 200 y una sesión de 30 días en la base", async () => {
+      const courier = await withApp();
+      const res = await signIn("300 111 2233");
+      assert.equal(res.status, 200);
+      const sessions = await db.select().from(schema.courierAppSessions).where(eq(schema.courierAppSessions.courierId, courier.id));
+      assert.equal(sessions.length, 1);
+      assert.ok(sessions[0].expiresAt.getTime() > Date.now() + 29 * 24 * 3600_000);
+      assert.ok(browser.courierCookie);
+    });
+
+    it("clave mala, número desconocido o sin acceso: 401 con el mismo mensaje y sin cookie", async () => {
+      await withApp();
+      const noAccess = await createCourier({ phone: "573004445566" });
+      assert.ok(noAccess);
+      const messages = new Set<string>();
+      for (const [phone, password] of [["3001112233", "otra-clave"], ["3009998877", PASSWORD], ["3004445566", PASSWORD]]) {
+        const res = await signIn(phone, password);
+        assert.equal(res.status, 401, phone);
+        messages.add((await res.json()).error);
+      }
+      assert.equal(messages.size, 1);
+      assert.equal(browser.courierCookie, undefined);
+    });
+
+    it("un domiciliario quitado de la flota ya no entra", async () => {
+      const courier = await withApp();
+      await db.update(schema.couriers).set({ active: false }).where(eq(schema.couriers.id, courier.id));
+      assert.equal((await signIn("3001112233")).status, 401);
+    });
+
+    it("tras cinco fallos seguidos del mismo número y la misma IP: 429", async () => {
+      await withApp();
+      const ip = freshIp();
+      const bad = () => login.POST(request("POST", "/api/m/login", { body: { phone: "3001112233", password: "mala" }, headers: { "x-forwarded-for": ip } }));
+      for (let i = 0; i < 5; i += 1) assert.equal((await bad()).status, 401);
+      assert.equal((await bad()).status, 429);
+    });
+  });
+
+  describe("sin sesión", () => {
+    it("home, finanzas y action contestan 401", async () => {
+      assert.equal((await home.GET()).status, 401);
+      assert.equal((await finance.GET()).status, 401);
+      assert.equal((await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: 1 } }))).status, 401);
+      assert.equal(botCalls.length, 0);
+    });
+
+    it("la cookie del portal (de un usuario de la central) no abre la app del domiciliario", async () => {
+      browser.courierCookie = "basura.firma";
+      assert.equal((await home.GET()).status, 401);
+    });
+  });
+
+  /** Un pedido asignado y ya avisado: la ruta solo muestra lo avisado, como tras `notifyAssigned`. */
+  async function knownTrip(courierId: number, over: Parameters<typeof assignedTrip>[1] = {}) {
+    const trip = await assignedTrip(courierId, over);
+    await setAssignment(trip.id, { notifiedAt: new Date() });
+    return trip;
+  }
+
+  describe("GET /api/m/home", () => {
+    it("trae solo lo suyo, en el orden de su ruta, y no muestra al cliente antes de recoger", async () => {
+      const courier = await withApp({ status: "busy" });
+      const other = await createCourier({ phone: "573007778899", status: "busy" });
+      const mine = await knownTrip(courier.id, { code: "A-24", originRestaurantName: "La Esquina", deliveryAddress: "Cra 9 # 4-4", customerName: "Laura", customerPhone: "573110000000", deliveryZone: "San Fernando" });
+      await assignedTrip(other.id, { code: "A-99" });
+      await signIn("3001112233");
+
+      const res = await home.GET();
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.deepEqual(data.trips.map((t: { code: string }) => t.code), ["A-24"]);
+      const trip = data.trips[0];
+      assert.equal(trip.id, mine.id);
+      assert.equal(trip.pickup.restaurant, "La Esquina");
+      assert.equal(trip.delivery.zone, "San Fernando");
+      // Antes de recoger: ni la dirección exacta ni el cliente.
+      assert.equal(trip.delivery.address, null);
+      assert.equal(trip.delivery.customerName, null);
+      assert.equal(trip.delivery.customerPhone, null);
+      assert.ok(trip.actions.some((a: { id: string }) => a.id === "picked"));
+      assert.equal(trip.current, true);
+    });
+
+    it("con varios pedidos solo el que le toca trae botones, y trae las paradas en el orden de la ruta", async () => {
+      const courier = await withApp({ status: "busy" });
+      const a = await knownTrip(courier.id, { code: "A-31", deliveryZone: "Granada" });
+      const b = await knownTrip(courier.id, { code: "A-32", deliveryZone: "Ciudad Jardín" });
+      const stops: { tipo: "R" | "C"; pedido: number }[] = [{ tipo: "R", pedido: a.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: a.id }, { tipo: "C", pedido: b.id }];
+      await db.insert(schema.courierRoutes).values({ courierId: courier.id, stops });
+      await signIn("3001112233");
+
+      const data = await (await home.GET()).json();
+      assert.deepEqual(data.trips.map((t: { code: string; current: boolean; actions: unknown[] }) => [t.code, t.current, t.actions.length > 0]), [["A-31", true, true], ["A-32", false, false]]);
+      assert.deepEqual(data.steps.map((s: { key: string }) => s.key), stops.map((s) => `${s.tipo}:${s.pedido}`));
+      assert.match(data.steps[0].text, /^Recoge A-31/);
+      assert.match(data.steps[3].text, /^Entrega A-32 \(Ciudad Jardín\)/);
+      // Ningún paso lleva la dirección exacta ni al cliente.
+      assert.doesNotMatch(JSON.stringify(data.steps), /Calle 1 # 2-3/);
+    });
+
+    it("tocar fuera de turno vuelve el mensaje del bot (409) y no cambia nada", async () => {
+      const courier = await withApp({ status: "busy" });
+      const b = await knownTrip(courier.id, { code: "A-42" });
+      bot.reply({ status: 409, body: { ok: false, message: "Todavía no te toca." } });
+      await signIn("3001112233");
+      const res = await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: b.id } }));
+      assert.equal(res.status, 409);
+      assert.equal((await res.json()).error, "Todavía no te toca.");
+    });
+  });
+
+  describe("POST /api/m/action", () => {
+    it("manda el paso al bot con el id del domiciliario de la sesión, no el del cuerpo", async () => {
+      const courier = await withApp({ status: "busy" });
+      const trip = await assignedTrip(courier.id, {});
+      await signIn("3001112233");
+
+      const res = await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: trip.id, courierId: 999 } }));
+      assert.equal(res.status, 200);
+      assert.equal(botCalls.length, 1);
+      assert.equal(botCalls[0].path, "/api/internal/courier-action");
+      assert.equal(botCalls[0].secret, process.env.INTERNAL_SECRET);
+      assert.deepEqual(botCalls[0].body, { courierId: courier.id, action: "picked", tripId: trip.id });
+    });
+
+    it("si el paso ya no aplica, el bot responde 409 y el domiciliario lee el motivo", async () => {
+      const courier = await withApp({ status: "busy" });
+      const trip = await assignedTrip(courier.id, {});
+      await signIn("3001112233");
+      bot.reply({ status: 409, body: { ok: false, message: "Ese paso ya no aplica: el pedido cambió." } });
+      const res = await action.POST(request("POST", "/api/m/action", { body: { action: "delivered", tripId: trip.id } }));
+      assert.equal(res.status, 409);
+      assert.match((await res.json()).error, /ya no aplica/);
+    });
+
+    it("si el bot no responde, se dice que no quedó registrado", async () => {
+      const courier = await withApp({ status: "busy" });
+      const trip = await assignedTrip(courier.id, {});
+      await signIn("3001112233");
+      bot.reply("network");
+      const res = await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: trip.id } }));
+      assert.equal(res.status, 503);
+      assert.match((await res.json()).error, /central/);
+    });
+
+    it("acciones inventadas o sin pedido: 400 y el bot no se entera", async () => {
+      await withApp();
+      await signIn("3001112233");
+      for (const body of [{ action: "borrar", tripId: 1 }, { action: "picked" }, { action: "picked", tripId: "1" }, { action: "debt_done" }, {}]) {
+        const res = await action.POST(request("POST", "/api/m/action", { body }));
+        assert.equal(res.status, 400, JSON.stringify(body));
+      }
+      assert.equal(botCalls.length, 0);
+    });
+
+    it("conectarse y terminar el turno también pasan por el bot", async () => {
+      const courier = await withApp({ status: "offline" });
+      await signIn("3001112233");
+      for (const name of ["shift_on", "shift_off"]) assert.equal((await action.POST(request("POST", "/api/m/action", { body: { action: name } }))).status, 200);
+      assert.deepEqual(botCalls.map((c) => c.body), [
+        { courierId: courier.id, action: "shift_on" },
+        { courierId: courier.id, action: "shift_off" },
+      ]);
+    });
+  });
+
+  describe("POST /api/m/logout", () => {
+    it("borra la sesión de la base y la cookie deja de servir", async () => {
+      await withApp();
+      await signIn("3001112233");
+      assert.equal((await home.GET()).status, 200);
+      assert.equal((await logout.POST()).status, 200);
+      forgetSessions();
+      (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
+      assert.equal((await db.select().from(schema.courierAppSessions)).length, 0);
+      assert.equal((await home.GET()).status, 401);
+    });
+  });
+
+  describe("el acceso, desde Flota (PUT/DELETE /api/couriers/:id/app)", () => {
+    it("crear el acceso pide la clave; cambiarla cierra sus sesiones; quitarlo también", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const where = params({ id: courier.id });
+      const put = (body: unknown) => access.PUT(request("PUT", `/api/couriers/${courier.id}/app`, { body }), where);
+
+      assert.equal((await put({ replacesWhatsapp: false })).status, 400);
+      assert.equal((await put({ password: "123" })).status, 400);
+      const created = await put({ password: PASSWORD });
+      assert.equal(created.status, 200);
+      assert.equal((await created.json()).enabled, true);
+
+      await signIn("3001112233");
+      assert.equal((await home.GET()).status, 200);
+      assert.equal((await put({ password: "otra-clave-nueva" })).status, 200);
+      (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
+      assert.equal((await home.GET()).status, 401, "con la clave nueva tiene que volver a entrar");
+
+      assert.equal((await signIn("3001112233", "otra-clave-nueva")).status, 200);
+      assert.equal((await access.DELETE(request("DELETE", `/api/couriers/${courier.id}/app`), where)).status, 200);
+      (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
+      assert.equal((await home.GET()).status, 401);
+      assert.equal((await signIn("3001112233", "otra-clave-nueva")).status, 401);
+    });
+
+    it("elegir que no reemplaza a WhatsApp no toca la clave", async () => {
+      const courier = await withApp();
+      const res = await access.PUT(request("PUT", `/api/couriers/${courier.id}/app`, { body: { replacesWhatsapp: false } }), params({ id: courier.id }));
+      assert.equal((await res.json()).replacesWhatsapp, false);
+      assert.equal((await signIn("3001112233")).status, 200);
+    });
+
+    it("una moto simulada no tiene acceso", async () => {
+      const sim = await createCourier({ simulated: true });
+      const res = await access.GET(request("GET", `/api/couriers/${sim.id}/app`), params({ id: sim.id }));
+      assert.equal(res.status, 404);
+    });
+  });
+});
+

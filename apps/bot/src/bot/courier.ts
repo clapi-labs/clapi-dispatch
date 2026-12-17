@@ -80,7 +80,7 @@ async function activeTrips(courierId: number) {
 }
 
 /** Guarda la hora solo la primera vez y solo si el viaje sigue a su nombre. */
-async function mark(courierId: number, tripId: number, step: "going" | "picked") {
+export async function mark(courierId: number, tripId: number, step: "going" | "picked") {
   const column = step === "going" ? schema.assignments.seenAt : schema.assignments.pickedUpAt;
   const [row] = await db
     .update(schema.assignments)
@@ -91,7 +91,7 @@ async function mark(courierId: number, tripId: number, step: "going" | "picked")
 }
 
 /** Un botón viejo puede ser de un viaje que le pasaron a otra moto o se canceló. */
-async function isMine(courierId: number, tripId: number) {
+export async function isMine(courierId: number, tripId: number) {
   const [row] = await db
     .select({ tripId: schema.assignments.tripId })
     .from(schema.assignments)
@@ -101,7 +101,7 @@ async function isMine(courierId: number, tripId: number) {
   return Boolean(row);
 }
 
-async function markPicked(courierId: number, tripId: number) {
+export async function markPicked(courierId: number, tripId: number) {
   if (await mark(courierId, tripId, "picked")) await notifyPicked(tripId);
 }
 
@@ -208,13 +208,13 @@ async function handleDebtText(courier: Courier, conversation: Conversation, phon
   return true;
 }
 
-async function markDelivered(tripId: number, place: DeliveryPlace, courier?: { id: number; phone: string }) {
+export async function markDelivered(tripId: number, place: DeliveryPlace, courier?: { id: number; phone: string }) {
   if (!(await deliverTrip(tripId, { place }))) return; // doble toque, o la central ya lo marcó
   await notifyDelivered(tripId);
 }
 
 /** Empieza la espera al cliente. Sin el pedido en la mano no hay a quién esperar. */
-async function markNoAnswer(courierId: number, tripId: number) {
+export async function markNoAnswer(courierId: number, tripId: number) {
   const [row] = await db
     .update(schema.assignments)
     .set({ customerWaitAt: new Date() })
@@ -223,7 +223,7 @@ async function markNoAnswer(courierId: number, tripId: number) {
   if (row) await notifyCustomerNoAnswer(tripId);
 }
 
-async function markReturned(tripId: number) {
+export async function markReturned(tripId: number) {
   if (await closeUndeliveredTrip(tripId)) await notifyFinished(tripId, "devuelto");
 }
 

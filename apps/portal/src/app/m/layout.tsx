@@ -1,0 +1,31 @@
+import type { Metadata, Viewport } from "next";
+
+import { BRAND } from "@/lib/brand";
+
+/**
+ * La app del domiciliario (docs/APP-MOTORIZADOS.md): otra cara del mismo portal,
+ * pensada para el celular en la calle. No lleva el cascarón de la central; su
+ * manifiesto tiene el alcance `/m/`, así que se instala aparte.
+ */
+export const metadata: Metadata = {
+  title: `${BRAND.client.name} · Domiciliarios`,
+  description: "Tus pedidos, tu ruta y tus finanzas",
+  manifest: "/m/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "Domiciliarios", statusBarStyle: "default" },
+  icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
+  // Ni la central ni un buscador tienen nada que hacer aquí.
+  robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+  viewportFit: "cover",
+  themeColor: "#532ce1",
+};
+
+export default function CourierAppLayout({ children }: { children: React.ReactNode }) {
+  return <div className="h-dvh bg-canvas text-ink">{children}</div>;
+}

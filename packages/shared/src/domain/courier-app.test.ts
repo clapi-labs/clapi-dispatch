@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { agoShort, appActionsFor, canDo, debtFree, debtInTurn, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
+
+describe("pasos del domiciliario en la app", () => {
+  it("un pedido nuevo se confirma con «Voy en camino» y también se puede recoger de una vez", () => {
+    const ids = appActionsFor("unread", "delivery").map((a) => a.id);
+    assert.deepEqual(ids, ["going", "picked", "picked_datafono", "picked_plata"]);
+    assert.equal(appActionsFor("read", "delivery")[0].primary, true);
+  });
+
+  it("de camino a la recogida, lo que sigue es «Ya recogí»", () => {
+    for (const phase of ["going", "at_pickup"] as const) {
+      const list = appActionsFor(phase, "delivery");
+      assert.equal(list[0].id, "picked");
+      assert.equal(list.filter((a) => a.primary).length, 1);
+    }
+  });
+
+  it("con el pedido encima: entregado, portería y cliente que no contesta; portería y no contesta piden confirmar", () => {
+    const list = appActionsFor("carrying", "delivery");
+    assert.deepEqual(
+      list.map((a) => a.id),
+      ["delivered", "gate", "no_answer"],
+    );
+    assert.equal(list[0].confirm, null);
+    assert.ok(list[1].confirm);
+    assert.ok(list[2].confirm);
+  });
+
+  it("esperando al cliente ya no ofrece avisar otra vez que no contesta", () => {
+    assert.deepEqual(
+      appActionsFor("waiting_customer", "delivery").map((a) => a.id),
+      ["delivered", "gate"],
+    );
+  });
+
+  it("un pedido no entregado solo se cierra devolviéndolo", () => {
+    assert.deepEqual(
+      appActionsFor("undelivered", "delivery").map((a) => a.id),
+      ["returned"],
+    );
+  });
+
+  it("un encargo solo tiene «Entregado»", () => {
+    assert.deepEqual(
+      appActionsFor("unread", "errand").map((a) => a.id),
+      ["delivered"],
+    );
+    assert.deepEqual(appActionsFor("delivered", "errand"), []);
+  });
+
+  it("lo terminado o cancelado no tiene pasos", () => {
+    for (const phase of ["delivered", "gate", "cancelled", "pending"] as const) assert.deepEqual(appActionsFor(phase, "delivery"), []);
+  });
+
+  it("un toque tardío se rechaza contra la fase de ahora", () => {
+    assert.equal(canDo("carrying", "delivery", "picked"), false);
+    assert.equal(canDo("carrying", "delivery", "delivered"), true);
+    assert.equal(canDo("delivered", "delivery", "delivered"), false);
+  });
+
+  it("solo reconoce los pasos que existen", () => {
+    assert.equal(isAppActionId("picked"), true);
+    assert.equal(isAppActionId("borrar"), false);
+    assert.equal(isAppActionId(5), false);
+  });
+});
+
+describe("qué muestra la app del cliente final", () => {
+  it("los datos del cliente salen solo con el pedido en la mano", () => {
+    for (const phase of ["unread", "read", "going", "at_pickup"] as const) assert.equal(revealsCustomer(phase), false);
+    for (const phase of ["carrying", "at_delivery", "waiting_customer", "undelivered"] as const) assert.equal(revealsCustomer(phase), true);
+  });
+
+  it("hay que cobrar en efectivo, con datáfono o si hay valor por cobrar; la transferencia no", () => {
+    assert.equal(needsCollection({ paymentMethod: "efectivo", valueToCollect: null }), true);
+    assert.equal(needsCollection({ paymentMethod: "datafono", valueToCollect: null }), true);
+    assert.equal(needsCollection({ paymentMethod: null, valueToCollect: 27000 }), true);
+    assert.equal(needsCollection({ paymentMethod: "transferencia", valueToCollect: 27000 }), false);
+    assert.equal(needsCollection({ paymentMethod: null, valueToCollect: null }), false);
+  });
+});
+
+describe("textos y enlaces", () => {
+  it("la señal del GPS se dice en segundos, minutos u horas", () => {
+    const now = new Date("2026-12-16T15:00:00Z").getTime();
+    assert.equal(agoShort(new Date(now - 5_000), now), "hace 5 s");
+    assert.equal(agoShort(new Date(now - 3 * 60_000), now), "hace 3 min");
+    assert.equal(agoShort(new Date(now - 2 * 3600_000), now), "hace 2 h");
+    assert.equal(agoShort(null, now), null);
+  });
+
+  it("los pesos llevan punto de miles", () => {
+    assert.equal(pesos(86000), "$86.000");
+    assert.equal(pesos(0), "$0");
+  });
+
+  it("el teléfono del restaurante se vuelve enlace de llamada", () => {
+    assert.equal(telHref("573001234567"), "tel:+573001234567");
+    assert.equal(telHref("3001234567"), "tel:+573001234567");
+    assert.equal(telHref(null), null);
+    assert.equal(telHref("123"), null);
+  });
+
+  it("Waze y el mapa usan el punto si lo hay, y la dirección si no", () => {
+    const withPoint = navigationLinks({ lat: 3.45, lng: -76.53 }, "Cra 45 # 12-30");
+    assert.match(withPoint.waze, /ll=3\.45,-76\.53/);
+    assert.match(withPoint.maps, /destination=3\.45,-76\.53/);
+    const without = navigationLinks(null, "Cra 45 # 12-30");
+    assert.match(without.waze, /q=Cra%2045/);
+  });
+});
+
+describe("la ruta manda: solo la primera parada se puede marcar", () => {
+  const route: TurnStop[] = [
+    { tipo: "R", pedido: 1 },
+    { tipo: "R", pedido: 2 },
+    { tipo: "C", pedido: 1 },
+    { tipo: "C", pedido: 2 },
+  ];
+
+  it("le toca al pedido de la primera parada, a ningún otro", () => {
+    assert.equal(tripInTurn(route, 1), true);
+    assert.equal(tripInTurn(route, 2), false);
+    assert.equal(tripInTurn(route, 99), false);
+  });
+
+  it("con la ruta vacía a nadie le toca nada", () => {
+    assert.equal(tripInTurn([], 1), false);
+  });
+
+  it("un pedido con varias paradas solo se marca cuando la primera es suya, aunque su entrega esté más abajo", () => {
+    assert.equal(tripInTurn(route.slice(1), 1), false, "A ya lo recogió, pero la ruta dice recoger B");
+    assert.equal(tripInTurn(route.slice(1), 2), true);
+    assert.equal(tripInTurn(route.slice(2), 1), true);
+  });
+
+  it("una parada de regreso (B) no es de ningún pedido: no habilita pedidos", () => {
+    const withReturn: TurnStop[] = [{ tipo: "B", pedido: 7 }, ...route];
+    assert.equal(tripInTurn(withReturn, 7), false, "el id de un pendiente no es un pedido");
+    assert.equal(tripInTurn(withReturn, 1), false, "primero el regreso");
+    assert.equal(debtInTurn(withReturn, [7, 8]), true);
+    assert.equal(debtInTurn(withReturn, [9]), false);
+  });
+
+  it("un pendiente fuera de la ruta solo se cierra con la ruta vacía", () => {
+    assert.equal(debtFree([], [5]), true);
+    assert.equal(debtFree(route, [5]), false);
+    assert.equal(debtFree([{ tipo: "B", pedido: 5 }, ...route], [5]), true);
+    assert.equal(debtFree([...route, { tipo: "B", pedido: 5 }], [5]), false, "al final todavía no le toca");
+  });
+
+  it("el aviso de fuera de turno dice qué sigue, o espera a la central", () => {
+    assert.equal(outOfTurnMessage("Recoge A-11 en La Esquina"), "Todavía no te toca. Sigue la ruta: ahora recoge A-11 en La Esquina.");
+    assert.match(outOfTurnMessage(null), /la central te avisa/);
+  });
+
+  it("fuera de turno no hay botones, y el servidor lo revisa además de la fase", () => {
+    // La fase dice qué botones tendría; el turno decide si los tiene. Las dos reglas son independientes.
+    assert.equal(canDo("going", "delivery", "picked"), true);
+    assert.equal(tripInTurn(route, 2), false);
+  });
+});

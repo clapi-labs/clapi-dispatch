@@ -51,6 +51,16 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 7. Demora del restaurante: ¿los 10 minutos de tolerancia cuentan desde la hora acordada? ¿Liberar al domiciliario es automático o lo decide la central?
 8. ¿Le sirven los 30 minutos del aviso del datáfono, y el texto del aviso de portería?
 
+## App de los domiciliarios
+
+La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Falta:
+
+- **Probarla con un domiciliario real** en staging antes de prender «reemplaza a WhatsApp» en producción: ver si el aviso corto y el sonido bastan para enterarse de un pedido con el celular bloqueado.
+- **Alertas push a su celular** (hoy solo vibra y suena con la app abierta; el aviso con la app cerrada es la línea de WhatsApp).
+- **Pendientes del turno** (la cuarta pestaña del diseño: devolver el datáfono a la central, entregar el efectivo): la central no tiene dónde crearlos todavía.
+- **GPS desde la app**, para no depender de Traccar Client (en segundo plano un navegador no reporta bien).
+- **Medir el tiempo del paso** en la calle: la app espera la respuesta del bot antes de refrescar (hasta 15 s).
+
 ## 4. Después de salir
 
 - **Mes de prueba:** al cerrarlo, volumen real, costo real por servicio y la lista de mejoras.
