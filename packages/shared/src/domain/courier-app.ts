@@ -9,9 +9,9 @@ import { isBeforePickup, type TripPhase } from "./phase";
  */
 
 /** Cada cosa que puede tocar en un pedido. Son los botones de WhatsApp. */
-export type AppActionId = "going" | "picked" | "picked_datafono" | "picked_plata" | "delivered" | "gate" | "no_answer" | "returned";
+export type AppActionId = "going" | "picked" | "picked_datafono" | "picked_plata" | "delivered" | "gate" | "no_answer" | "returned" | "decline";
 
-export const APP_ACTION_IDS: readonly AppActionId[] = ["going", "picked", "picked_datafono", "picked_plata", "delivered", "gate", "no_answer", "returned"];
+export const APP_ACTION_IDS: readonly AppActionId[] = ["going", "picked", "picked_datafono", "picked_plata", "delivered", "gate", "no_answer", "returned", "decline"];
 
 export function isAppActionId(value: unknown): value is AppActionId {
   return typeof value === "string" && (APP_ACTION_IDS as readonly string[]).includes(value);
@@ -65,20 +65,34 @@ const ACTION: Record<AppActionId, Omit<AppAction, "primary">> = {
   gate: { id: "gate", label: "Lo dejé en portería", confirm: "¿Lo dejaste en portería? Se le avisa al restaurante." },
   no_answer: { id: "no_answer", label: "El cliente no contesta", confirm: "¿El cliente no contesta? Se le avisa a la central." },
   returned: { id: "returned", label: "Ya devolví el pedido", confirm: null },
+  decline: { id: "decline", label: "Cancelar pedido", confirm: "¿No vas a hacer este pedido? Se le pasa a otra moto." },
+};
+
+/** Cancelar con el pedido ya en la mano no lo suelta: lo resuelve la central. */
+const DECLINE_PICKED: Omit<AppAction, "primary"> = {
+  id: "decline",
+  label: "Cancelar pedido",
+  confirm: "Ya recogiste este pedido: no se puede pasar a otra moto. ¿Le avisamos a la central para que te contacte?",
 };
 
 function actions(primary: AppActionId, rest: AppActionId[]): AppAction[] {
   return [primary, ...rest].map((id) => ({ ...ACTION[id], primary: id === primary }));
 }
 
-/** Lo que puede tocar en un pedido en esa fase: el mismo flujo que los botones de WhatsApp. */
+/**
+ * Lo que puede tocar en un pedido en esa fase: el paso que sigue y, debajo, lo
+ * mínimo. Antes de recoger, solo «Ya recogí» (si lleva datáfono o queda
+ * debiendo lo resuelve con la central). «Cancelar pedido» en todo el camino:
+ * antes de recoger lo pasa a otra moto; después, avisa a la central.
+ */
 export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): AppAction[] {
   // Un encargo termina con un solo toque.
   if (kind === "errand") return phase === "delivered" || phase === "cancelled" ? [] : actions("delivered", []);
-  if (phase === "unread" || phase === "read") return actions("going", ["picked", "picked_datafono", "picked_plata"]);
-  if (isBeforePickup(phase)) return actions("picked", ["picked_datafono", "picked_plata"]);
-  if (phase === "carrying" || phase === "at_delivery") return actions("delivered", ["gate", "no_answer"]);
-  if (phase === "waiting_customer") return actions("delivered", ["gate"]);
+  const decline = (picked: boolean): AppAction => ({ ...(picked ? DECLINE_PICKED : ACTION.decline), primary: false });
+  if (phase === "unread" || phase === "read") return [...actions("going", []), decline(false)];
+  if (isBeforePickup(phase)) return [...actions("picked", []), decline(false)];
+  if (phase === "carrying" || phase === "at_delivery") return [...actions("delivered", ["gate", "no_answer"]), decline(true)];
+  if (phase === "waiting_customer") return [...actions("delivered", ["gate"]), decline(true)];
   if (phase === "undelivered") return actions("returned", []);
   return [];
 }
@@ -86,7 +100,9 @@ export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): Ap
 /** El servidor revisa cada toque contra la fase de ahora: un toque tardío (otro
  *  celular, la central ya lo marcó) no hace nada. */
 export function canDo(phase: TripPhase, kind: "delivery" | "errand", action: AppActionId): boolean {
-  return appActionsFor(phase, kind).some((a) => a.id === action);
+  if (appActionsFor(phase, kind).some((a) => a.id === action)) return true;
+  // Lo que la pantalla ya no muestra sigue valiendo: recoger de una vez y recoger declarando datáfono o deuda.
+  return kind === "delivery" && isBeforePickup(phase) && (action === "picked" || action === "picked_datafono" || action === "picked_plata");
 }
 
 // ---------------------------------------------------------------------------

@@ -4,16 +4,33 @@ import { describe, it } from "node:test";
 import { agoShort, appActionsFor, canDo, debtFree, debtInTurn, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
 
 describe("pasos del domiciliario en la app", () => {
-  it("un pedido nuevo se confirma con «Voy en camino» y también se puede recoger de una vez", () => {
+  it("un pedido nuevo muestra «Voy en camino» y «Cancelar pedido», nada más", () => {
     const ids = appActionsFor("unread", "delivery").map((a) => a.id);
-    assert.deepEqual(ids, ["going", "picked", "picked_datafono", "picked_plata"]);
+    assert.deepEqual(ids, ["going", "decline"]);
     assert.equal(appActionsFor("read", "delivery")[0].primary, true);
+  });
+
+  it("lo que la pantalla ya no muestra antes de recoger sigue valiendo en el servidor", () => {
+    for (const action of ["picked", "picked_datafono", "picked_plata"] as const) {
+      assert.equal(canDo("unread", "delivery", action), true, action);
+      assert.equal(canDo("going", "delivery", action), true, action);
+      assert.equal(canDo("carrying", "delivery", action), false, action);
+    }
+  });
+
+  it("cancelar pide confirmar, y con el pedido ya recogido dice que lo resuelve la central", () => {
+    const before = appActionsFor("going", "delivery").find((a) => a.id === "decline")!;
+    const after = appActionsFor("carrying", "delivery").find((a) => a.id === "decline")!;
+    assert.match(before.confirm!, /otra moto/);
+    assert.match(after.confirm!, /central/);
+    assert.equal(appActionsFor("undelivered", "delivery").some((a) => a.id === "decline"), false);
+    assert.equal(appActionsFor("unread", "errand").some((a) => a.id === "decline"), false);
   });
 
   it("de camino a la recogida, lo que sigue es «Ya recogí»", () => {
     for (const phase of ["going", "at_pickup"] as const) {
       const list = appActionsFor(phase, "delivery");
-      assert.equal(list[0].id, "picked");
+      assert.deepEqual(list.map((a) => a.id), ["picked", "decline"]);
       assert.equal(list.filter((a) => a.primary).length, 1);
     }
   });
@@ -22,7 +39,7 @@ describe("pasos del domiciliario en la app", () => {
     const list = appActionsFor("carrying", "delivery");
     assert.deepEqual(
       list.map((a) => a.id),
-      ["delivered", "gate", "no_answer"],
+      ["delivered", "gate", "no_answer", "decline"],
     );
     assert.equal(list[0].confirm, null);
     assert.ok(list[1].confirm);
@@ -32,7 +49,7 @@ describe("pasos del domiciliario en la app", () => {
   it("esperando al cliente ya no ofrece avisar otra vez que no contesta", () => {
     assert.deepEqual(
       appActionsFor("waiting_customer", "delivery").map((a) => a.id),
-      ["delivered", "gate"],
+      ["delivered", "gate", "decline"],
     );
   });
 

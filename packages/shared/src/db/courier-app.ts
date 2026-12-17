@@ -12,8 +12,8 @@ import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
-import { assignments, courierAdjustments, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
-import { openTripCondition } from "./trip-lifecycle";
+import { assignments, courierAdjustments, dispatchOffers, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
+import { openTripCondition, returnTripToDispatch } from "./trip-lifecycle";
 
 /**
  * La app web del domiciliario (docs/APP-MOTORIZADOS.md): su cuenta y lo que ve
@@ -145,6 +145,40 @@ export async function courierHasAppSession(courierId: number, now = new Date()):
     .from(courierAppSessions)
     .where(and(eq(courierAppSessions.courierId, courierId), gte(courierAppSessions.expiresAt, now)));
   return (row?.n ?? 0) > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Cancelar un pedido
+// ---------------------------------------------------------------------------
+
+/**
+ * El domiciliario no va a hacer el pedido («Cancelar pedido» en la app): si
+ * todavía no lo recogió, vuelve a despacho para que el engine se lo dé a otra
+ * moto, y queda anotado que esta no lo quiso (`dispatch_offers` con
+ * `rejected`), para no devolvérselo. Con el pedido ya recogido no se suelta:
+ * devuelve `picked` y lo resuelve la central.
+ */
+export async function declineTrip(courierId: number, tripId: number): Promise<"returned" | "picked" | "gone"> {
+  const returned = await returnTripToDispatch(tripId);
+  if (!returned) {
+    const [still] = await db
+      .select({ pickedUpAt: assignments.pickedUpAt })
+      .from(assignments)
+      .where(and(eq(assignments.tripId, tripId), eq(assignments.courierId, courierId)));
+    return still?.pickedUpAt ? "picked" : "gone";
+  }
+  const now = new Date();
+  await db.insert(dispatchOffers).values({ tripId, courierId, rank: 0, offeredAt: now, expiresAt: now, respondedAt: now, outcome: "rejected" });
+  return "returned";
+}
+
+/** Las motos que ya cancelaron este pedido: el engine no se lo vuelve a dar. */
+export async function couriersWhoDeclined(tripId: number): Promise<Set<number>> {
+  const rows = await db
+    .select({ courierId: dispatchOffers.courierId })
+    .from(dispatchOffers)
+    .where(and(eq(dispatchOffers.tripId, tripId), eq(dispatchOffers.outcome, "rejected")));
+  return new Set(rows.map((r) => r.courierId));
 }
 
 // ---------------------------------------------------------------------------

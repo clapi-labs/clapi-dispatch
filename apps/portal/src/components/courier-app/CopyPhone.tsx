@@ -3,7 +3,7 @@
 import { Check, Copy, Phone } from "lucide-react";
 import { useState } from "react";
 
-/** Un teléfono que se copia con un toque (y se puede llamar con el botón de al lado). */
+/** Copiar y llamar: dos botones a la mano, del mismo tamaño, junto al número. */
 export function CopyPhone({ phone, call }: { phone: string; call: string | null }) {
   const [copied, setCopied] = useState(false);
 
@@ -11,34 +11,27 @@ export function CopyPhone({ phone, call }: { phone: string; call: string | null 
     const digits = phone.replace(/[^\d+]/g, "");
     try {
       await navigator.clipboard.writeText(digits);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Sin permiso del portapapeles: se selecciona el número para que lo copie a mano.
-      const range = document.createRange();
-      const el = document.getElementById("copy-phone-text");
-      if (el) {
-        range.selectNodeContents(el);
-        const sel = window.getSelection();
-        sel?.removeAllRanges();
-        sel?.addRange(range);
-      }
+      // Sin permiso del portapapeles (navegador viejo, sin https): que lo copie a mano.
+      window.prompt("Copia el número", digits);
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
   }
 
+  const cls = "ease-ui flex h-10 w-[4.25rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-semibold active:opacity-80";
   return (
-    <span className="inline-flex items-center gap-2 align-middle">
-      <button type="button" onClick={copy} className="inline-flex items-center gap-1.5 rounded-lg bg-sunken px-2.5 py-1 font-semibold text-ink active:bg-line">
-        <span id="copy-phone-text">{phone}</span>
-        {copied ? <Check size={14} className="text-ok" aria-hidden /> : <Copy size={14} className="text-ink-3" aria-hidden />}
-        <span className="sr-only">{copied ? "Copiado" : "Copiar número"}</span>
+    <>
+      <button type="button" onClick={copy} className={`${cls} ${copied ? "bg-ok-soft text-ok" : "bg-sunken text-ink"}`}>
+        {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
+        {copied ? "Copiado" : "Copiar"}
       </button>
       {call && (
-        <a href={call} aria-label="Llamar" className="flex h-8 w-8 items-center justify-center rounded-lg bg-sunken text-ink-2 active:bg-line">
-          <Phone size={15} aria-hidden />
+        <a href={call} className={`${cls} bg-clapi text-white`}>
+          <Phone size={18} aria-hidden />
+          Llamar
         </a>
       )}
-      {copied && <span className="text-xs font-semibold text-ok">Copiado</span>}
-    </span>
+    </>
   );
 }

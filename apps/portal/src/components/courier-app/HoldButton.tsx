@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
  * un instante, mientras se va llenando. Así un roce en el bolsillo o un toque
  * apurado en la moto no marca «Entregado». Soltar antes lo cancela.
  */
-export function HoldButton({ label, disabled, holdMs = 700, onComplete }: { label: string; disabled?: boolean; holdMs?: number; onComplete: () => void }) {
+export function HoldButton({ label, disabled, holdMs = 400, onComplete }: { label: string; disabled?: boolean; holdMs?: number; onComplete: () => void }) {
   const [holding, setHolding] = useState(false);
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -59,7 +59,7 @@ export function HoldButton({ label, disabled, holdMs = 700, onComplete }: { labe
       }}
       onKeyUp={stop}
       aria-label={`Mantén presionado para marcar: ${label}`}
-      className="relative h-16 w-full select-none overflow-hidden rounded-2xl bg-clapi text-white [-webkit-touch-callout:none] [touch-action:none] disabled:opacity-60"
+      className="relative h-11 w-full select-none overflow-hidden rounded-2xl bg-clapi text-white [-webkit-touch-callout:none] [touch-action:none] disabled:opacity-60"
     >
       <span
         aria-hidden
@@ -67,11 +67,11 @@ export function HoldButton({ label, disabled, holdMs = 700, onComplete }: { labe
         style={{ transform: holding || done ? "scaleX(1)" : "scaleX(0)", transition: holding ? `transform ${holdMs}ms linear` : "transform 160ms ease-out" }}
       />
       <span className="relative flex flex-col items-center justify-center leading-tight">
-        <span className="flex items-center gap-2 text-lg font-extrabold">
+        <span className="flex items-center gap-2 text-[15px] font-extrabold">
           {done && <Check size={20} aria-hidden />}
           {label}
         </span>
-        <span className="text-[11px] font-medium text-white/75">{done ? "Listo" : holding ? "Sigue presionando…" : "Mantén presionado"}</span>
+        <span className="text-[10px] font-medium text-white/75">{done ? "Listo" : holding ? "Sigue presionando…" : "Mantén presionado"}</span>
       </span>
     </button>
   );

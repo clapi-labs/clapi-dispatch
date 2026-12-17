@@ -8,14 +8,28 @@ Dos pestañas abajo:
 
 | Pestaña | Qué trae |
 |---|---|
-| **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Debajo, **una sola cosa: el paso de ahora**. Título con el código del pedido en un cuadrito amarillo y la acción («A-08 Recoger», «A-08 Entregar»), el lugar, los botones de Waze y Google Maps, los datos como líneas del mensaje de WhatsApp (el teléfono del cliente se copia con un toque) y abajo el botón del paso con las otras opciones a la vista |
+| **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Debajo, **una sola cosa: el paso de ahora**. La acción a la izquierda («Recoger», «Entregar») y el código del pedido a la derecha en un cuadrito amarillo; el lugar; los botones de Waze y Google Maps; al entregar, el teléfono del cliente grande con «Copiar» y «Llamar» (el nombre debajo, si lo hay); el cobro y el domicilio como líneas del mensaje de WhatsApp, y las indicaciones de último. Abajo, los botones apilados del mismo tamaño, como en WhatsApp |
 | **Finanzas** | Lo generado hoy, la semana y el mes (lo mismo que cuenta Finanzas en el portal), lo de hoy viaje por viaje, las barras de la semana, y la parte de la agencia con el estado del cuadre semanal |
 
-**No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (unos 0,7 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. Lo que pide confirmación («Lo dejé en portería», «El cliente no contesta») sigue pidiéndola. Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
+**No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (0,4 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. Lo que pide confirmación («Lo dejé en portería», «El cliente no contesta») sigue pidiéndola. Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
 
 El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, el barrio de la entrega y el cobro; **desde que recoge** ve la dirección exacta, el cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
 
-Pasos (`domain/courier-app.ts`, los mismos botones de WhatsApp): «Voy en camino», «Ya recogí» (o recoger llevando el datáfono / quedando debiendo), «Entregado», «Lo dejé en portería» y «El cliente no contesta» (estos dos piden confirmar), «Ya devolví el pedido», y cerrar un pendiente de regreso. Se rechaza un paso que no corresponde a la fase de ahora (otro celular, la central ya lo marcó).
+Botones (`appActionsFor` en `domain/courier-app.ts`), los menos posibles en cada momento:
+
+| Fase | Botones |
+|---|---|
+| Pedido nuevo | «Voy en camino», «Cancelar pedido» |
+| De camino o en el restaurante | «Ya recogí», «Cancelar pedido» |
+| Con el pedido | «Entregado», «Lo dejé en portería», «El cliente no contesta», «Cancelar pedido» |
+| Esperando al cliente | «Entregado», «Lo dejé en portería», «Cancelar pedido» |
+| No lo recibieron | «Ya devolví el pedido» |
+
+Recoger llevando el datáfono o quedando debiendo ya no tiene botón en la pantalla (lo resuelve con la central), pero el servidor lo sigue aceptando. Se rechaza un paso que no corresponde a la fase de ahora (otro celular, la central ya lo marcó).
+
+**Cancelar pedido** (pide confirmar):
+- **Antes de recoger:** el pedido vuelve a despacho (`returnTripToDispatch`) y el engine se lo da a otra moto. Queda anotado que esta no lo quiso (`dispatch_offers` con `rejected`) y el engine no se lo vuelve a ofrecer (`couriersWhoDeclined` en `dispatch/engine.ts`). Se puede cancelar aunque no sea su turno en la ruta.
+- **Ya recogido:** no se suelta. La app le dice «No puedes cancelar este pedido porque ya lo recogiste. Ya le avisamos a la central…», y su chat pasa a la central con el motivo («X quiere cancelar el A-13, pero ya lo recogió»), que dispara la alerta al celular de la central.
 
 El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está abierta).
 

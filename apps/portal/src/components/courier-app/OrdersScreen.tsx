@@ -60,29 +60,31 @@ function Header() {
   }
 
   return (
-    <header className="px-4 pb-1 pt-3">
-      <div className="flex items-center gap-2">
-        <p className="min-w-0 truncate text-xl font-extrabold tracking-tight">{courier.name.split(" ")[0]}</p>
-        <button
-          type="button"
-          onClick={toggle}
-          disabled={busy || paused}
-          aria-pressed={on}
-          className={`ease-ui flex h-8 shrink-0 items-center gap-1.5 rounded-full pl-3 pr-1 text-xs font-bold text-white disabled:opacity-70 ${paused ? "bg-danger" : on ? "bg-ok" : "bg-ink-3"}`}
-        >
-          {paused ? "En pausa" : on ? "En turno" : "Fuera de turno"}
-          <span className={`flex h-6 w-10 items-center rounded-full bg-white/30 p-0.5 ${on ? "justify-end" : "justify-start"}`}>
-            <span className="h-5 w-5 rounded-full bg-white" />
-          </span>
-        </button>
-        <span className="flex-1" />
+    <header className="border-b border-line bg-surface px-4 py-2">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-lg font-extrabold leading-tight tracking-tight">{courier.name.split(" ")[0]}</p>
+          <button
+            type="button"
+            role="switch"
+            onClick={toggle}
+            disabled={busy || paused}
+            aria-checked={on}
+            className="mt-0.5 flex items-center gap-2 text-[13px] font-semibold text-ink-2 disabled:opacity-70"
+          >
+            <span className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${paused ? "bg-danger" : on ? "bg-ok" : "bg-ink-3/40"}`}>
+              <span className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-4" : ""}`} />
+            </span>
+            <span className={paused ? "text-danger" : on ? "text-ok" : ""}>{paused ? "En pausa (la central)" : on ? "En turno" : "Fuera de turno"}</span>
+          </button>
+        </div>
         {live ? (
-          <span className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-ok-soft px-2.5 text-xs font-bold text-ok" role="status">
-            <MapPin size={15} aria-hidden /> GPS
+          <span className="flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-ok-soft px-3 text-[13px] font-bold text-ok" role="status">
+            <MapPin size={16} aria-hidden /> GPS
           </span>
         ) : (
-          <button type="button" onClick={() => setGpsHelp(true)} className="animate-gps-blink flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-danger px-2.5 text-xs font-bold text-white" role="alert">
-            <MapPinOff size={15} aria-hidden /> Sin señal
+          <button type="button" onClick={() => setGpsHelp(true)} className="animate-gps-blink flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-danger px-3 text-[13px] font-bold text-white" role="alert">
+            <MapPinOff size={16} aria-hidden /> Sin señal
           </button>
         )}
       </div>
@@ -165,31 +167,34 @@ function OrderStep({ trip }: { trip: AppTrip }) {
     }
   }
 
+  const phone = trip.delivery.customerPhone;
   return (
-    <section className={`flex flex-1 flex-col gap-4 px-4 pb-4 pt-3 ${leaving ? "animate-step-out" : "animate-step-in"}`}>
-      <div className="flex items-center gap-3">
+    <section className={`flex flex-1 flex-col gap-3 px-4 pb-3 pt-3 ${leaving ? "animate-step-out" : "animate-step-in"}`}>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-[26px] font-extrabold leading-none tracking-tight">{title}</h1>
         <CodeChip code={trip.code} />
-        <h1 className="text-3xl font-extrabold tracking-tight">{title}</h1>
       </div>
 
       <div>
         {errand || giveBack || toPickup ? (
           <>
-            <p className="text-xl font-bold leading-tight">{trip.pickup.restaurant}</p>
-            {trip.pickup.address && <p className="mt-0.5 text-[15px] text-ink-2">{trip.pickup.address}</p>}
+            <p className="text-lg font-bold leading-snug">{trip.pickup.restaurant}</p>
+            {trip.pickup.address && <p className="text-[15px] leading-snug text-ink-2">{trip.pickup.address}</p>}
             {trip.pickup.detail && <p className="text-sm text-ink-3">{trip.pickup.detail}</p>}
           </>
         ) : (
           <>
-            <p className="text-xl font-bold leading-tight">{trip.delivery.address}</p>
-            {trip.delivery.zone && <p className="mt-0.5 text-[15px] text-ink-2">{trip.delivery.zone}</p>}
+            <p className="text-lg font-bold leading-snug">{trip.delivery.address}</p>
+            {trip.delivery.zone && <p className="text-[15px] leading-snug text-ink-2">{trip.delivery.zone}</p>}
           </>
         )}
       </div>
 
       <NavButtons waze={links.waze} maps={links.maps} />
 
-      <div className="flex flex-col gap-2">
+      {!toPickup && !errand && !giveBack && phone && <CustomerPhone phone={phone} name={trip.delivery.customerName} />}
+
+      <div className="flex flex-col gap-1">
         {errand ? (
           trip.errandText && <Fact label="Lo que pidió:">{trip.errandText}</Fact>
         ) : toPickup ? (
@@ -199,19 +204,7 @@ function OrderStep({ trip }: { trip: AppTrip }) {
           </>
         ) : giveBack ? (
           <Fact label="El cliente no contestó:">devuélvelo al restaurante.</Fact>
-        ) : (
-          <>
-            {(trip.delivery.customerName || trip.delivery.customerPhone) && (
-              <Fact label="Cliente:">
-                {trip.delivery.customerName}
-                {trip.delivery.customerName && trip.delivery.customerPhone ? " · " : ""}
-                {trip.delivery.customerPhone && <CopyPhone phone={trip.delivery.customerPhone} call={telHref(trip.delivery.customerPhone)} />}
-              </Fact>
-            )}
-            {trip.delivery.notes && <Fact label="Indicaciones:">{trip.delivery.notes}</Fact>}
-          </>
-        )}
-
+        ) : null}
         {!errand && !giveBack && (
           <Fact label={trip.money.collect !== null ? "Cobra al cliente:" : "Pago:"}>
             {trip.money.collect !== null ? `${pesos(trip.money.collect)}${trip.money.method === "datafono" ? " con datáfono" : ""}` : "ya está pagado, no le cobres."}
@@ -219,34 +212,60 @@ function OrderStep({ trip }: { trip: AppTrip }) {
         )}
         {toPickup && trip.money.needsDatafono && <p className="text-[15px] font-bold">Pide el datáfono en el restaurante.</p>}
         <Fact label="Tu domicilio:">{pesos(trip.money.fee)}</Fact>
+        {!toPickup && !errand && trip.delivery.notes && <Fact label="Indicaciones:">{trip.delivery.notes}</Fact>}
       </div>
 
-      <div className="mt-auto flex flex-col gap-2.5 pt-2">
+      <div className="mt-auto flex flex-col gap-1.5 pt-1">
         {error && (
           <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
             {error}
           </p>
         )}
         {primary && <HoldButton label={primary.label} disabled={busy} onComplete={() => void perform(primary)} />}
-        {others.length > 0 && (
-          <div className="flex gap-2.5">
-            {others.map((action) => (
-              <button
-                key={action.id}
-                type="button"
-                disabled={busy}
-                onClick={() => (action.confirm ? setPending(action) : void perform(action))}
-                className="ease-ui min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-[13px] font-semibold leading-tight text-ink-2 active:bg-sunken disabled:opacity-60"
-              >
-                {action.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {others.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            disabled={busy}
+            onClick={() => (action.confirm ? setPending(action) : void perform(action))}
+            className={`ease-ui h-11 w-full rounded-xl border bg-surface text-[15px] font-semibold active:bg-sunken disabled:opacity-60 ${action.id === "decline" ? "border-danger/30 text-danger" : "border-line text-ink"}`}
+          >
+            {action.label}
+          </button>
+        ))}
       </div>
 
-      {pending && <ConfirmSheet text={pending.confirm ?? pending.label} confirmLabel="Sí, continuar" busy={busy} onConfirm={() => void perform(pending)} onCancel={() => setPending(null)} />}
+      {pending && (
+        <ConfirmSheet
+          text={pending.confirm ?? pending.label}
+          confirmLabel={pending.id !== "decline" ? "Sí, continuar" : toPickup ? "Sí, cancelarlo" : "Sí, avisar a la central"}
+          cancelLabel={pending.id !== "decline" ? "Volver" : toPickup ? "No, lo hago" : "No"}
+          busy={busy}
+          onConfirm={() => void perform(pending)}
+          onCancel={() => setPending(null)}
+        />
+      )}
     </section>
+  );
+}
+
+/** «3105550101» → «310 555 0101»: se lee y se dicta mejor. Lo que no es un celular colombiano va tal cual. */
+function readablePhone(phone: string): string {
+  const digits = phone.replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, "");
+  return /^3\d{9}$/.test(digits) ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}` : phone;
+}
+
+/** El teléfono del cliente es lo que más importa al entregar: grande, con copiar y llamar a la mano. El nombre, si lo hay. */
+function CustomerPhone({ phone, name }: { phone: string; name: string | null }) {
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5">
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-3">Cliente</p>
+        <p className="truncate text-lg font-bold leading-tight tabular-nums">{readablePhone(phone)}</p>
+        {name && <p className="truncate text-sm text-ink-2">{name}</p>}
+      </div>
+      <CopyPhone phone={phone} call={telHref(phone)} />
+    </div>
   );
 }
 

@@ -2,6 +2,7 @@ import { and, asc, eq, gte, inArray, isNotNull, max, ne, or, sql } from "drizzle
 
 import {
   assignTripTo,
+  couriersWhoDeclined,
   db,
   deliveryTripCondition,
   dispatchableCourier,
@@ -219,7 +220,10 @@ async function evaluate(
   config: EngineRunConfig,
   pending: SnapshotTrip[],
 ): Promise<{ result: Evaluated; common: Partial<typeof schema.engineEvaluations.$inferInsert> }> {
-  const built = buildEvaluarRequest(trip, couriers, now, config, pending);
+  // Quien canceló este pedido desde la app no lo vuelve a recibir.
+  const declined = await couriersWhoDeclined(trip.id);
+  const candidates = declined.size ? couriers.filter((c) => !declined.has(c.id)) : couriers;
+  const built = buildEvaluarRequest(trip, candidates, now, config, pending);
   // Con qué modo se evaluó y la demanda de ese momento, como queda el resto.
   const asked = { mode: config.modo, demand: config.demand };
   if (!built.ok) {

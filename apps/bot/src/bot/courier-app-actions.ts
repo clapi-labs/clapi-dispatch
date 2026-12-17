@@ -1,11 +1,12 @@
 import { and, eq } from "drizzle-orm";
 
-import { db, declareReturnDebt, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
+import { db, declareReturnDebt, declineTrip, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
 import { canDo, debtFree, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
 
 import { isMine, mark, markDelivered, markNoAnswer, markPicked, markReturned } from "@/bot/courier";
 import { isGpsConnectedForOnboarding, needsOnboarding } from "@/bot/courier-onboarding";
 import { notifyGoing, notifyPicked } from "@/bot/notify";
+import { conversationForOutbound, updateConversation } from "@/db/queries/conversation";
 
 /**
  * Lo que el domiciliario toca en la app (docs/APP-MOTORIZADOS.md): los mismos
@@ -26,6 +27,7 @@ const NO_GPS = "Para conectarte necesito tu ubicación: prende Traccar Client y 
 const ONBOARDING = "Antes de conectarte tienes que activar tu cuenta: escríbele «hola» a la central por WhatsApp.";
 const DUES_BLOCKED = "Tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a intentarlo.";
 const STALE = "Ese paso ya no aplica: el pedido cambió. Revisa la pantalla.";
+const DECLINE_PICKED = "No puedes cancelar este pedido porque ya lo recogiste. Ya le avisamos a la central: espera, te contacta por WhatsApp.";
 
 export async function performCourierAppAction(courierId: number, input: CourierAppInput): Promise<CourierAppResult> {
   const [courier] = await db
@@ -62,6 +64,8 @@ export async function performCourierAppAction(courierId: number, input: CourierA
   if (!row) return { ok: true };
   const phase = tripPhase({ ...row.assignment, status: row.trip.status });
   if (!canDo(phase, row.trip.kind, input.action)) return { ok: false, reason: "stale", message: STALE };
+  // Cancelar no es un paso de la ruta: se puede en cualquier momento.
+  if (input.action === "decline") return decline(courier, row.trip);
   // La ruta manda: solo se marca la primera parada que falta. Un encargo no tiene paradas.
   if (row.trip.kind === "delivery") {
     const route = await knownCourierRoute(courierId);
@@ -103,6 +107,20 @@ export async function performCourierAppAction(courierId: number, input: CourierA
       break;
   }
   return { ok: true };
+}
+
+/**
+ * «Cancelar pedido»: antes de recoger, el pedido vuelve a despacho y el engine
+ * se lo da a otra moto (no a esta). Con el pedido ya recogido no se suelta: su
+ * chat pasa a la central, que lo contacta por WhatsApp.
+ */
+async function decline(courier: typeof schema.couriers.$inferSelect, trip: typeof schema.trips.$inferSelect): Promise<CourierAppResult> {
+  const result = await declineTrip(courier.id, trip.id);
+  if (result === "returned") return { ok: true };
+  if (result === "gone") return { ok: true };
+  const conversation = await conversationForOutbound(courier.phone);
+  await updateConversation(conversation.id, { botPaused: true, escalationReason: `${courier.name} quiere cancelar el ${trip.code}, pero ya lo recogió` });
+  return { ok: false, reason: "blocked", message: DECLINE_PICKED };
 }
 
 /** Tocó algo que no es lo que sigue en su ruta: se le dice qué es lo que sigue. */

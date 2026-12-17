@@ -3,10 +3,10 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, openReturnDebts, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
-import { assignedTrip, getAssignment, getCourier, getTrip, installMocks, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
+import { assignedTrip, engineCalls, getAssignment, getConversation, getCourier, getTrip, installMocks, liveCourier, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
 
 /**
  * Lo que el domiciliario toca en la app (`courier-app-actions.ts`, docs/APP-MOTORIZADOS.md):
@@ -146,6 +146,69 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
       await db.update(schema.couriers).set({ active: false }).where(eq(schema.couriers.id, w.courier.id));
       const result = await actions.performCourierAppAction(w.courier.id, { action: "picked", tripId: trip.id });
       assert.equal(!result.ok && result.reason, "unknown");
+    });
+  });
+
+  describe("cancelar pedido", () => {
+    it("antes de recoger: vuelve a despacho, la moto queda libre y queda anotado que no lo quiso", async () => {
+      const w = await appWorld();
+      const { trip } = await knownTrip(w);
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "decline", tripId: trip.id }), { ok: true });
+      assert.equal((await getTrip(trip.id)).status, "pending");
+      assert.equal((await db.select().from(schema.assignments).where(eq(schema.assignments.tripId, trip.id))).length, 0);
+      assert.equal((await getCourier(w.courier.id)).status, "available");
+      const offers = await db.select().from(schema.dispatchOffers).where(eq(schema.dispatchOffers.tripId, trip.id));
+      assert.deepEqual(offers.map((o) => [o.courierId, o.outcome]), [[w.courier.id, "rejected"]]);
+    });
+
+    it("se puede cancelar aunque no sea su turno en la ruta (no es un paso de la ruta)", async () => {
+      const w = await appWorld();
+      const first = await knownTrip(w);
+      const second = await knownTrip(w);
+      await saveCourierRoute(w.courier.id, [{ tipo: "R", pedido: first.trip.id }, { tipo: "C", pedido: first.trip.id }, { tipo: "R", pedido: second.trip.id }, { tipo: "C", pedido: second.trip.id }]);
+      // El segundo no es el turno: «Ya recogí» se negaría, cancelar no.
+      assert.equal((await actions.performCourierAppAction(w.courier.id, { action: "picked", tripId: second.trip.id })).ok, false);
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "decline", tripId: second.trip.id }), { ok: true });
+      assert.equal((await getTrip(second.trip.id)).status, "pending");
+      assert.equal((await getTrip(first.trip.id)).status, "en_route");
+    });
+
+    it("el engine no se lo vuelve a dar a quien lo canceló", async () => {
+      const saved = process.env.ENGINE_URL;
+      process.env.ENGINE_URL = "http://engine.test:3003/";
+      try {
+        const w = await appWorld();
+        await db.update(schema.couriers).set({ ...liveCourier(), status: "busy" } as never).where(eq(schema.couriers.id, w.courier.id));
+        const other = await createCourier(liveCourier({ name: "Otra moto" }));
+        const { trip } = await knownTrip(w);
+        await db.update(schema.trips).set({ readyAt: new Date(), pickupLocation: { lat: 3.4516, lng: -76.532 }, deliveryLocation: { lat: 3.44, lng: -76.53 } }).where(eq(schema.trips.id, trip.id));
+        await actions.performCourierAppAction(w.courier.id, { action: "decline", tripId: trip.id });
+        engineCalls.length = 0;
+        const { runEngine } = await import("@/dispatch/engine");
+        await runEngine();
+        const asked = engineCalls.find((c) => c.pedido.id === trip.id);
+        assert.ok(asked, "el engine evaluó el pedido devuelto");
+        const ids = asked.motos.map((m) => m.id);
+        assert.ok(!ids.includes(String(w.courier.id)), "quien lo canceló no está entre las candidatas");
+        assert.ok(ids.includes(String(other.id)));
+      } finally {
+        if (saved === undefined) delete process.env.ENGINE_URL;
+        else process.env.ENGINE_URL = saved;
+      }
+    });
+
+    it("con el pedido ya recogido no se suelta: se le dice que espere y su chat pasa a la central", async () => {
+      const w = await appWorld();
+      const { trip } = await knownTrip(w);
+      await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
+      const result = await actions.performCourierAppAction(w.courier.id, { action: "decline", tripId: trip.id });
+      assert.equal(result.ok, false);
+      assert.match(!result.ok ? result.message : "", /ya lo recogiste/);
+      assert.equal((await getTrip(trip.id)).status, "en_route");
+      assert.ok((await getAssignment(trip.id)).pickedUpAt);
+      const chat = await getConversation(w.courierConversation.id);
+      assert.equal(chat.botPaused, true);
+      assert.match(chat.escalationReason ?? "", new RegExp(`cancelar el ${trip.code}`));
     });
   });
 

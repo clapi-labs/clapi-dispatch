@@ -34,14 +34,14 @@ export function Avatar({ name, photo, size = 48 }: { name: string; photo: string
 }
 
 /** Una pregunta antes de lo que avisa a otros o no se deshace. */
-export function ConfirmSheet({ text, confirmLabel, busy, onConfirm, onCancel }: { text: string; confirmLabel: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+export function ConfirmSheet({ text, confirmLabel, cancelLabel = "Cancelar", busy, onConfirm, onCancel }: { text: string; confirmLabel: string; cancelLabel?: string; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/40" role="dialog" aria-modal="true" onClick={onCancel}>
       <div className="mx-auto w-full max-w-md rounded-t-3xl bg-surface p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))]" onClick={(e) => e.stopPropagation()}>
         <p className="mb-4 text-base font-semibold">{text}</p>
         <div className="flex gap-2">
           <button type="button" onClick={onCancel} className="h-12 flex-1 rounded-xl bg-sunken text-sm font-semibold text-ink-2">
-            Cancelar
+            {cancelLabel}
           </button>
           <button type="button" disabled={busy} onClick={onConfirm} className="h-12 flex-1 rounded-xl bg-clapi text-sm font-semibold text-white disabled:opacity-60">
             {confirmLabel}
