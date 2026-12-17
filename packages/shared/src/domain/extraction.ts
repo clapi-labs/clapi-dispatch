@@ -1012,7 +1012,7 @@ export const ESCALATION_MESSAGE = "Te transferiré con un asesor de la central p
 
 /** Lo que el bot no puede hacer solo y pasa a la central: se le dice así, sin
  *  adivinar (15/12: el bot aplicó a otro pedido lo que no entendió). */
-export const CANT_DO_MESSAGE = "Eso no lo puedo hacer automáticamente 🙏 Ya le aviso a la central para que te ayude.";
+export const CANT_DO_MESSAGE = "Eso no lo puedo hacer automáticamente. Ya le aviso a la central para que te ayude.";
 
 /** El prompt de interpretación. El precio no sale de aquí: se cobra por
  *  distancia con la dirección ubicada en el mapa. */

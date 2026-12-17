@@ -36,7 +36,7 @@ export function asksCourierPhone(raw: string | null | undefined): boolean {
 }
 
 /** Lo que se le responde: el chat pasa a la central, que le lleva el recado. */
-export const COURIER_PHONE_TEXT = "Por seguridad no compartimos el número del domiciliario 🙏 Dime qué le quieres decir y la central se lo hace llegar ya mismo.";
+export const COURIER_PHONE_TEXT = "Por seguridad no compartimos el número del domiciliario. Dime qué le quieres decir y la central se lo hace llegar ya mismo.";
 
 /** El motivo del chat que pasa a la central. */
 export function courierPhoneReason(text: string): string {

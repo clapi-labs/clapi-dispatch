@@ -86,5 +86,5 @@ export function servedPlaceText(name: string): string {
 
 /** «Qué pena, a Palmira no llegamos…». */
 export function notServedPlaceText(name: string): string {
-  return `Qué pena 🙏 A ${name} no llegamos: manejamos Cali y Jamundí.`;
+  return `Qué pena. A ${name} no llegamos: manejamos Cali y Jamundí.`;
 }

@@ -403,11 +403,11 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       }
       const giveBack = (id: number) => db.update(schema.conversations).set({ botPaused: false, escalationReason: null }).where(eq(schema.conversations.id, id));
 
-      it("sin escribirle y sin nada nuevo: el bot le dice que ya puede seguir", async () => {
+      it("sin escribirle y sin nada nuevo: el bot calla, no manda un «ya puedo seguir»", async () => {
         const { phone, conv } = await escalated();
         await giveBack(conv.id);
         await intake.resumeAfterCentral(conv.id);
-        assert.deepEqual(sentTo(phone).map((m) => m.text), [intake.RESUMED_TEXT]);
+        assert.equal(sentTo(phone).length, 0);
       });
 
       it("el pedido que mandó mientras tanto se atiende, en vez de perderse", { timeout: 20_000 }, async () => {
@@ -430,13 +430,13 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
         assert.equal(modelCalls.length, 0);
       });
 
-      it("lo de hace más de 15 minutos no se retoma: se le pide que lo envíe de nuevo", async () => {
+      it("lo de hace más de 15 minutos no se retoma, y tampoco se le dice nada", async () => {
         const { phone, conv } = await escalated();
         await db.insert(schema.messages).values({ conversationId: conv.id, role: "restaurant", text: "Calle 10 # 5-20, Marta Ríos", createdAt: new Date(Date.now() - 20 * 60_000) });
         await giveBack(conv.id);
         await intake.resumeAfterCentral(conv.id);
         assert.equal(modelCalls.length, 0);
-        assert.deepEqual(sentTo(phone).map((m) => m.text), [intake.RESUMED_TEXT]);
+        assert.equal(sentTo(phone).length, 0);
       });
     });
 
@@ -467,7 +467,7 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       await intake.handleIncoming(text(phone, "hola?"));
       await intake.handleIncoming(text(phone, "gracias"));
       assert.equal(sentTo(phone).length, 1, "un solo aviso");
-      assert.match(plain(sentTo(phone)[0].text), /^Sigo esperando que la central me confirme «Callejón Los Robles 103» 🙏/);
+      assert.match(plain(sentTo(phone)[0].text), /^Sigo esperando que la central me confirme «Callejón Los Robles 103»/);
       assert.equal(modelCalls.length, 0);
     });
 
@@ -717,7 +717,7 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       delete process.env.SIMULATOR_ENABLED;
       await intake.handleIncoming(button(tester.phone, `picked:${trip.id}`));
       assert.equal((await getAssignment(trip.id)).pickedUpAt, null);
-      assert.equal(plain(sentTo(tester.phone)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+      assert.equal(plain(sentTo(tester.phone)[0].text), "Ese servicio ya no está a tu nombre");
     });
 
     it("un número de prueba que no controla ninguna moto se atiende como siempre", async () => {
@@ -725,7 +725,7 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
       const w = await world();
       const { trip } = await assignedTrip(w, {}, { courier: await createCourier({ name: "Moto sim 2", status: "busy", simulated: true }) });
       await intake.handleIncoming(button(w.courier.phone, `picked:${trip.id}`));
-      assert.equal(plain(sentTo(w.courier.phone)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+      assert.equal(plain(sentTo(w.courier.phone)[0].text), "Ese servicio ya no está a tu nombre");
     });
   });
 });

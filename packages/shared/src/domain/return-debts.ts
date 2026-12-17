@@ -373,5 +373,5 @@ export function debtClosingSoonText(
 export function debtClaimRestaurantText(decision: { kind: "auto"; courierName: string } | { kind: "central" }): string {
   return decision.kind === "auto"
     ? `Ya le avisamos a ${decision.courierName}, va para allá 🛵`
-    : "La central ya lo está gestionando 🙏";
+    : "La central ya lo está gestionando";
 }

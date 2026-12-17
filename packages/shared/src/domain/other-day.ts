@@ -55,7 +55,7 @@ export function mentionsAnotherDay(text: string, now = new Date()): boolean {
 }
 
 /** Lo que se le responde al restaurante cuando pide programarlo. */
-export const OTHER_DAY_MESSAGE = "Listo 📅 Se lo paso a la central para programarlo; en un momento te escriben 🙏";
+export const OTHER_DAY_MESSAGE = "Listo 📅 Se lo paso a la central para programarlo; en un momento te escriben";
 
 /** Va con la cotización de un pedido para otro día: todavía no pasa a la central. */
 export const OTHER_DAY_QUOTE_NOTE = "📅 Es para otro día. Si lo quieres pedir, escríbeme «programarlo» y la central te lo deja agendado.";

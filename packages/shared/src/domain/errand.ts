@@ -78,7 +78,7 @@ export function isErrandReason(reason: string | null | undefined): boolean {
 }
 
 /** Lo que se le responde al restaurante: la central coordina el encargo. */
-export const ERRAND_RECEIVED_MESSAGE = "Recibido 🛍️ Le paso tu encargo a la central para coordinarlo. Ya te confirmamos 🙏";
+export const ERRAND_RECEIVED_MESSAGE = "Recibido 🛍️ Le paso tu encargo a la central para coordinarlo. Ya te confirmamos";
 
 /** Lo que pidió el restaurante, sacado del motivo del escalado: es lo que
  *  guarda el encargo y lo que lee el domiciliario. `null` si el motivo no es de

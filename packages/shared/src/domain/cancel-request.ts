@@ -69,8 +69,8 @@ export function cancelReason(codes: string[]): string {
 /** Lo que se le responde al restaurante cuando pasa a la central: la moto ya
  *  lo recogió (hay que coordinar la devolución), o no dijo cuál. */
 export function cancelReceivedText(codes: string[]): string {
-  if (codes.length === 1) return `Recibido 🙏 El domiciliario ya recogió el ${codes[0]}: le paso a la central para coordinar la devolución. Ya te confirmamos.`;
-  return `Recibido 🙏 Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
+  if (codes.length === 1) return `Recibido. El domiciliario ya recogió el ${codes[0]}: le paso a la central para coordinar la devolución. Ya te confirmamos.`;
+  return `Recibido. Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
 }
 
 /**
