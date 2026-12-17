@@ -987,6 +987,38 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal((await allTrips()).length, 0);
     });
 
+    /** Pedido sin tiempo, cotizado por el bot citando ese mensaje; luego la central interviene y el borrador se borra. */
+    async function quotedThenCleared(c: ReturnType<typeof chat>) {
+      const sent = await c.say("Luis Paz / 3007654321 / Carrera 8 # 9-10", understood([delivery(LUIS)]));
+      await stored(c, sent, "Luis Paz / 3007654321 / Carrera 8 # 9-10");
+      assert.match(c.reply, /¿En cuánto tiempo está listo/);
+      const row = await c.conversation();
+      await db.insert(schema.messages).values({ conversationId: row.id, role: "bot", text: c.reply, waMessageId: "wamid.bot.cotizacion", replyToWaMessageId: sent.message.waMessageId });
+      await db.update(schema.conversations).set({ draft: null }).where(eq(schema.conversations.id, row.id));
+      return sent;
+    }
+
+    it("«Ya está» citando la cotización después de que la central borró el borrador retoma ese pedido (16/12)", async () => {
+      await registered();
+      const c = chat();
+      await quotedThenCleared(c);
+      modelQueue.push(understood([]), understood([delivery(LUIS)], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Ya esta" }), { replyTo: "wamid.bot.cotizacion" });
+      assert.match(c.reply, /confírmame los datos/i);
+      assert.match(c.reply, /Carrera 8 # 9-10/);
+      await assertNotEscalated(c);
+    });
+
+    it("reenviar el pedido completo citando el que no se creó, sin borrador, es un pedido nuevo (16/12)", async () => {
+      await registered();
+      const c = chat();
+      const sent = await quotedThenCleared(c);
+      await c.say("Luis Paz / 3007654321 / Carrera 8 # 9-10", understood([delivery(LUIS)]), { replyTo: sent.message.waMessageId });
+      assert.notEqual(c.reply, CANT_DO_MESSAGE);
+      assert.match(c.reply, /¿En cuánto tiempo está listo/);
+      await assertNotEscalated(c);
+    });
+
     it("citar otro mensaje de un pedido ya creado (no el que lo creó) es ese pedido, no uno nuevo", async () => {
       await registered();
       const c = chat();
