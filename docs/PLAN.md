@@ -92,6 +92,13 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Detalles de texto: quedan «¡!» en algunos mensajes; una dirección de un barrio con zona que salió sin cobertura (¿falta zona?).
 - Sin confirmación para restaurantes de confianza, y registro de restaurantes nuevos con botones.
 - Direcciones que el mapa no ubica: guardar las que la central aprobó sin punto para que alguien las marque en el mapa con calma, y la próxima vez se cotice sola.
+- Pendientes del 16/12 (fallas del piloto), sin hacer:
+  - Consulta de demora o estado con 2 o más pedidos: preguntar siempre «¿por cuál pedido?» con botones, también cuando viene como reclamo (hoy con reclamo responde el estado de cada uno).
+  - Reclamos sueltos («???», «¿y?») y quejas: pasarlos a la central con un motivo claro antes del «Te transferiré», en vez de insistir con la misma pregunta.
+  - Doble respuesta a una misma ráfaga (el precio y 8 s después otro «Anotado» con la misma pregunta): no se logró reproducir; revisar con los registros de un caso real.
+  - Respuesta inmediata cuando la confirmación llega escrita («confirmo») y no con el botón: hoy espera los 6 s.
+  - Mensajes automáticos a domiciliarios que molestan («terminado», «entregado», «tienes otro pedido cerca», «ya no está a tu nombre», avisos de conexión): falta que la central diga cuáles quitar.
+  - Frases de portería con negación («no hay portería», «sin portería») no se probaron contra el lector de puertas.
 
 **Despacho**
 - Cuota justa: la equidad usa el promedio de entregas del grupo; debería usar la cuota 1/N del turno y la hora real desde la que cada moto está disponible (`cuota`, `disponible_desde_ts` en `apps/bot/src/dispatch/engine-request.ts`).

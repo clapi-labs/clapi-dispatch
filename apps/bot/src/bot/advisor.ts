@@ -27,6 +27,14 @@ export type AdvisorAnswer = {
   /** Posición de la entrega en el pedido. */
   indice: number;
   valida: boolean;
+  /**
+   * Si no es válida: `sin_cobertura` (hasta allá no hay domicilio; la entrega
+   * se quita del pedido) o `mal_escrita` (se le pide al restaurante corregirla).
+   * Sin motivo se trata como `mal_escrita`.
+   */
+  motivo?: "sin_cobertura" | "mal_escrita" | null;
+  /** Con `mal_escrita`: qué le falta a la dirección, para decírselo al restaurante. */
+  razon?: string | null;
   /** Lo que vale el domicilio, en pesos. Obligatorio si es válida. */
   precio?: number | null;
   /** La dirección corregida por el asesor («La 42» → «Calle 42 # 83E-15»). */
@@ -57,6 +65,8 @@ async function applyAdvisorAnswer(conversationId: number, answers: AdvisorAnswer
   }
 
   const invalid: string[] = [];
+  const reasons: string[] = [];
+  const refused = new Set<number>();
   for (const i of query.entregas) {
     const d = draft.entregas[i];
     const a = byIndex.get(i)!;
@@ -67,28 +77,38 @@ async function applyAdvisorAnswer(conversationId: number, answers: AdvisorAnswer
     if (a.valida) {
       await recordSignal("address_approved");
       Object.assign(d, { cotizacion: { precio: a.precio!, km: null }, direccionUbicada: d.direccionEntrega, validadaPorAsesor: true });
+    } else if (a.motivo === "sin_cobertura") {
+      refused.add(i);
     } else {
       Object.assign(d, { cotizacion: null, direccionUbicada: null, validadaPorAsesor: false, direccionRechazada: d.direccionEntrega });
       invalid.push(`«${fullAddress(d)}»`);
+      if (a.razon?.trim()) reasons.push(a.razon.trim());
     }
   }
 
+  // Sin cobertura: la entrega se quita del pedido (después del bucle, para no mover los índices).
+  const labels = [...refused].map((i) => draft.entregas[i]).filter(Boolean).map((d) => d.barrio ?? d.direccionEntrega?.split(",")[0] ?? "la entrega");
+  const refusal = noServiceText(labels);
+  draft.entregas = draft.entregas.filter((_, i) => !refused.has(i));
   draft.consultaAsesor = null;
   const replyTo = draft.mensajeOrigen ?? null;
   if (invalid.length) {
     await updateConversation(conversationId, { botPaused: false, escalationReason: null, failedAttempts: 0, draft });
-    await say(
-      conversationId,
-      conversation.phone,
-      `La central no encuentra ${invalid.join(" ni ")} 🙏 ¿Me confirmas la dirección con el número completo y el barrio? También puedes enviarme la ubicación.`,
-      { replyTo },
-    );
+    const why = reasons.length ? ` ${reasons.join(". ")}.` : "";
+    const ask = `La central no encuentra ${invalid.join(" ni ")}.${why} ¿Me confirmas la dirección con el número completo y el barrio? También puedes enviarme la ubicación.`;
+    await say(conversationId, conversation.phone, [refusal, ask].filter(Boolean).join("\n"), { replyTo });
     return { ok: true, rejected: true };
+  }
+  // No quedó nada por pedir: el pedido no se crea.
+  if (refused.size && !draft.entregas.some((d) => d.cotizacion)) {
+    await updateConversation(conversationId, { botPaused: false, escalationReason: null, failedAttempts: 0, draft: null });
+    await say(conversationId, conversation.phone, refusal ?? "Qué pena, pero hasta allá no manejamos domicilio", { replyTo });
+    return { ok: true };
   }
 
   // Un precio nuevo siempre se muestra: con lo que falte, o completo para confirmar.
   const [config, restaurant] = await Promise.all([getBotConfig(), findRestaurantByPhone(conversation.phone)]);
-  const quote = quoteMessage(draft, { config, restaurant, intro: "La central confirmó la dirección ✅" });
+  const quote = quoteMessage(draft, { config, restaurant, intro: ["La central confirmó la dirección ✅", refusal].filter(Boolean).join("\n") });
   draft.etapa = "cotizado";
   draft.resumenMostrado = quote.summary ?? null;
   await updateConversation(conversationId, { botPaused: false, escalationReason: null, failedAttempts: 0, draft });
@@ -131,7 +151,7 @@ async function answerCoverage(conversation: ConversationRow, draft: ReturnType<t
   // No quedó nada por pedir: el pedido no se crea.
   if (!draft.entregas.some((d) => d.cotizacion)) {
     await updateConversation(conversation.id, { botPaused: false, escalationReason: null, failedAttempts: 0, draft: null });
-    await say(conversation.id, conversation.phone, refusal ?? "Qué pena, pero hasta allá no manejamos domicilio 🙏", { replyTo });
+    await say(conversation.id, conversation.phone, refusal ?? "Qué pena, pero hasta allá no manejamos domicilio", { replyTo });
     return { ok: true };
   }
 
@@ -152,8 +172,8 @@ export function waitingForCentralText(draft: ReturnType<typeof normalizeDraft>):
   const labels = query.entregas.map((i) => draft.entregas[i]).filter(Boolean).map((d) => `«${fullAddress(d)}»`);
   const what = labels.length ? labels.join(" y ") : "la dirección";
   return query.motivo === "cobertura"
-    ? `Sigo esperando que la central me confirme si llegamos a ${what} 🙏 Te aviso apenas me responda.`
-    : `Sigo esperando que la central me confirme ${what} 🙏 Te aviso apenas me responda.`;
+    ? `Sigo esperando que la central me confirme si llegamos a ${what}. Te aviso apenas me responda.`
+    : `Sigo esperando que la central me confirme ${what}. Te aviso apenas me responda.`;
 }
 
 /**

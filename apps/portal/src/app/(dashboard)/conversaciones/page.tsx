@@ -1100,6 +1100,7 @@ export default function ConversacionesPage() {
           conversationId={selected.id}
           restaurantName={selected.restaurantName ?? name(selected)}
           texts={textsOf(service.picked, thread)}
+          messageIds={service.picked}
           onBack={() => setService({ ...service, summary: false })}
           onClose={() => setService(null)}
           onDone={(created) => {

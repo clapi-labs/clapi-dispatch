@@ -146,7 +146,7 @@ export async function quotedOwnOrder(
   quotedWaMessageId: string,
   now: Date,
   { throughBot = false } = {},
-): Promise<{ trip: Trip } | { text: string } | null> {
+): Promise<{ trip: Trip } | { text: string; id: string } | null> {
   const [row] = await db
     .select({
       text: schema.messages.text,
@@ -180,7 +180,7 @@ export async function quotedOwnOrder(
   if (same) return { trip: same };
   // Un pedido trae un teléfono o una dirección con número.
   if (!/\d{7,}/.test(row.text.replace(/[\s-]/g, "")) && !/(?:calle|cll?|carrera|cra|kr|av|avenida|diagonal|transversal)\b[^\n]*\d|#\s*\d/i.test(row.text)) return null;
-  return { text: row.text };
+  return { text: row.text, id: quotedWaMessageId };
 }
 
 /** La moto ya tiene el pedido en la mano. */

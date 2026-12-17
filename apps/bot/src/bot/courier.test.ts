@@ -379,7 +379,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         await tap(w, `returned:${trip.id}`);
         // No repite «devuelto»: la segunda vez el viaje ya está cancelado y se le dice que ya no es suyo.
         assert.equal(toCourier(w).length, 2);
-        assert.equal(plain(toCourier(w)[1].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[1].text), "Ese servicio ya no está a tu nombre");
         assert.equal((await getAssignment(trip.id)).finishedAt?.getTime(), finished?.getTime());
         assert.equal((await getTrip(trip.id)).status, "cancelled");
       });
@@ -463,7 +463,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
           outbox.length = 0;
           await tap(w, id);
           assert.equal(toCourier(w).length, 1, id);
-          assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏", id);
+          assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre", id);
         }
         const a = await getAssignment(trip.id);
         assert.deepEqual([a.seenAt, a.pickedUpAt, a.deliveredAt, a.customerWaitAt], [null, null, null, null], "ningún toque lo movió");
@@ -476,14 +476,14 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const { trip } = await ticketed(w);
         await db.update(schema.trips).set({ status: "cancelled" }).where(eq(schema.trips.id, trip.id));
         await tap(w, `picked:${trip.id}`);
-        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre");
         assert.equal((await getAssignment(trip.id)).pickedUpAt, null);
       });
 
       it("de un viaje que no existe", async () => {
         const w = await world();
         await tap(w, "picked:99999");
-        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre");
       });
 
       it("un botón que no es del flujo del motorizado no cambia nada", async () => {
@@ -871,7 +871,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       const conversation = await getConversation(w.courierConversation.id);
       assert.equal(conversation.botPaused, true);
       assert.equal(conversation.escalationReason, `Novedad de Pedro Gómez (${second.trip.code}, ${first.trip.code}): Se accidentó`);
-      assert.equal(plain(toCourier(w)[0].text), "Recibido 🙏 La central ya te contacta.");
+      assert.equal(plain(toCourier(w)[0].text), "Recibido. La central ya te contacta.");
       assert.equal(toCourier(w)[0].replyTo, null);
       // Conserva lo que lleva: nada se devuelve ni se cancela.
       assert.equal((await getTrip(first.trip.id)).status, "en_route");
@@ -961,7 +961,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const conversation = await getConversation(w.courierConversation.id);
         assert.equal(conversation.botPaused, true);
         assert.equal(conversation.escalationReason, `Novedad de Pedro Gómez (${trip.code}): No se pudo leer su mensaje`);
-        assert.equal(plain(toCourier(w)[0].text), "Recibido 🙏 La central ya te contacta.");
+        assert.equal(plain(toCourier(w)[0].text), "Recibido. La central ya te contacta.");
       });
     }
 

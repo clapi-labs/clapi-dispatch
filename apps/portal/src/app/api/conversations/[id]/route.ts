@@ -2,7 +2,7 @@ import { createErrandTrip, createManualService, dismissErrand, restaurantOfChat 
 import { parseManualService } from "@dispatch/shared/domain/manual-service";
 
 import { getThread, getThreadPage, resumeBot, takeOver, type ThreadQuery } from "@/db/queries/conversations";
-import { callBot } from "@/lib/bot";
+import { askBot, callBot } from "@/lib/bot";
 import { readJsonObject } from "@/lib/json";
 import { locateAndQuote, quoteAt, savedQuote } from "@/lib/service-quote";
 
@@ -83,6 +83,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     // El viaje ya quedó: si el WhatsApp no sale, igual está en Viajes.
     await callBot("/api/internal/notify", { errandCreated: [result.value.id] });
     return Response.json({ ok: true, tripId: result.value.id, code: result.value.code });
+  }
+  if (body.action === "read" && Array.isArray(body.messageIds)) {
+    // Lo lee el bot con su mismo lector (texto e imágenes); el portal no tiene la llave de OpenAI.
+    const messageIds = body.messageIds.filter((id): id is number => Number.isInteger(id));
+    const result = await askBot<Record<string, unknown>>("/api/internal/read-order", { conversationId, messageIds }, { timeoutMs: 45_000 });
+    return result.ok ? Response.json(result.data) : Response.json({ error: "No se pudieron leer los mensajes" }, { status: 502 });
   }
   if (body.action === "quote") {
     const address = typeof body.address === "string" ? body.address.replace(/\s+/g, " ").trim().slice(0, 200) : "";

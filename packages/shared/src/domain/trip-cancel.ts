@@ -47,8 +47,8 @@ export function courierCancelledText({
   restaurant?: string | null;
   datafono?: boolean;
 }): string {
-  if (errand) return `❌ Cancelaron el encargo ${code}: ya no lo hagas 🙏`;
-  if (!pickedUp) return `❌ Cancelaron el ${code}: ya no lo llevas, no vayas a recogerlo 🙏`;
+  if (errand) return `❌ Cancelaron el encargo ${code}: ya no lo hagas`;
+  if (!pickedUp) return `❌ Cancelaron el ${code}: ya no lo llevas, no vayas a recogerlo`;
   const why = reason && TOLD_REASONS.includes(reason) ? `: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}` : "";
   const what = datafono ? "el pedido y el datáfono" : "el pedido";
   const where = restaurant ? ` en ${restaurant}` : " al restaurante";

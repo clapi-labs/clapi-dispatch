@@ -205,7 +205,7 @@ async function handleDebtText(courier: Courier, conversation: Conversation, phon
   if (!target) {
     const names = [...new Set(candidates.map((c) => c.name))];
     const how = said.reason === "datafono" ? "llevo datáfono de" : "quedé debiendo en";
-    await say(conversation.id, phone, names.length ? `¿De cuál restaurante? Escríbeme por ejemplo «${how} ${names[0]}».` : "No encuentro un pedido tuyo de hoy para anotarlo. Escríbele a la central 🙏");
+    await say(conversation.id, phone, names.length ? `¿De cuál restaurante? Escríbeme por ejemplo «${how} ${names[0]}».` : "No encuentro un pedido tuyo de hoy para anotarlo. Escríbele a la central");
     return true;
   }
   await declareDebt(courier, conversation, phone, target.trip, said.reason, { byText: true });
@@ -279,7 +279,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   if (button) {
     noteTrips([button.tripId]);
     if (!(await isMine(courier.id, button.tripId))) {
-      await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre 🙏", { tripId: button.tripId });
+      await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre", { tripId: button.tripId });
       return;
     }
     if (button.kind === "going") {
@@ -397,7 +397,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
     const reason = `Novedad de ${courier.name}${codes ? ` (${codes})` : ""}: ${intent.summary ?? "revisar su chat"}`;
     await db.update(schema.couriers).set({ status: "paused" }).where(eq(schema.couriers.id, courier.id));
     await updateConversation(conversation.id, { botPaused: true, escalationReason: reason });
-    await say(conversation.id, message.phone, "Recibido 🙏 La central ya te contacta.", { tripId: trips[0]?.trip.id ?? null });
+    await say(conversation.id, message.phone, "Recibido. La central ya te contacta.", { tripId: trips[0]?.trip.id ?? null });
     return;
   }
 

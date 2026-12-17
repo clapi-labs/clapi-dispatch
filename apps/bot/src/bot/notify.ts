@@ -213,7 +213,7 @@ function shouldWait(route: CourierRouteStop[], trip: Trip, now = Date.now()): bo
 
 /** «📌 Después de entregar A-07 tienes otro pedido cerca…»: que no se desconecte ni se aleje. */
 export function nextOrderNoteText(codes: string[]) {
-  return `📌 Después de entregar ${joinCodes(codes)} tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏`;
+  return `📌 Después de entregar ${joinCodes(codes)} tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes`;
 }
 
 /** Lo que tiene pendiente en el restaurante donde recoge este pedido. */
@@ -750,8 +750,8 @@ export async function notifyUnassigned(tripId: number, courierId: number, { pick
   if (!(await courierWasTold(tripId, courier.phone))) return;
   // Ya lo llevaba recogido: la central lo pasó a otra moto y le dice qué hacer con él.
   const text = pickedUp
-    ? `📢 El pedido ${trip.code} ya no está a tu nombre: la central lo pasó a otra moto. Si ya lo tienes contigo, espera la indicación de la central 🙏`
-    : `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo 🙏`;
+    ? `📢 El pedido ${trip.code} ya no está a tu nombre: la central lo pasó a otra moto. Si ya lo tienes contigo, espera la indicación de la central`
+    : `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo`;
   await courierSay(courier.id, courier.phone, text, {
     replyTo: await lastBotMessageAbout(tripId, courier.phone),
     tripId,
@@ -945,7 +945,7 @@ export async function notifyDebtNudge(debtId: number): Promise<boolean> {
  *   al domiciliario, mete el regreso en su ruta y le responde al restaurante
  *   «Ya le avisamos a X, va para allá 🛵».
  * - Cualquier otro caso: registra el reclamo para la central y le responde al
- *   restaurante «La central ya lo está gestionando 🙏».
+ *   restaurante «La central ya lo está gestionando».
  */
 export async function handleRestaurantDebtClaim(
   input: {
