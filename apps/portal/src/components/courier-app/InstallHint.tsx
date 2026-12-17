@@ -3,7 +3,7 @@
 import { Download, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { canPromptInstall, captureInstallPrompt, isStandalone, onInstallChange, platform, promptInstall } from "@/lib/push";
+import { canPromptInstall, captureInstallPrompt, isStandalone, onInstallChange, platform, promptInstall, registerServiceWorker } from "@/lib/push";
 
 const DISMISSED = "courier-install-dismissed";
 
@@ -21,6 +21,9 @@ export function InstallHint() {
       dismissed = localStorage.getItem(DISMISSED) === "1";
     } catch {}
     const stop = captureInstallPrompt();
+    // Chrome en Android solo ofrece instalar una página con service worker: el de la central, que solo
+    // recibe avisos y no guarda nada en caché. Sin esto, «Instala la app» podía no salir nunca.
+    registerServiceWorker()?.catch(() => {});
     const refresh = () => {
       if (dismissed || isStandalone()) return setMode(null);
       if (canPromptInstall()) return setMode("android");
@@ -51,7 +54,7 @@ export function InstallHint() {
           Instala la app en tu celular
         </button>
       ) : (
-        <p className="min-w-0 flex-1 font-medium">Para tenerla como app: toca Compartir y «Añadir a pantalla de inicio».</p>
+        <p className="min-w-0 flex-1 font-medium">Para tenerla como app: toca Compartir y «Añadir a pantalla de inicio». Si no sale, ábrela primero en Safari.</p>
       )}
       <button type="button" onClick={dismiss} aria-label="Cerrar" className="shrink-0 p-1">
         <X size={16} />

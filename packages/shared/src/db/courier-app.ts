@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
@@ -105,18 +105,65 @@ export const APP_LINK_TTL_MS = 24 * 60 * 60_000;
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
+/** Cuántos códigos equivocados aguanta un enlace antes de dejar de servir: 5 de un millón de posibles. */
+export const APP_CODE_MAX_ATTEMPTS = 5;
+
+const hashCode = (courierId: number, code: string) => createHash("sha256").update(`${courierId}:${code}`).digest("hex");
+
 /**
  * Un enlace nuevo para que el domiciliario entre a la app: crea la cuenta si no
- * la tenía y anula los enlaces anteriores sin usar. Devuelve el código, que
- * solo existe aquí (en la base va su hash); quien lo manda arma
- * `<portal>/m/entrar?t=<código>`.
+ * la tenía y anula los enlaces anteriores sin usar. Devuelve el enlace y un
+ * código de 6 números para escribirlo en la app instalada (los dos sirven una
+ * sola vez y para el mismo acceso); solo existen aquí, en la base van sus hashes.
+ * Quien lo manda arma `<portal>/m/entrar?t=<token>`.
  */
-export async function createCourierAppLink(courierId: number, now = new Date()): Promise<string> {
+export async function createCourierAppLinkWithCode(courierId: number, now = new Date()): Promise<{ token: string; code: string }> {
   await setCourierAppAccess({ courierId });
   await db.delete(courierAppLinks).where(and(eq(courierAppLinks.courierId, courierId), isNull(courierAppLinks.usedAt)));
   const token = randomBytes(24).toString("base64url");
-  await db.insert(courierAppLinks).values({ courierId, tokenHash: hashToken(token), expiresAt: new Date(now.getTime() + APP_LINK_TTL_MS) });
-  return token;
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  await db.insert(courierAppLinks).values({ courierId, tokenHash: hashToken(token), codeHash: hashCode(courierId, code), expiresAt: new Date(now.getTime() + APP_LINK_TTL_MS) });
+  return { token, code };
+}
+
+/** Lo mismo, solo con el enlace. */
+export async function createCourierAppLink(courierId: number, now = new Date()): Promise<string> {
+  return (await createCourierAppLinkWithCode(courierId, now)).token;
+}
+
+/**
+ * Entrar con el número y el código de 6 números que venía con el enlace. Es el
+ * mismo acceso que el enlace: se gasta una vez, vence igual, y si se usa uno ya
+ * no sirve el otro. Con 5 códigos equivocados el enlace deja de servir y hay que
+ * pedir otro (no se puede probar un millón de códigos). `null` si el número no es
+ * de un domiciliario, no hay enlace vigente, el código no es o ya se agotaron los intentos.
+ */
+export async function consumeCourierAppCode(phone: string, code: string, now = new Date()): Promise<{ id: number; name: string } | null> {
+  if (!/^\d{6}$/.test(code)) return null;
+  const found = await findCourierForAppLogin(phone);
+  if (!found) return null;
+  const courierId = found.courier.id;
+  const [link] = await db
+    .select({ id: courierAppLinks.id })
+    .from(courierAppLinks)
+    .where(and(eq(courierAppLinks.courierId, courierId), isNull(courierAppLinks.usedAt), gte(courierAppLinks.expiresAt, now), isNotNull(courierAppLinks.codeHash)))
+    .orderBy(desc(courierAppLinks.createdAt))
+    .limit(1);
+  if (!link) return null;
+  // Una sola sentencia: el código correcto, con intentos disponibles, y sin usar.
+  const [used] = await db
+    .update(courierAppLinks)
+    .set({ usedAt: now })
+    .where(and(eq(courierAppLinks.id, link.id), isNull(courierAppLinks.usedAt), eq(courierAppLinks.codeHash, hashCode(courierId, code)), lt(courierAppLinks.codeAttempts, APP_CODE_MAX_ATTEMPTS)))
+    .returning({ id: courierAppLinks.id });
+  if (!used) {
+    await db
+      .update(courierAppLinks)
+      .set({ codeAttempts: sql`${courierAppLinks.codeAttempts} + 1` })
+      .where(and(eq(courierAppLinks.id, link.id), isNull(courierAppLinks.usedAt)));
+    return null;
+  }
+  return { id: found.courier.id, name: found.courier.name };
 }
 
 /**

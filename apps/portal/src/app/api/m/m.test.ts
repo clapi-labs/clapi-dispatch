@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { createCourierAppLink, db, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { createCourierAppLink, createCourierAppLinkWithCode, db, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, bot, botCalls, browser, createCourier, forgetSessions, installMocks, params, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
@@ -332,6 +332,60 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       const second = await createCourierAppLink(courier.id);
       assert.equal((await open(first)).status, 401);
       assert.equal((await open(second)).status, 200);
+    });
+
+    describe("con el número y el código de 6 números (la app instalada)", () => {
+      const withCode = (phone: string, code: string) => enter.POST(request("POST", "/api/m/entrar", { body: { phone, code, installed: true } }));
+
+      it("entra una vez, deja la sesión como de app instalada y gasta también el enlace", async () => {
+        const courier = await createCourier({ phone: "573001112233" });
+        const { token, code } = await createCourierAppLinkWithCode(courier.id);
+        assert.match(code, /^\d{6}$/);
+        const res = await withCode("300 111 2233", code);
+        assert.equal(res.status, 200);
+        assert.ok(cookieOf(res));
+        const [session] = await db.select().from(schema.courierAppSessions);
+        assert.equal(session.courierId, courier.id);
+        assert.equal(session.installed, true);
+        assert.equal((await withCode("3001112233", code)).status, 401, "el código sirve una vez");
+        assert.equal((await open(token)).status, 401, "y con él se gastó el enlace");
+      });
+
+      it("usar el enlace gasta el código", async () => {
+        const courier = await createCourier({ phone: "573001112233" });
+        const { token, code } = await createCourierAppLinkWithCode(courier.id);
+        assert.equal((await open(token)).status, 200);
+        assert.equal((await withCode("3001112233", code)).status, 401);
+      });
+
+      it("el número de otro domiciliario, un código mal escrito o uno de otro enlace no entran", async () => {
+        const mine = await createCourier({ phone: "573001112233" });
+        const other = await createCourier({ phone: "573009998877" });
+        const { code } = await createCourierAppLinkWithCode(mine.id);
+        await createCourierAppLinkWithCode(other.id);
+        assert.equal((await withCode("3009998877", code)).status, 401);
+        assert.equal((await withCode("3001112233", "12345")).status, 401);
+        assert.equal((await withCode("3001112233", "abcdef")).status, 401);
+        assert.equal((await withCode("3000000000", code)).status, 401, "un número que no es de la flota");
+        assert.equal((await db.select().from(schema.courierAppSessions)).length, 0);
+      });
+
+      it("con 5 códigos equivocados el enlace deja de servir, aunque el sexto sea el bueno", async () => {
+        const courier = await createCourier({ phone: "573001112233" });
+        const { code } = await createCourierAppLinkWithCode(courier.id);
+        const wrong = code === "000000" ? "111111" : "000000";
+        for (let i = 0; i < 5; i++) assert.equal((await withCode("3001112233", wrong)).status, 401);
+        assert.equal((await withCode("3001112233", code)).status, 401);
+        // Pedir uno nuevo lo arregla: trae su propio código y su propio contador.
+        const fresh = await createCourierAppLinkWithCode(courier.id);
+        assert.equal((await withCode("3001112233", fresh.code)).status, 200);
+      });
+
+      it("un enlace vencido no entra con su código", async () => {
+        const courier = await createCourier({ phone: "573001112233" });
+        const { code } = await createCourierAppLinkWithCode(courier.id, new Date(Date.now() - 3 * 24 * 3600 * 1000));
+        assert.equal((await withCode("3001112233", code)).status, 401);
+      });
     });
 
     it("crea la cuenta sin clave y la clave no entra por /api/m/login", async () => {

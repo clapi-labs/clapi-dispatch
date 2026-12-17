@@ -83,15 +83,15 @@ describe("el margen del domiciliario", () => {
     assert.equal(v.blink, false);
   });
 
-  it(`lo que se le dice ya cuenta los ${TIMING.graceMin} min: con la promesa en 5 min, «aprox. 10»`, () => {
-    assert.equal(timingView(pickup({ target: inMin(5), travelMin: 3 }), "going", NOW)!.detail, "Deberías llegar al restaurante en aprox. 10 min");
+  it(`lo que se le dice ya cuenta los ${TIMING.graceMin} min: con la promesa en 5 min, ${aboutMinutes(5 + TIMING.graceMin)}`, () => {
+    assert.equal(timingView(pickup({ target: inMin(5), travelMin: 3 }), "going", NOW)!.detail, `Deberías llegar al restaurante en ${aboutMinutes(5 + TIMING.graceMin)}`);
   });
 
   it("pasada la promesa pero dentro del margen: todavía en verde", () => {
     const v = timingView(pickup({ target: inMin(-2), travelMin: 1 }), "going", NOW)!;
     assert.equal(v.tone, "ok");
     assert.equal(v.title, "A tiempo");
-    assert.equal(v.detail, "Deberías llegar al restaurante en aprox. 3 min");
+    assert.equal(v.detail, `Deberías llegar al restaurante en ${aboutMinutes(-2 + TIMING.graceMin)}`);
   });
 });
 
@@ -142,7 +142,7 @@ describe("en la parada y entregando", () => {
   it("entregando: en cuánto entregarlo y cuánto lleva con el pedido", () => {
     const v = timingView(delivery({ target: inMin(12), travelMin: 4, since: inMin(-7.5) }), "carrying", NOW)!;
     assert.equal(v.title, "A tiempo");
-    assert.equal(v.detail, "Deberías entregarlo en aprox. 20 min");
+    assert.equal(v.detail, `Deberías entregarlo en ${aboutMinutes(12 + TIMING.graceMin)}`);
     assert.equal(v.elapsed, "07:30");
     assert.equal(v.elapsedLabel, "con el pedido");
   });

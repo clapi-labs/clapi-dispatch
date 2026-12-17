@@ -21,6 +21,7 @@ export async function getPromiseReport(from: Date, to: Date): Promise<PromiseRep
       arrivedAt: sql<Date | null>`coalesce(${assignments.atPickupAt}, ${assignments.pickedUpAt})`.mapWith((v) => (v ? new Date(v) : null)),
       pickedUpAt: assignments.pickedUpAt,
       deliveredAt: assignments.deliveredAt,
+      viaApp: assignments.viaApp,
       loadAtPickup: sql<number | null>`case when ${assignments.pickedUpAt} is null then null else (
         select count(*)::int from assignments other
         where other.courier_id = ${assignments.courierId}

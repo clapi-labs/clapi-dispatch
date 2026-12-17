@@ -68,6 +68,12 @@ describe("isAppLinkRequest: quién pide la app y quién cuenta un problema", () 
     const text = link.appLinkText("Pedro Gómez", "https://portal.test/m/entrar?t=abc");
     assert.match(text, /^📲 Pedro,/);
     assert.match(text, /https:\/\/portal\.test\/m\/entrar\?t=abc/);
+    assert.doesNotMatch(text, /código/, "sin código no lo menciona");
+  });
+
+  it("con el código, el mensaje dice dónde escribirlo", () => {
+    const text = link.appLinkText("Pedro Gómez", "https://portal.test/m/entrar?t=abc", "048213");
+    assert.match(text, /app instalada te pide entrar, escribe tu número y este código: \*048213\*/);
   });
 });
 
@@ -82,6 +88,7 @@ describe("el enlace de la app por WhatsApp (Postgres)", { skip: integrationSkip 
     await write(w, "app");
     assert.equal(toCourier(w).length, 1);
     const token = tokenIn(toCourier(w)[0].text);
+    assert.match(toCourier(w)[0].text, /este código: \*\d{6}\*/, "trae el código para la app instalada");
 
     const [account] = await db.select().from(schema.courierAppAccounts).where(eq(schema.courierAppAccounts.courierId, w.courier.id));
     assert.equal(account.passwordHash, null);

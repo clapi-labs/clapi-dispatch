@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { courierHasAppSession, createCourierAppLink, db, schema } from "@dispatch/shared/db";
+import { courierHasAppSession, createCourierAppLinkWithCode, db, schema } from "@dispatch/shared/db";
 
 import { courierSay } from "@/bot/notify";
 import { env } from "@/env";
@@ -41,12 +41,14 @@ export function appLinkUrl(token: string): string | null {
   return env.portalHost ? `https://${env.portalHost}/m/entrar?t=${encodeURIComponent(token)}` : null;
 }
 
-export function appLinkText(courierName: string, url: string): string {
+export function appLinkText(courierName: string, url: string, code?: string): string {
   const first = courierName.trim().split(/\s+/)[0];
   return [
     `📲 ${first}, esta es tu app de pedidos. Toca el enlace y quedas dentro; aquí te van a llegar los pedidos y la ruta:`,
     url,
     "Es solo para ti, no lo compartas. Si quieres tenerla como una app, en Chrome toca ⋮ y «Instalar app» (en iPhone, Compartir y «Añadir a pantalla de inicio»).",
+    // En iPhone la app instalada no comparte la sesión del navegador donde se abrió el enlace.
+    ...(code ? [`Si la app instalada te pide entrar, escribe tu número y este código: *${code}*`] : []),
   ].join("\n\n");
 }
 
@@ -57,9 +59,10 @@ export async function sendCourierAppLink(courierId: number): Promise<AppLinkResu
   const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
   if (!courier || !courier.active || courier.simulated) return { ok: false, reason: "unknown" };
   if (!env.portalHost) return { ok: false, reason: "no_portal" };
-  const url = appLinkUrl(await createCourierAppLink(courier.id));
+  const { token, code } = await createCourierAppLinkWithCode(courier.id);
+  const url = appLinkUrl(token);
   if (!url) return { ok: false, reason: "no_portal" };
-  const send = await courierSay(courier.id, courier.phone, appLinkText(courier.name, url));
+  const send = await courierSay(courier.id, courier.phone, appLinkText(courier.name, url, code));
   return send.ok ? { ok: true, send } : { ok: false, reason: "send_failed", send };
 }
 

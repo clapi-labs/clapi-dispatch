@@ -653,6 +653,11 @@ export const courierAppLinks = pgTable(
       .notNull()
       .references(() => couriers.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull(),
+    /** El código de 6 números que viene con el enlace, para quien instala la app y se la
+     *  encuentra sin sesión (en iPhone la app instalada no comparte la sesión de Safari). */
+    codeHash: text("code_hash"),
+    /** Códigos equivocados: a los 5 el código deja de servir. */
+    codeAttempts: integer("code_attempts").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: true }),
@@ -741,6 +746,9 @@ export const assignments = pgTable(
     undeliveredAt: timestamp("undelivered_at", { withTimezone: true }),
     /** La hora real de la entrega, aunque después tenga que volver. */
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    /** Algún paso de este servicio lo marcó el domiciliario desde la app (no por WhatsApp
+     *  ni la central): sirve para comparar los tiempos de una y otra (página Tiempos). */
+    viaApp: boolean("via_app").notNull().default(false),
     deliveryPlace: text("delivery_place").$type<DeliveryPlace>(),
     /** Sin uso desde los pendientes de regreso (`return_debts`): el servicio
      *  termina al entregar. Se conserva para los viajes de antes. */

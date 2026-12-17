@@ -1,0 +1,1 @@
+ALTER TABLE "assignments" ADD COLUMN "via_app" boolean DEFAULT false NOT NULL;

@@ -351,6 +351,20 @@
       "when": 1797526925751,
       "tag": "0049_terminar_turno",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797542180132,
+      "tag": "0050_marca_de_la_app_en_la_asignacion",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797542258099,
+      "tag": "0051_codigo_de_entrada_a_la_app",
+      "breakpoints": true
     }
   ]
 }

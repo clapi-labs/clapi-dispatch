@@ -106,6 +106,8 @@ export async function performCourierAppAction(courierId: number, input: CourierA
       await markReturned(tripId);
       break;
   }
+  // Queda anotado que este servicio se hizo con la app, para comparar sus tiempos con los de WhatsApp.
+  await db.update(schema.assignments).set({ viaApp: true }).where(and(eq(schema.assignments.tripId, tripId), eq(schema.assignments.courierId, courierId)));
   return { ok: true };
 }
 

@@ -32,6 +32,14 @@ Botones (`appActionsFor` en `domain/courier-app.ts`), los menos posibles en cada
 
 El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está abierta).
 
+## Medir si el margen sirve
+
+En la central, **Tiempos** separa los servicios hechos con la app de los hechos por WhatsApp y dice cuánto se pasó cada uno de la hora prometida al restaurante: antes, 0–3 min (lo que cubre el margen), 3–5, 5–10 y más de 10. Un servicio cuenta como «app» si el domiciliario marcó algún paso desde ahí (`assignments.via_app`; al pasarlo a otra moto se reinicia). Cómo leerlo, con al menos una semana de datos:
+
+- Muchos en «3–5» y pocos más allá: el margen se queda corto, subirlo (`TIMING.graceMin`).
+- Casi todos en «Antes»: sobra, bajarlo.
+- Muchos en «Más de 10»: no es el margen, es la ruta o el cálculo del engine (docs/TIEMPOS-Y-RUTA.md).
+
 ## Turno, GPS y terminar
 
 - **Sin GPS no le llegan pedidos nuevos.** El engine solo usa motos con señal: en movimiento, sin reporte en 30 s ya es «sin señal»; quieta (esperando en un restaurante), hasta 30 min. Lo que ya lleva lo sigue haciendo. La app muestra cuánto lleva sin señal («Sin señal · 12 min») y, al tocar el cuadro, cómo arreglarlo y que si no puede le escriba a la central. Por WhatsApp le llega el aviso de GPS perdido y un recordatorio a los 15, 30 y 60 min (`noticeLostGps` en `notify.ts`; si el aviso sale tarde, un solo mensaje).
@@ -43,7 +51,7 @@ Debajo del título, una barra dice cómo va («A tiempo»), **en cuánto, más o
 
 **Sin horas exactas.** No se le dice «llegas a las 11:50» ni «debes estar a las 11:45»: sin tráfico ni Google no lo sabemos, y una hora fija estresa. Todo es «aprox.», hacia arriba y de a 5 desde los 10 min.
 
-**El margen del domiciliario ya va contado.** El algoritmo arma la ruta como si todo saliera perfecto. Lo que se le dice y el color se miden contra la hora prometida **más 5 min** (`TIMING.graceMin`), para que quien sigue la ruta apenas se la dicen nunca salga «tarde». La hora de salir sí se mide contra la promesa real con 2 min de colchón (`leaveBufferMin`): si sale cuando se le dice, le sobra el margen aunque el cálculo se quede corto (el 16/12 se quedó corto unos 3 a 4 min parejo, [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md)).
+**El margen del domiciliario ya va contado.** El algoritmo arma la ruta como si todo saliera perfecto. Lo que se le dice y el color se miden contra la hora prometida **más 3 min** (`TIMING.graceMin`), para que quien sigue la ruta apenas se la dicen nunca salga «tarde». La hora de salir sí se mide contra la promesa real con 2 min de colchón (`leaveBufferMin`): si sale cuando se le dice, le sobra el margen aunque el cálculo se quede corto (el 16/12 se quedó corto unos 3 a 4 min parejo, [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md)).
 
 **La hora objetivo**
 - **Recoger:** lo que se le prometió al restaurante antes de confirmar (`trips.promised_pickup_at`, [ALGORITMO](ALGORITMO.md), «Hora prometida»). Sin promesa, cuándo está lista la comida.
@@ -87,7 +95,8 @@ La regla pura está en `tripInTurn`, `debtInTurn` y `debtFree` (`domain/courier-
 2. **Lo toca y queda dentro.** `/m/entrar?t=…` gasta el código y abre la sesión en ese celular. El código sirve **una sola vez** y vence a las 24 horas; uno nuevo anula los anteriores sin usar. Lo gasta la pantalla (no la visita), para que la vista previa de WhatsApp no lo consuma.
 3. **No vuelve a entrar.** La sesión dura **un año** y se renueva sola mientras la use (`courier_app_sessions`, cookie `courier_session` firmada aparte de la de la central). Cerrar todas las sesiones o quitar el acceso desde Flota la corta; una moto quitada de la flota deja de entrar.
 4. **Si la pierde** (celular nuevo, borró los datos, la app instalada en iPhone empieza sin la sesión del navegador): la pantalla de entrada pide su número y el bot le manda otro enlace por WhatsApp. Responde lo mismo esté o no el número en la flota; cinco pedidos por número cada 15 minutos.
-5. **Instalarla es opcional.** En Android sale la franja «Instala la app»; en iPhone, «Compartir → Añadir a pantalla de inicio». La sesión sirve igual en el navegador.
+5. **El código de 6 números.** El mensaje del enlace trae también un código. En iPhone la app instalada empieza sin la sesión del navegador donde se abrió el enlace: al abrirla pide el número, y ahí hay un «Ya tengo un código» para escribir el número y los 6 números y quedar dentro sin pedir otro enlace. Es el mismo acceso que el enlace: se gasta una vez, vence igual a las 24 horas y usar uno anula el otro. Como son solo 6 números, **a los 5 equivocados el enlace deja de servir** (hay que pedir otro, con su propio código): no se pueden probar un millón (`consumeCourierAppCode`).
+6. **Instalarla es opcional.** En Android sale la franja «Instala la app»; en iPhone, «Compartir → Añadir a pantalla de inicio» (si no sale, abrirla primero en Safari: el navegador que abre WhatsApp por dentro no deja). En Android, si el enlace se abre en el navegador de adentro de WhatsApp (o de Facebook o Instagram), **no se gasta todavía**: la pantalla ofrece «Abrir en Chrome» (que lleva el mismo enlace) o «Entrar aquí, sin instalar» (`lib/in-app-browser.ts`). La sesión sirve igual en el navegador.
 
 La clave de las primeras versiones (`/api/m/login`) ya no se ofrece: queda para las cuentas que la tenían. `/m` y `/api/m` no pasan por el proxy del portal: cada página y cada ruta revisa la cookie, y el domiciliario sale siempre de la sesión, nunca del cuerpo de la petición.
 

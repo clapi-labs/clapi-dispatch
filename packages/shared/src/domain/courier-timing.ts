@@ -24,7 +24,7 @@ export const TIMING = {
    * que quien sigue la ruta apenas se la dicen nunca salga «tarde». El 16/12 el
    * cálculo se quedó corto unos 3 a 4 min parejo (docs/TIEMPOS-Y-RUTA.md).
    */
-  graceMin: 5,
+  graceMin: 3,
   /** Se le pide salir este tanto antes de lo justo: el viaje real casi nunca es el calculado. */
   leaveBufferMin: 2,
   /** Lo que se le da para entregar además del viaje: parquear, subir, encontrar al cliente. */
