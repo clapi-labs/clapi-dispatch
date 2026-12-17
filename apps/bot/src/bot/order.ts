@@ -70,6 +70,7 @@ import {
   newOrderKey,
   noteInferredTrips,
   noteTrips,
+  ordersStopped,
   quoteByDistance,
   recordSignal,
   recordDemandRejection,
@@ -298,6 +299,9 @@ async function escalateIdentity(ctx: Context, draft: OrderDraft, reason: string)
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft, failedAttempts: 0 });
   await say(ctx.conversation.id, ctx.message.phone, ESCALATION_MESSAGE);
 }
+
+export const ORDERS_STOPPED_MESSAGE =
+  "Hola 🙏 Por ahora no estamos recibiendo pedidos nuevos: tenemos muchísima demanda y no hay motos disponibles. Estamos terminando los que ya están en curso; apenas podamos recibir de nuevo te avisamos.";
 
 /**
  * Fuera de horario (docs/BOT.md, «Horario»): el pedido no se recibe, lo que
@@ -1363,6 +1367,14 @@ async function respond(ctx: Context) {
     // aceptar, aunque el modelo no lo marque (12/12: el pedido no salía).
     const saysYes = onlyText && !message.replyTo && before.etapa === "cotizado" && !!before.resumenMostrado && isPlainYes(text);
     confirms = pressedConfirm || extraction.confirms || saysYes;
+  }
+
+  // Sin motos para más (la central lo activa): lo que queda es pedir o
+  // cotizar, y no se recibe. El borrador se guarda para cuando se reanude.
+  if (open && (await ordersStopped())) {
+    await updateConversation(conversation.id, { draft, failedAttempts: 0 });
+    await say(conversation.id, message.phone, ORDERS_STOPPED_MESSAGE);
+    return;
   }
 
   // Lo que queda es pedir o cotizar: fuera de horario no se recibe. Las

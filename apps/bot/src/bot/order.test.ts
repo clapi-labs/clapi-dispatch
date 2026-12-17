@@ -546,6 +546,22 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     });
   });
 
+  describe("sin motos para más pedidos (16/12)", () => {
+    it("no recibe un pedido nuevo, pero sigue respondiendo por uno en curso", async () => {
+      await registered();
+      const c = chat();
+      const trip = await placeOrder(c);
+      await db.insert(schema.settings).values({ key: "orders_stopped", value: { stopped: true } });
+      await c.say("Pedido", understood([complete({ direccionEntrega: "Carrera 8 # 9-10", telefonoCliente: "3007654321" })]));
+      assert.equal(c.reply, order.ORDERS_STOPPED_MESSAGE);
+      assert.equal((await allTrips()).length, 1);
+      await c.say(`¿cómo va el ${trip.code}?`, understood([], { query: "estado" }));
+      assert.notEqual(c.reply, order.ORDERS_STOPPED_MESSAGE);
+      assert.match(c.reply, new RegExp(trip.code));
+      await assertNotEscalated(c);
+    });
+  });
+
   describe("el tiempo antes de confirmar (#160)", () => {
     it("moto libre a 4 min: «máximo 10 minutos» con el resumen, y la confirmación no lo repite", async () => {
       await registered();

@@ -25,3 +25,15 @@ export async function setBusinessPaused(paused: boolean): Promise<BusinessState>
   await db.insert(settings).values({ key: BUSINESS_KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   return value;
 }
+
+export const ORDERS_STOPPED_KEY = "orders_stopped";
+
+/**
+ * Sin motos para más (16/12): el bot sigue atendiendo todo (cómo va un pedido,
+ * cambios, reclamos), pero a un pedido nuevo o una cotización le dice que por
+ * ahora no se reciben. A diferencia de la pausa general, no calla al bot.
+ */
+export async function ordersStopped(): Promise<boolean> {
+  const [row] = await db.select().from(settings).where(eq(settings.key, ORDERS_STOPPED_KEY));
+  return (row?.value as { stopped?: unknown } | undefined)?.stopped === true;
+}
