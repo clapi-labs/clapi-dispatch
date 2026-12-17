@@ -329,17 +329,28 @@ const TIMING_STYLE: Record<TimingTone, string> = {
   urgent: "border-danger bg-danger text-white",
 };
 
-/** A qué hora tiene que estar allá y cómo va: a tiempo, justo, hora de salir o atrasado. Si tiene que hacer algo ya, solo el borde pulsa despacio. */
+/**
+ * Cómo va, en aproximado («Deberías llegar al restaurante en aprox. 10 min»), y
+ * a la derecha el contador de cuánto lleva en el paso. Los dos del mismo color:
+ * verde, amarillo cuando se le acaba el tiempo, rojo cuando se pasó. Si tiene
+ * que hacer algo ya, solo el borde pulsa despacio.
+ */
 function TimingBar({ view }: { view: ReturnType<typeof timingView> }) {
   if (!view) return null;
   return (
-    <div className={`rounded-xl border px-3 py-2 ${TIMING_STYLE[view.tone]} ${view.blink ? "animate-border-pulse" : ""}`} role={view.tone === "urgent" ? "alert" : "status"}>
-      <div className="flex items-start gap-2">
-        <Clock size={16} className="mt-0.5 shrink-0" aria-hidden />
-        <p className="min-w-0 flex-1 text-[15px] font-extrabold leading-snug">{view.title}</p>
-        {view.countdown && <p className="shrink-0 pt-0.5 text-[13px] font-bold tabular-nums">{view.countdown}</p>}
+    <div className={`flex items-center gap-3 rounded-xl border px-3 py-2 ${TIMING_STYLE[view.tone]} ${view.blink ? "animate-border-pulse" : ""}`} role={view.tone === "urgent" ? "alert" : "status"}>
+      <Clock size={18} className="shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="text-[15px] font-extrabold leading-snug">{view.title}</p>
+        {view.detail && <p className="text-[13px] font-medium leading-snug opacity-90">{view.detail}</p>}
+        {view.note && <p className="text-[13px] font-bold leading-snug">{view.note}</p>}
       </div>
-      <p className="mt-0.5 pl-6 text-[13px] font-medium opacity-85">{view.detail}</p>
+      {view.elapsed && (
+        <div className="shrink-0 text-right leading-none">
+          <p className="text-xl font-extrabold tabular-nums">{view.elapsed}</p>
+          {view.elapsedLabel && <p className="mt-1 text-[11px] font-semibold opacity-80">{view.elapsedLabel}</p>}
+        </div>
+      )}
     </div>
   );
 }

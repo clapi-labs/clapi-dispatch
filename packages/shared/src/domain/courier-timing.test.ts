@@ -1,34 +1,63 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { TIMING, timingView, travelMinutes, type StepTiming } from "./courier-timing";
+import { aboutMinutes, clockCounter, TIMING, timingView, travelMinutes, type StepTiming } from "./courier-timing";
 
 /**
- * El reloj del domiciliario: a qué hora tiene que estar allá, cuándo salir y
- * si va a tiempo, justo o atrasado (docs/APP-MOTORIZADOS.md, «A tiempo o atrasado»).
+ * El reloj del domiciliario: en cuánto, más o menos, debería estar allá, y un
+ * contador de cuánto lleva en el paso, del mismo color (docs/APP-MOTORIZADOS.md,
+ * «A tiempo o atrasado»). Sin horas exactas.
  */
 
-const NOW = new Date("2026-12-17T16:30:00Z"); // 11:30 a. m. en Cali
+const NOW = new Date("2026-12-17T16:30:00Z");
 const inMin = (m: number) => new Date(NOW.getTime() + m * 60_000).toISOString();
-const pickup = (over: Partial<StepTiming> = {}): StepTiming => ({ stop: "pickup", target: inMin(10), travelMin: 5, arrivedAt: null, waitingSince: null, ...over });
+const pickup = (over: Partial<StepTiming> = {}): StepTiming => ({ stop: "pickup", target: inMin(10), travelMin: 5, since: inMin(-2), arrivedAt: null, waitingSince: null, ...over });
+const delivery = (over: Partial<StepTiming> = {}): StepTiming => ({ ...pickup(over), stop: "delivery", ...over });
 
-describe("travelMinutes: como el engine", () => {
-  it("línea recta × 1,3 a 25 km/h: 1 km son ~3,1 min", () => {
+describe("medidas", () => {
+  it("el viaje como el engine: 1 km son ~3,1 min", () => {
     const a = { lat: 3.4, lng: -76.5 };
-    const b = { lat: 3.4 + 1 / 111.2, lng: -76.5 };
-    assert.ok(Math.abs(travelMinutes(a, b) - 3.12) < 0.05);
+    assert.ok(Math.abs(travelMinutes(a, { lat: 3.4 + 1 / 111.2, lng: -76.5 }) - 3.12) < 0.05);
+  });
+
+  it("el contador: minutos y segundos, y horas si pasa de una", () => {
+    assert.equal(clockCounter(0), "00:00");
+    assert.equal(clockCounter((6 * 60 + 32) * 1000), "06:32");
+    assert.equal(clockCounter((64 * 60 + 10) * 1000), "1:04:10");
+  });
+
+  it("los minutos van hacia arriba y de a 5 desde los 10, siempre «aprox.»", () => {
+    assert.equal(aboutMinutes(0.2), "aprox. 1 min");
+    assert.equal(aboutMinutes(6.1), "aprox. 7 min");
+    assert.equal(aboutMinutes(11), "aprox. 15 min");
+  });
+});
+
+describe("nunca una hora exacta", () => {
+  it("ningún texto lleva «a. m.» ni «p. m.»", () => {
+    const cases: [StepTiming, Parameters<typeof timingView>[1]][] = [
+      [pickup({ target: inMin(30) }), "unread"],
+      [pickup({ target: inMin(6) }), "read"],
+      [pickup(), "going"],
+      [pickup({ target: inMin(-8) }), "going"],
+      [delivery(), "carrying"],
+    ];
+    for (const [t, phase] of cases) {
+      const v = timingView(t, phase, NOW)!;
+      assert.doesNotMatch(`${v.title} ${v.detail ?? ""}`, /[ap]\. m\./);
+    }
   });
 });
 
 describe("antes de salir a recoger", () => {
-  it("con tiempo de sobra: a qué hora salir y en cuánto", () => {
+  it("con tiempo de sobra: en cuánto salir, contra la hora prometida y con colchón", () => {
+    // 20 − 5 de viaje − 2 de colchón: sale en 13 min.
     const v = timingView(pickup({ target: inMin(20), travelMin: 5 }), "unread", NOW)!;
     assert.equal(v.tone, "ok");
-    // 20 − 5 de viaje − 2 de colchón: sale a las 11:43, en 13 min.
-    assert.equal(v.title, "Sal a las 11:43 a. m.");
-    assert.equal(v.countdown, "en 13 min");
-    assert.equal(v.detail, "Debes estar en el restaurante a las 11:50 a. m.");
-    assert.equal(v.blink, false);
+    assert.equal(v.title, "A tiempo");
+    assert.equal(v.detail, "Sal en aprox. 15 min");
+    assert.equal(v.elapsed, "02:00");
+    assert.equal(v.elapsedLabel, "desde que te llegó");
   });
 
   it("ya es hora: se le dice con calma y el borde pulsa", () => {
@@ -38,83 +67,97 @@ describe("antes de salir a recoger", () => {
     assert.equal(v.blink, true);
   });
 
-  it("ni saliendo ya llega: atrasado, suave mientras sean pocos minutos", () => {
-    const v = timingView(pickup({ target: inMin(2), travelMin: 9 }), "unread", NOW)!;
+  it("ni saliendo ya llega dentro del margen: «Sal ya»", () => {
+    const v = timingView(pickup({ target: inMin(2), travelMin: 2 + TIMING.graceMin + 3 }), "unread", NOW)!;
     assert.equal(v.tone, "late");
-    assert.equal(v.title, "Vas 7 min tarde: sal ya");
-    assert.equal(v.blink, true);
+    assert.equal(v.title, "Vas un poco tarde");
+    assert.equal(v.detail, "Sal ya: te están esperando");
+  });
+});
+
+describe("el margen del domiciliario", () => {
+  it("quien sale cuando se le dice y el cálculo se queda corto unos minutos sigue en verde", () => {
+    // Sale justo con el colchón (llegaría 2 min antes) y la calle le cuesta 4 min más: llega 2 min después de la promesa.
+    const v = timingView(pickup({ target: inMin(9), travelMin: 11 }), "going", NOW)!;
+    assert.equal(v.tone, "ok");
+    assert.equal(v.blink, false);
+  });
+
+  it(`lo que se le dice ya cuenta los ${TIMING.graceMin} min: con la promesa en 5 min, «aprox. 10»`, () => {
+    assert.equal(timingView(pickup({ target: inMin(5), travelMin: 3 }), "going", NOW)!.detail, "Deberías llegar al restaurante en aprox. 10 min");
+  });
+
+  it("pasada la promesa pero dentro del margen: todavía en verde", () => {
+    const v = timingView(pickup({ target: inMin(-2), travelMin: 1 }), "going", NOW)!;
+    assert.equal(v.tone, "ok");
+    assert.equal(v.title, "A tiempo");
+    assert.equal(v.detail, "Deberías llegar al restaurante en aprox. 3 min");
   });
 });
 
 describe("en camino", () => {
-  it("llega antes de la hora: a tiempo, con la hora estimada", () => {
+  it("con tiempo: en cuánto debería llegar y el contador en verde", () => {
     const v = timingView(pickup({ target: inMin(10), travelMin: 6 }), "going", NOW)!;
     assert.equal(v.tone, "ok");
     assert.equal(v.title, "A tiempo");
-    assert.equal(v.countdown, "llegas 11:36 a. m.");
+    assert.equal(v.detail, "Deberías llegar al restaurante en aprox. 15 min");
+    assert.equal(v.elapsedLabel, "en camino");
   });
 
-  it(`hasta ${TIMING.graceMin} min tarde es «justo», no atrasado: el margen del domiciliario`, () => {
-    const v = timingView(pickup({ target: inMin(5), travelMin: 5 + TIMING.graceMin }), "going", NOW)!;
-    assert.equal(v.tone, "tight");
-    assert.equal(v.blink, false);
-  });
-
-  it(`más de ${TIMING.veryLateMin} min tarde: el único caso fuerte`, () => {
-    assert.equal(timingView(pickup({ target: inMin(0), travelMin: TIMING.veryLateMin + 2 }), "going", NOW)!.tone, "urgent");
-    assert.equal(timingView(pickup({ target: inMin(0), travelMin: TIMING.veryLateMin }), "going", NOW)!.tone, "late");
-    assert.equal(timingView(pickup({ target: inMin(-15), travelMin: null }), "going", NOW)!.tone, "urgent");
-  });
-
-  it("más que el margen: atrasado y el borde pulsa; quieto, se le dice", () => {
-    const v = timingView(pickup({ target: inMin(5), travelMin: 12 }), "going", NOW, false)!;
+  it("más allá del margen: rojo suave y el borde pulsa; quieto, se le dice", () => {
+    const v = timingView(pickup({ target: inMin(5), travelMin: 5 + TIMING.graceMin + 4 }), "going", NOW, false)!;
     assert.equal(v.tone, "late");
-    assert.equal(v.title, "Vas 7 min tarde · no te estás moviendo");
+    assert.equal(v.title, "Vas un poco tarde");
+    assert.equal(v.note, "No te estás moviendo");
     assert.equal(v.blink, true);
   });
 
-  it("justo dice «Vas justo», sin alarmar; quieto, el borde pulsa", () => {
-    assert.equal(timingView(pickup({ target: inMin(5), travelMin: 7 }), "going", NOW)!.title, "Vas justo");
-    assert.equal(timingView(pickup({ target: inMin(5), travelMin: 7 }), "going", NOW, false)!.blink, true);
+  it(`más de ${TIMING.veryLateMin} min sobre el margen: el único caso fuerte`, () => {
+    const over = (m: number) => timingView(pickup({ target: inMin(0), travelMin: TIMING.graceMin + m }), "going", NOW)!.tone;
+    assert.equal(over(TIMING.veryLateMin + 2), "urgent");
+    assert.equal(timingView(pickup({ target: inMin(0), travelMin: TIMING.graceMin + TIMING.veryLateMin + 2 }), "going", NOW)!.title, "Vas tarde");
+    assert.equal(over(TIMING.veryLateMin), "late");
   });
 
-  it("sin GPS: solo la hora y cuánto falta", () => {
-    const ok = timingView(pickup({ target: inMin(8), travelMin: null }), "going", NOW)!;
-    assert.equal(ok.tone, "ok");
-    assert.equal(ok.countdown, "faltan 8 min");
-    const late = timingView(pickup({ target: inMin(-6), travelMin: null }), "going", NOW)!;
-    assert.equal(late.tone, "late");
-    assert.equal(late.countdown, "6 min pasado");
+  it("pasada la hora con margen: «Ya deberías estar en el restaurante»", () => {
+    const v = timingView(pickup({ target: inMin(-TIMING.graceMin - 4), travelMin: 2 }), "going", NOW)!;
+    assert.equal(v.detail, "Ya deberías estar en el restaurante");
+    assert.equal(v.tone, "late");
   });
-});
 
-describe("ya en la parada", () => {
-  it("dice si llegó a tiempo y no lo apura más", () => {
-    const ok = timingView(pickup({ target: inMin(0), arrivedAt: inMin(1) }), "at_pickup", NOW)!;
-    assert.equal(ok.title, "Llegaste a tiempo");
-    const late = timingView(pickup({ target: inMin(-10), arrivedAt: inMin(0) }), "at_pickup", NOW)!;
-    assert.equal(late.title, "Llegaste 10 min tarde");
-    assert.equal(late.blink, false);
+  it("sin GPS cuenta solo el tiempo que le queda", () => {
+    assert.equal(timingView(pickup({ target: inMin(8), travelMin: null }), "going", NOW)!.tone, "ok");
+    assert.equal(timingView(pickup({ target: inMin(-20), travelMin: null }), "going", NOW)!.tone, "urgent");
   });
 });
 
-describe("entregar", () => {
-  it("la hora de la entrega se dice donde el cliente", () => {
-    const v = timingView({ stop: "delivery", target: inMin(12), travelMin: 4, arrivedAt: null, waitingSince: null }, "carrying", NOW)!;
-    assert.equal(v.detail, "Debes estar donde el cliente a las 11:42 a. m.");
+describe("en la parada y entregando", () => {
+  it("ya en la parada no se le apura: cuánto lleva ahí", () => {
+    const v = timingView(pickup({ arrivedAt: inMin(-3) }), "at_pickup", NOW)!;
+    assert.equal(v.title, "Ya estás en el restaurante");
+    assert.equal(v.elapsed, "03:00");
     assert.equal(v.tone, "ok");
   });
 
-  it("esperando al cliente: cuánto lleva", () => {
-    const v = timingView({ stop: "delivery", target: inMin(-2), travelMin: 0, arrivedAt: null, waitingSince: inMin(-4) }, "waiting_customer", NOW)!;
-    assert.equal(v.title, "Esperando al cliente");
-    assert.equal(v.countdown, "hace 4 min");
+  it("entregando: en cuánto entregarlo y cuánto lleva con el pedido", () => {
+    const v = timingView(delivery({ target: inMin(12), travelMin: 4, since: inMin(-7.5) }), "carrying", NOW)!;
+    assert.equal(v.title, "A tiempo");
+    assert.equal(v.detail, "Deberías entregarlo en aprox. 20 min");
+    assert.equal(v.elapsed, "07:30");
+    assert.equal(v.elapsedLabel, "con el pedido");
   });
-});
 
-describe("sin hora", () => {
-  it("no hay reloj", () => {
-    assert.equal(timingView(pickup({ target: null }), "going", NOW), null);
+  it("esperando al cliente: el contador es la espera y cambia de color con ella", () => {
+    const wait = (m: number) => timingView(delivery({ waitingSince: inMin(-m) }), "waiting_customer", NOW)!;
+    assert.equal(wait(2).tone, "ok");
+    assert.equal(wait(TIMING.customerWaitWarnMin).tone, "tight");
+    assert.equal(wait(TIMING.customerWaitMin).tone, "late");
+    assert.equal(wait(4).elapsed, "04:00");
+  });
+
+  it("sin hora objetivo solo cuenta el tiempo; sin nada, no hay reloj", () => {
+    assert.equal(timingView(pickup({ target: null }), "going", NOW)!.title, "Ve al restaurante");
+    assert.equal(timingView(pickup({ target: null, since: null }), "going", NOW), null);
     assert.equal(timingView(null, "going", NOW), null);
   });
 });

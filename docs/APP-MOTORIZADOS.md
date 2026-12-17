@@ -11,7 +11,7 @@ Dos pestañas abajo:
 | **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Debajo, **una sola cosa: el paso de ahora**. La acción a la izquierda («Recoger», «Entregar») y el código del pedido a la derecha en un cuadrito amarillo; el lugar; los botones de Waze y Google Maps; al entregar, el teléfono del cliente grande con «Copiar» y «Llamar» (el nombre debajo, si lo hay); el cobro y el domicilio como líneas del mensaje de WhatsApp, y las indicaciones de último. Abajo, los botones apilados del mismo tamaño, como en WhatsApp |
 | **Finanzas** | Lo generado hoy, la semana y el mes (lo mismo que cuenta Finanzas en el portal), lo de hoy viaje por viaje, las barras de la semana, y la parte de la agencia con el estado del cuadre semanal |
 
-**No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (0,4 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. «Entregado» y «Lo dejé en portería» se mantienen presionados; «El cliente no contesta» y «Cancelar pedido» piden confirmar. Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
+**No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (0,4 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. «Entregado» y «Lo dejé en portería» se mantienen presionados; «El cliente no contesta» y «Cancelar pedido» piden confirmar. Al completar un paso se ignoran los toques hasta que suelta el dedo: la pantalla cambia debajo y, sin eso, el toque de soltar caía en el botón del paso siguiente (al completar «Ya recogí» se abría «¿El cliente no contesta?»). Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
 
 El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, el barrio de la entrega y el cobro; **desde que recoge** ve la dirección exacta, el cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
 
@@ -35,28 +35,29 @@ El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está a
 
 ## A tiempo o atrasado
 
-Debajo del título, una barra dice **a qué hora tiene que estar en la parada de ahora** y cómo va, y se recalcula cada segundo (`timingView` en `packages/shared/src/domain/courier-timing.ts`, puro y con pruebas). La hora objetivo y los minutos de viaje los arma el servidor en cada sondeo (`stepTiming` en `db/courier-app.ts`).
+Debajo del título, una barra dice cómo va («A tiempo»), **en cuánto, más o menos, debería estar en la parada** («Deberías llegar al restaurante en aprox. 10 min») y, a la derecha, **un contador de cuánto lleva en este paso** («06:32 en camino»). Los dos van del mismo color. Se recalcula cada segundo (`timingView` en `packages/shared/src/domain/courier-timing.ts`, puro y con pruebas); la hora objetivo y los minutos de viaje los arma el servidor en cada sondeo (`stepTiming` en `db/courier-app.ts`).
+
+**Sin horas exactas.** No se le dice «llegas a las 11:50» ni «debes estar a las 11:45»: sin tráfico ni Google no lo sabemos, y una hora fija estresa. Todo es «aprox.», hacia arriba y de a 5 desde los 10 min.
+
+**El margen del domiciliario ya va contado.** El algoritmo arma la ruta como si todo saliera perfecto. Lo que se le dice y el color se miden contra la hora prometida **más 5 min** (`TIMING.graceMin`), para que quien sigue la ruta apenas se la dicen nunca salga «tarde». La hora de salir sí se mide contra la promesa real con 2 min de colchón (`leaveBufferMin`): si sale cuando se le dice, le sobra el margen aunque el cálculo se quede corto (el 16/12 se quedó corto unos 3 a 4 min parejo, [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md)).
 
 **La hora objetivo**
 - **Recoger:** lo que se le prometió al restaurante antes de confirmar (`trips.promised_pickup_at`, [ALGORITMO](ALGORITMO.md), «Hora prometida»). Sin promesa, cuándo está lista la comida.
-- **Entregar:** no hay promesa al cliente. Desde que recogió, el viaje del restaurante al cliente más 5 min para entregar (`TIMING.deliveryAllowanceMin`).
+- **Entregar:** no hay promesa al cliente. Desde que recogió, el viaje del restaurante al cliente más 5 min para entregar (`deliveryAllowanceMin`).
 
-**El viaje** se mide desde su último reporte de GPS como el engine sin OSRM: línea recta × 1,3 a 25 km/h. Sin GPS, solo dice la hora y cuánto falta.
+**El viaje** se mide desde su último reporte de GPS como el engine sin OSRM: línea recta × 1,3 a 25 km/h. Sin GPS cuenta solo el tiempo que le queda.
 
 Todo es suave a propósito: un minuto tarde no puede estresar a nadie. Cuando tiene que hacer algo, **solo el borde pulsa despacio**; el rojo fuerte queda para cuando de verdad va muy atrasado.
 
 | Estado | Cuándo | Cómo se ve |
 |---|---|---|
-| «Sal a las 11:56» | Todavía no sale y le sobra tiempo. Sale con 2 min de colchón (`leaveBufferMin`) | Verde claro, con «en 17 min» |
-| «Ya es hora de salir» | Ya es la hora de salir para llegar a tiempo | Amarillo claro, el borde pulsa |
-| «A tiempo» | En camino, y llega antes de la hora | Verde claro, con «llegas 11:38» |
-| «Vas justo» | Llega hasta 3 min después (`graceMin`): el margen del domiciliario | Amarillo claro; el borde pulsa solo si el GPS dice que está quieto |
-| «Vas 7 min tarde» | Llega de 3 a 10 min después. Si está quieto, «no te estás moviendo» | Rosado claro con letra roja, el borde pulsa |
-| «Vas 14 min tarde» | Más de 10 min (`veryLateMin`) | Rojo fuerte, el borde pulsa |
-| «Llegaste a tiempo» / «Llegaste 10 min tarde» | Ya está en la parada: no se le apura más | Verde o rosado claro, quieto |
-| «Esperando al cliente» | Marcó que no contesta | Cuánto lleva esperando |
-
-Los márgenes (`TIMING` en `courier-timing.ts`) son un primer valor: se ajustan con lo prometido contra lo real ([TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md)).
+| «A tiempo» · «Sal en aprox. 15 min» | Todavía no sale y le sobra tiempo | Verde claro |
+| «Ya es hora de salir» | Es la hora de salir para llegar con tiempo | Amarillo claro, el borde pulsa |
+| «A tiempo» · «Deberías llegar al restaurante en aprox. 10 min» | En camino y llega dentro del margen | Verde claro |
+| «Vas un poco tarde» | Llegaría después de la promesa más el margen. Si el GPS dice que está quieto, «No te estás moviendo» | Rosado claro con letra roja, el borde pulsa |
+| «Vas tarde» | Más de 10 min por encima de eso (`veryLateMin`) | Rojo fuerte, el borde pulsa |
+| «Ya estás en el restaurante» / «donde el cliente» | Ya llegó: no se le apura más, el contador dice cuánto lleva ahí | Verde claro |
+| «Esperando al cliente» | Marcó que no contesta. El contador es la espera: amarillo a los 5 min, rojo a los 10 | Del color de la espera |
 
 Al marcar un paso sale arriba un aviso corto: «Pedido A-56 entregado», «Pedido A-56 en portería», «Pedido A-56 recogido», «Vas en camino a recoger el A-56»…
 

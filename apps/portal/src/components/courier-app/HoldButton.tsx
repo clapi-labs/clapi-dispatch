@@ -4,6 +4,37 @@ import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 /**
+ * Al completar un paso la pantalla cambia con el dedo todavía encima, y los
+ * botones del paso siguiente quedan en otras posiciones: al soltar, el celular
+ * manda un toque al botón que quedó debajo (al completar «Ya recogí» se abría
+ * «¿El cliente no contesta?»). Desde que se completa se ignora todo hasta que
+ * suelta, y también el toque que llega justo después, lo mantenga lo que lo
+ * mantenga.
+ */
+const RELEASES = new Set(["pointerup", "touchend", "mouseup", "keyup"]);
+const SWALLOWED = ["click", "pointerup", "touchend", "mouseup", "keyup"];
+
+function swallowUntilRelease() {
+  let released = false;
+  const options = { capture: true, passive: false };
+  const remove = () => {
+    for (const type of SWALLOWED) window.removeEventListener(type, stop, options);
+  };
+  function stop(e: Event) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!released && RELEASES.has(e.type)) {
+      released = true;
+      // El toque que el celular manda al soltar llega en seguida: se espera un poco y se deja de ignorar.
+      setTimeout(remove, 400);
+    }
+  }
+  for (const type of SWALLOWED) window.addEventListener(type, stop, options);
+  // Por si nunca llega el soltar (se bloqueó el celular): nunca más que esto.
+  setTimeout(remove, 8000);
+}
+
+/**
  * El botón del paso: no se confirma con un toque sino manteniéndolo presionado
  * un instante, mientras se va llenando. Así un roce en el bolsillo o un toque
  * apurado en la moto no marca «Entregado». Soltar antes lo cancela.
@@ -28,6 +59,7 @@ export function HoldButton({ label, disabled, holdMs = 400, onComplete }: { labe
       setHolding(false);
       setDone(true);
       navigator.vibrate?.(40);
+      swallowUntilRelease();
       onComplete();
     }, holdMs);
   }

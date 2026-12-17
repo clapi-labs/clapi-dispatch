@@ -318,7 +318,7 @@ function tripView(
     errandText: kind === "errand" ? trip.notes : null,
     current,
     actions: current ? appActionsFor(phase, kind) : [],
-    timing: stepTiming(trip, assignment, phase, position),
+    timing: stepTiming(trip, assignment, phase, position, since),
   };
 }
 
@@ -328,7 +328,7 @@ function tripView(
  * cuándo está lista la comida). Para entregar no hay promesa: desde que
  * recogió, el viaje del restaurante al cliente más un margen para entregar.
  */
-function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignments.$inferSelect, phase: TripPhase, position: LatLng | null): StepTiming | null {
+function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignments.$inferSelect, phase: TripPhase, position: LatLng | null, since: Date | null): StepTiming | null {
   if (trip.kind === "errand") return null;
   const minutesTo = (to: LatLng | null | undefined) => (position && to ? Math.round(travelMinutes(position, to) * 10) / 10 : null);
   if (isBeforePickup(phase)) {
@@ -337,6 +337,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
       stop: "pickup",
       target: target?.toISOString() ?? null,
       travelMin: minutesTo(trip.pickupLocation),
+      since: since?.toISOString() ?? null,
       arrivedAt: phase === "at_pickup" ? (assignment.atPickupAt?.toISOString() ?? null) : null,
       waitingSince: null,
     };
@@ -348,6 +349,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
       stop: "delivery",
       target: target?.toISOString() ?? null,
       travelMin: minutesTo(trip.deliveryLocation),
+      since: since?.toISOString() ?? null,
       arrivedAt: phase === "at_delivery" ? (assignment.atDeliveryAt?.toISOString() ?? null) : null,
       waitingSince: phase === "waiting_customer" ? (assignment.customerWaitAt?.toISOString() ?? null) : null,
     };
