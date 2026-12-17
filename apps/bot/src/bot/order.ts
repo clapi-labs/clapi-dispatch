@@ -1,6 +1,7 @@
 import {
   CANCEL_REASONS,
   CANT_DO_MESSAGE,
+  OTHER_DAY_APART_NOTE,
   OTHER_DAY_MESSAGE,
   OTHER_DAY_QUOTE_NOTE,
   mentionsAnotherDay,
@@ -801,6 +802,8 @@ async function respond(ctx: Context) {
   let droppedOrders: string[] = [];
   /** El mensaje de un pedido para otro día: se cotiza y se guarda para pasarlo a la central si lo pide. */
   let scheduled: string | null = null;
+  /** Se le dijo que el de otro día queda aparte; va al comienzo de la respuesta. */
+  let parkedNote: string | null = null;
 
   // Lo que trae el turno: el texto (con sus fotos), los pines y los botones
   // que mandó seguido (`bot/turns.ts`). Un mensaje suelto es un turno de uno.
@@ -1079,8 +1082,22 @@ async function respond(ctx: Context) {
       return;
     }
     if (extraction.otherDay && mentionsAnotherDay(text, now) && !claim) {
-      extraction.intent = intent = "cotizar";
-      scheduled = text;
+      // Con un pedido de hoy en curso (ya trae el teléfono del cliente), el de
+      // otro día no se junta con él: el total y el «es para otro día» tocarían
+      // al de hoy (17/12). El de otro día se deja para después.
+      const todayInProgress = before.entregas.some((d) => d.direccionEntrega && d.telefonoCliente) && !before.soloPrecio && !before.otroDia;
+      const isNew = (e: { direccionEntrega: string | null }) => !!e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega);
+      if (todayInProgress && extraction.fields.entregas.some(isNew)) {
+        extraction.fields.entregas = extraction.fields.entregas.filter((e) => !isNew(e));
+        if (!extraction.fields.entregas.length) {
+          await say(conversation.id, message.phone, OTHER_DAY_APART_NOTE);
+          return;
+        }
+        parkedNote = OTHER_DAY_APART_NOTE;
+      } else {
+        extraction.intent = intent = "cotizar";
+        scheduled = text;
+      }
     }
 
     // De qué pedido habla: el que citó o, si no citó, el que nombra por su
@@ -1461,12 +1478,13 @@ async function respond(ctx: Context) {
   // «¿Llegan a Jamundí?»: un municipio solo no se ubica ni se cotiza. Se le
   // dice si llegamos y se le pide la dirección (domain/places.ts).
   const places = draft.entregas.map((d) => placeOnly(d.direccionEntrega));
-  let placeNote: string | null = null;
+  let placeNote: string | null = parkedNote;
   if (places.some(Boolean)) {
     const named = places.filter((p): p is NonNullable<typeof p> => !!p);
     const served = named.filter((p) => p.served);
     const notServed = named.filter((p) => !p.served);
     placeNote = [
+      parkedNote,
       notServed.length ? notServedPlaceText(listEs([...new Set(notServed.map((p) => p.name))])) : null,
       served.length ? servedPlaceText(listEs([...new Set(served.map((p) => p.name))])) : null,
     ]
