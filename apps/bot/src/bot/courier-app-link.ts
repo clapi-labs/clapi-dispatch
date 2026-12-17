@@ -24,6 +24,18 @@ export function isAppLinkRequest(text: string): boolean {
   return words.length > 0 && words.length <= 8 && /\b(app|aplicacion)\b/.test(plain);
 }
 
+/** «Activo», «hola», «buenas»: lo que escribe para empezar el turno. */
+export function isConnectWord(text: string): boolean {
+  const plain = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return /^(activo|activa|activar|activado|hola|holaa+|buenas|buenos dias|buenas tardes|buenas noches)( .*)?$/.test(plain) && plain.split(" ").length <= 4;
+}
+
 /** El dominio del portal sale de `PORTAL_HOST`; sin él no hay a dónde mandarlo. */
 export function appLinkUrl(token: string): string | null {
   return env.portalHost ? `https://${env.portalHost}/m/entrar?t=${encodeURIComponent(token)}` : null;

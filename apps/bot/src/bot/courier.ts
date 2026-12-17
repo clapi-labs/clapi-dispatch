@@ -16,7 +16,7 @@ import {
 } from "@dispatch/shared/db";
 import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
-import { isAppLinkRequest, sendAppLinkIfNew, sendCourierAppLink } from "@/bot/courier-app-link";
+import { isAppLinkRequest, isConnectWord, sendAppLinkIfNew, sendCourierAppLink } from "@/bot/courier-app-link";
 import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
@@ -309,6 +309,12 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       await say(conversation.id, message.phone, "Todavía no podemos mandarte la app. Escríbele a la central 🙏");
     }
     return;
+  }
+
+  // «Activo» o «hola» con la moto ya conectada no hace nada más: es el momento de mandarle
+  // el enlace de la app si todavía no la tiene abierta. (Desconectado, lo manda la conexión.)
+  if (message.kind === "text" && courier.status !== "offline" && !courier.simulated && isConnectWord(message.text)) {
+    await sendAppLinkIfNew(courier.id);
   }
 
   const trips = await activeTrips(courier.id);

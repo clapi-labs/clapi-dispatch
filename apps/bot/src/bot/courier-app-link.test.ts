@@ -59,6 +59,11 @@ describe("isAppLinkRequest: quién pide la app y quién cuenta un problema", () 
     for (const text of ["hola", "activo", "Recogí", "ya entregué", "enlace", "link de traccar", "se me cayó la app y no pude entregar el pedido del cliente a tiempo hoy", ""]) assert.equal(link.isAppLinkRequest(text), false, text);
   });
 
+  it("«activo», «hola» y «buenas» son para empezar el turno; lo demás no", () => {
+    for (const text of ["activo", "Activo!", "hola", "Holaa", "buenas", "Buenos días", "buenas tardes ya activo"]) assert.equal(link.isConnectWord(text), true, text);
+    for (const text of ["desactivado", "ok", "ya recogí", "hola, el pedido B-12 no lo recogieron todavía", "inactivo", ""]) assert.equal(link.isConnectWord(text), false, text);
+  });
+
   it("el mensaje lleva el enlace y le habla por su nombre", () => {
     const text = link.appLinkText("Pedro Gómez", "https://portal.test/m/entrar?t=abc");
     assert.match(text, /^📲 Pedro,/);
@@ -127,6 +132,31 @@ describe("el enlace de la app por WhatsApp (Postgres)", { skip: integrationSkip 
     const texts = toCourier(w).map((m) => plain(m.text));
     assert.match(texts[0], /quedaste conectado/);
     assert.match(texts[1], /\/m\/entrar\?t=/);
+  });
+
+  it("«activo» desconectado: queda conectado y le llega el enlace", async () => {
+    const w = await world({ courier: liveCourier({ status: "offline" }) });
+    await completeCourierOnboarding(w.courier.id);
+    classifier.next({ tipo: "otro" });
+    await write(w, "activo");
+    const texts = toCourier(w).map((m) => plain(m.text));
+    assert.match(texts[0], /quedaste conectado/);
+    assert.match(texts[1], /\/m\/entrar\?t=/);
+  });
+
+  it("«activo» con la moto ya conectada también le manda el enlace, una sola vez", async () => {
+    const w = await world({ courier: liveCourier({ status: "available" }) });
+    classifier.next({ tipo: "otro" });
+    await write(w, "activo");
+    assert.equal(toCourier(w).length, 1);
+    assert.match(plain(toCourier(w)[0].text), /\/m\/entrar\?t=/);
+    // Ya abrió el enlace: otro «activo» no manda nada.
+    await consumeCourierAppLink(tokenIn(toCourier(w)[0].text));
+    await db.insert(schema.courierAppSessions).values({ courierId: w.courier.id, expiresAt: new Date(Date.now() + 86_400_000) });
+    outbox.length = 0;
+    classifier.next({ tipo: "otro" });
+    await write(w, "activo");
+    assert.equal(toCourier(w).length, 0);
   });
 
   it("al conectarse, quien ya tiene su app abierta no recibe otro enlace", async () => {
