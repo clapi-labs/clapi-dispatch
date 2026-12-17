@@ -123,7 +123,7 @@ Cada caso dice qué se espera (`ubicar`, `escalar`: no debe inventar un punto, o
 
 **El acierto** es el porcentaje de exactos y aceptables entre los casos que el bot debía ubicar y tienen punto verificado (si no la ubicó, cuenta como no acertado). El informe da además el error en metros (mediana, 90 % y máximo).
 
-**La cobertura:** con las zonas de la base, compara dónde cae el punto del bot y dónde el real. Avisa cuando decidirían distinto: por ejemplo, el real queda a menos de 100 m del borde (decide la central) y el del bot adentro (pasa sin preguntar). Los casos al borde salen solos de las zonas que tenga cada servidor.
+**La cobertura:** con las zonas de la base, compara dónde cae el punto del bot y dónde el real. Avisa cuando decidirían distinto: por ejemplo, el real queda a menos de 30 m del borde (decide la central) y el del bot adentro (pasa sin preguntar). Los casos al borde salen solos de las zonas que tenga cada servidor.
 
 ### Cómo se corre
 
@@ -177,7 +177,7 @@ El precio de un domicilio es **la tabla por km más el ajuste de la zona de la e
 **El ajuste por zona** (`service_zones.fare_adjustment`, en pesos, 0 por defecto):
 
 - Se edita en **Tarifas** (todas las zonas en una lista) o en el mapa de **Zonas** (al editar una zona). Puede ser negativo, para bajar una zona; tope de ±200.000.
-- Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
+- Cuenta la zona **de la entrega**, nunca la del restaurante. Si la entrega cae en varias zonas, la más pequeña. Cerca del borde (≤ 30 m, la central decide), la zona más cercana. Fuera, o sin zonas marcadas, no hay ajuste.
 - **El total nunca baja de 0.**
 
 **Un solo cálculo:** `quoteByDistance` (`packages/shared/src/db/quote.ts`) mide los km (`deliveryDistance`), lee la tabla, las zonas y, con el restaurante, sus reglas, y aplica `fareBreakdown`. Lo usan el bot, «Probar un punto» de Zonas y el simulador. Si se enciende la distancia por calle, el bot y el simulador miden con Google (respaldo OSRM); «Probar un punto» le pide la cotización al bot (`/api/internal/quote`, porque la llave de Google solo está en el bot) para dar los mismos km.
@@ -194,7 +194,7 @@ Excepciones para trayectos que el mapa mide mal: por ejemplo, desde unos restaur
 
 - **Qué es:** «estos restaurantes → estas zonas: $N». Una regla puede tener uno o varios restaurantes y una o varias zonas; vale para cualquiera de los restaurantes con cualquiera de las zonas.
 - **Manda:** el precio es el de la regla, sin tabla por km ni ajuste de zona. La tabla y el ajuste se guardan igual en el viaje, como referencia de lo que habría salido.
-- **Qué zona cuenta:** cualquiera que contenga la entrega, aunque esté dentro de una más pequeña; si dos reglas del mismo restaurante cubren la entrega, gana la de la zona más pequeña. Cerca del borde (≤ 100 m, la central decide), la zona más cercana, como el ajuste. Fuera y lejos no hay servicio.
+- **Qué zona cuenta:** cualquiera que contenga la entrega, aunque esté dentro de una más pequeña; si dos reglas del mismo restaurante cubren la entrega, gana la de la zona más pequeña. Cerca del borde (≤ 30 m, la central decide), la zona más cercana, como el ajuste. Fuera y lejos no hay servicio.
 - **Sin choques:** un mismo restaurante con una misma zona va en una sola regla. El portal no guarda una regla que repita un par y dice en cuál está.
 - **Solo el precio:** la cobertura, el horario de la zona y «solo unidades» siguen igual. Un restaurante nuevo, sin registrar, no tiene reglas.
 - **Dónde se edita:** **Tarifas**, «Reglas por restaurante»: se marcan los restaurantes, las zonas y el precio, y cada regla se guarda con su botón. Se guardan en `fare_rules` (`packages/shared/src/db/fare-rules.ts`, `/api/fares/reglas`); no tocan `settings.fare_ranges` ni las zonas. Un restaurante o una zona que se borran dejan de contar en la regla.
@@ -223,7 +223,7 @@ Con qué km se cobra el domicilio (`deliveryDistance` y `quoteByDistance` en `pa
 - **Se guardan con el viaje** los km con que se cotizó (`trips.route_km`) y de dónde salieron (`trips.route_source`: `google`, `calle` —OSRM— o `linea_recta`), congelados como el precio. Las distancias no se guardan aparte: medir con el OSRM local tarda pocos milisegundos.
 - **El portal muestra esos mismos km**, solo el número («7,2 km»), en la tarjeta del viaje y en la consulta de cobertura («Sí, se hace») junto al precio; de dónde salieron se ve en `route_source`. Los viajes anteriores, sin `route_km`, se siguen mostrando en línea recta × 1,3.
 - **El engine** mide los minutos de viaje con la misma fuente ([ALGORITMO](ALGORITMO.md), «Cómo calcula los tiempos»): precio y asignación miden igual.
-- **Siguen en línea recta:** los 100 m de «cerca de una zona» (abajo), el radio del engine y el ETA que se le da al restaurante.
+- **Siguen en línea recta:** los 30 m de «cerca de una zona» (abajo), el radio del engine y el ETA que se le da al restaurante.
 
 **Cuánto cambia** en un servidor, con sus restaurantes y zonas: `compare-distances.sh` ([OPERACION](OPERACION.md), «Mapa de calles (OSRM)»).
 
@@ -241,7 +241,7 @@ La central marca en el mapa **solo las zonas donde sí hay domicilio**. Lo que q
 | Caso | Dónde cae la entrega | Qué hace el bot |
 |---|---|---|
 | **Dentro** | En una zona (o en varias) | El pedido sigue normal |
-| **Cerca** | Fuera de toda zona, a **100 m o menos** del borde de una (`NEAR_ZONE_M`) | No decide solo: pasa el pedido a la central, que dice si se hace |
+| **Cerca** | Fuera de toda zona, a **30 m o menos** del borde de una (`NEAR_ZONE_M`) | No decide solo: pasa el pedido a la central, que dice si se hace |
 | **Fuera** | Fuera y a más de 100 m de toda zona | Le dice al restaurante que no hay servicio en esa dirección y no crea el pedido |
 | **Sin zonas** | No hay ninguna zona marcada | Funciona como antes, sin restringir nada |
 
@@ -318,7 +318,7 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 | Caso | Al restaurante | El pedido |
 |---|---|---|
 | Dentro | Lo de siempre: el precio y el botón | Sigue normal |
-| Cerca (≤ 100 m del borde) | «Déjame confirmar con la central si llegamos hasta …. Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
+| Cerca (≤ 30 m del borde) | «Déjame confirmar con la central si llegamos hasta …. Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
 | Fuera | «Qué pena, pero hasta … no manejamos domicilio» | Esa entrega no se pide; si no queda ninguna, no se crea el pedido |
 | Sin zonas | Lo de siempre | Sigue normal |
 

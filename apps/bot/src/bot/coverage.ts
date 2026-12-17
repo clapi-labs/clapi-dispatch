@@ -5,7 +5,7 @@ import { hasZoneHours, serviceVerdictAt, zoneOpen, type LatLngPoint, type Servic
  * «Zonas de servicio en el bot»). Cuenta dónde se entrega:
  *
  * - dentro de una zona, o sin ninguna zona marcada → el pedido sigue normal;
- * - cerca del borde (100 m o menos) → no decide el bot: lo pregunta a la central;
+ * - cerca del borde (30 m o menos) → no decide el bot: lo pregunta a la central;
  * - fuera y lejos → no hay servicio y esa entrega no se pide.
  *
  * Aquí están la decisión y los textos, sin base ni WhatsApp, para probarlos

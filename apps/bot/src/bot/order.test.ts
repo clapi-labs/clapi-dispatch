@@ -1922,8 +1922,8 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         { lat: 3.47, lng: -76.51 },
         { lat: 3.47, lng: -76.55 },
       ];
-      /** 50 m al norte del borde: fuera, pero a menos de 100 m. */
-      const EDGE = { lat: 3.47045, lng: -76.53 };
+      /** 20 m al norte del borde: fuera, pero a menos de 30 m. */
+      const EDGE = { lat: 3.47018, lng: -76.53 };
       /** Lejos de toda zona. */
       const OUTSIDE = { lat: 3.6, lng: -76.53 };
 
