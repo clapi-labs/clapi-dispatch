@@ -83,4 +83,30 @@ Se corre en el servidor de producción (desde fuera, el repo solo llega a stagin
 
 ## Resultados
 
-Pendiente: correr la consulta con el 16/12 (el primer día de los cuatro niveles) y anotar aquí los números, con los 21 días anteriores como referencia. La línea base de antes de los niveles está en el PR #256: con 30 motos «ocupada con libre» bajó de 23 % a 4 %, y con 16 motos los que llegan más de 5 min tarde bajaron de 20 % a 12 % (simulación, no calle).
+### 16/12, producción (consulta corrida el 17/12)
+
+150 entregados; 15 sin promesa guardada y 4 sin hora de recogida, así que se miden 110. El código nuevo (cuatro niveles) entró a producción hacia las 18:40 de Cali: lo de antes de esa hora corrió con el anterior.
+
+| Qué | Resultado |
+|---|---|
+| Llegó a la hora prometida | 72 % (mediana 4,2 min **antes** de lo prometido) |
+| Más de 5 min tarde / más de 10 min tarde | 15 % / 5 % (p90: 7,5 min tarde) |
+| Por rango dicho | «Máximo 10»: 93 % a tiempo. «10 - 15»: 73 %. «Unos 20»: 53 % (35 % pasa de 5 min). «Unos 25»: 50 % (40 %). Los rangos de 30 a 40 llegaron todos antes (solo 7 pedidos) |
+| Por hora | Lo malo está a las 20 (32 % tarde, 28 pedidos) y a las 21 (20 %). A las 17 a 19, 0 a 7 % |
+| Por nivel al asignar | baja 6 %, normal 0 %, alta 21 %, sin dato 25 % (24 pedidos) |
+| Por pedidos que llevaba la moto | Con 1: 14 % tarde. Con 2: 11 %. Con 3: 14 %. **La carga no empeora el retraso** |
+| Error del cálculo (real menos calculado) | +3 a +4 min con 1, 2 o 3 pedidos: el engine se queda corto unos 3 a 4 min **parejo**, no por carga |
+| De dónde viene (tarde contra a tiempo) | Esperar a que toque «Voy en camino»: 6,4 contra 3,1 min. Viaje hasta el restaurante: 9,7 contra 3,0 min. Sin «Voy en camino»: 0 % contra 15 %. Sin leer el mensaje: 38 % contra 34 % |
+| Comida | En 24 de 125 la comida no estaba lista al llegar la moto; esperó 2,6 min (mediana) |
+| Orden de recogida | 3 de 156 pares recogidos al revés (2 %) |
+
+Lo que dice y lo que no:
+- **No hay evidencia de que la moto se salte la ruta a la hora de recoger**: recoge casi siempre en el orden prometido y la carga no empeora los tiempos. Lo que no mide la consulta es el orden de las entregas ni el tiempo entre paradas.
+- **El mensaje sin leer no explica el retraso** (se lee igual de poco a tiempo que tarde). Sí pesa el tramo de salir y llegar: los tardes tardan el triple en el viaje.
+- **El retraso se concentra en las promesas largas (20 y 25) y en el pico de las 20 a las 21**, y en alta demanda. Con 7 de 110 pedidos en rangos de 30 a 40 min no se puede concluir nada de ellos.
+- **Faltan los pedidos que no entraron en la medición**: los cancelados, los 15 sin promesa y los que no tienen hora de recogida (50 % tarde, 4 pedidos). Los «errores muy grandes» que vio el dueño pueden estar ahí o en el tiempo hasta la entrega al cliente, que esta consulta no mide.
+- Es un día, con 110 pedidos medidos y un cambio de código a mitad de la jornada.
+
+### Antes de los cuatro niveles
+
+La línea base del PR #256: con 30 motos «ocupada con libre» bajó de 23 % a 4 %, y con 16 motos los que llegan más de 5 min tarde bajaron de 20 % a 12 % (simulación, no calle).
