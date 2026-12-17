@@ -92,6 +92,8 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Prometer con hora, desde que la comida está lista, y decir la espera real antes de confirmar cuando la demanda es alta o muy alta: «llega a las 12:25, 15 min después de que esté lista; no confirmes si no estás de acuerdo».
 - Margen para el domiciliario dentro de la promesa, calibrado con datos; tiempo por parada por tipo (recoger / entregar) con lo que mida la app.
 - Si el domiciliario se demora, recalcular las paradas que siguen, avisar al restaurante que espera y reasignar si no llega a tiempo.
+- Que el bot no contradiga la promesa después de confirmar: «¿cómo va?» parte de la hora prometida (hoy calcula otra en línea recta), y el aviso de quién va confirma la hora o dice la nueva (hoy solo dice el nombre).
+- Decidir si se le dice al restaurante cuándo llega donde el cliente (hoy solo se promete la recogida).
 - En demanda normal y alta, que mande llegar a tiempo y no la equidad (hoy pesa 0,35 en normal y 0,10 en alta).
 - Revisar con los datos de la app: velocidad, `T_PARADA_MIN`, margen de despacho, cupo, tope en la maleta, escala de la promesa y umbrales de demanda (la tabla está en el documento).
 - «Muy alta» no se ha visto en la calle: ver qué hace cuando se active.

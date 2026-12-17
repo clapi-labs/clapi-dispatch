@@ -39,6 +39,14 @@ Con el dueño, 16/12. Se hace con la app lista, no antes.
 5. **Un margen para el domiciliario** dentro de la promesa, calculado con datos (ver «Cómo leer el día»), no a ojo: se queda parado, parquea, espera al cliente.
 6. **Cuando la ruta se desvíe, corregir sobre la marcha:** si el domiciliario reporta que se demoró en una entrega, se recalculan las horas de las paradas que siguen, se avisa al restaurante que espera y, si no llega a tiempo, se reasigna. Con la app esto sale de los botones y del GPS.
 
+## Lo que dice el bot después de confirmar
+
+Revisado el 17/12. La promesa se dice bien antes de confirmar, pero después el bot no la vuelve a usar:
+
+- **«¿Cómo va?» calcula otro tiempo.** Con moto asignada, la respuesta mide en línea recta desde el GPS de la moto, con su propio margen (`estimatePickup` en `apps/bot/src/bot/status.ts`), sin mirar la hora prometida ni el plan del engine. Se le puede haber dicho «10 - 15 minutos» y después «unos 25», sin explicación. Sin moto todavía, solo dice «ya estamos buscando el domiciliario», sin recordar la hora. Debe partir de lo prometido: si sigue en pie, repetirlo; si ya no, decir la hora nueva y disculparse. Con la decisión 6 es más necesario: el aviso de demora y la respuesta a «¿cómo va?» tienen que dar la misma hora.
+- **El aviso de quién va no dice el tiempo.** Cuando la moto se asigna después de confirmar, el restaurante recibe solo «🛵 Pedido A-12: va Juan.». Debe confirmar que la hora sigue en pie o, si la moto que tocó llega después, decirlo ahí mismo (es el primer momento de la decisión 6).
+- **Sin decidir: el tiempo hasta el cliente.** Solo se promete la recogida; nunca se dice cuándo llega donde el cliente, y la consulta de «Cómo leer el día» tampoco lo mide. Hay que decidir si el restaurante lo necesita para decírselo a su cliente.
+
 ## Qué configurar cuando la app esté conectada
 
 Cada punto se ajusta con los datos de la app, no antes. Los nombres son los del código.
