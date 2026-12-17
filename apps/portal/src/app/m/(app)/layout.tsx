@@ -14,7 +14,7 @@ export default async function CourierTabsLayout({ children }: { children: React.
   return (
     <CourierProvider>
       <div className="mx-auto flex h-full max-w-md flex-col">
-        <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</main>
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{children}</main>
         <TabBar />
       </div>
     </CourierProvider>

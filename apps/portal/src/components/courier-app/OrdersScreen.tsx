@@ -1,102 +1,41 @@
 "use client";
 
 import type { AppDebt, AppTrip } from "@dispatch/shared/db";
-import { agoShort, type AppAction, clock, navigationLinks, pesos, telHref } from "@dispatch/shared/domain/courier-app";
+import { type AppAction, clock, navigationLinks, pesos, telHref } from "@dispatch/shared/domain/courier-app";
 import { signalState } from "@dispatch/shared/domain/gps";
 import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";
-import { ChevronDown, MapPin, Phone, Store } from "lucide-react";
+import { MapPin, MapPinOff } from "lucide-react";
 import { useState } from "react";
 
 import { useNow } from "@/lib/use-now";
 
 import { useCourierApp } from "./CourierProvider";
-import { Avatar, Card, ConfirmSheet, Pill } from "./ui";
+import { CopyPhone } from "./CopyPhone";
+import { HoldButton } from "./HoldButton";
+import { NavButtons } from "./NavButtons";
+import { ConfirmSheet } from "./ui";
 
 /**
- * «Pedidos»: lo que hace AHORA, con su botón, y debajo lo que sigue en el orden
- * de su ruta, sin botones. La ruta manda, no el domiciliario: así los tiempos
- * que se le prometieron al restaurante se cumplen.
+ * «Pedidos»: una sola cosa en pantalla, lo que hace AHORA, con su botón. No se
+ * ve la ruta ni lo que sigue: la ruta manda y el domiciliario solo sigue el
+ * paso que le dicen (docs/APP-MOTORIZADOS.md, «La ruta manda»). Cuando lo
+ * marca, el paso sale y entra el siguiente.
  */
 export function OrdersScreen() {
   const { home, offline } = useCourierApp();
   if (!home) return <p className="p-6 text-center text-sm text-ink-3">Cargando…</p>;
 
-  const turn = home.trips.filter((t) => t.current);
+  const turn = home.trips.find((t) => t.current) ?? null;
   const first = home.steps[0] ?? null;
-  const debtTurn = first?.kind === "B" ? (home.debts.find((d) => d.inRoute && d.canClose) ?? null) : null;
-  // Lo que sigue: las paradas después de la de ahora.
-  const later = home.steps.slice(first && (turn.some((t) => t.id === first.tripId) || debtTurn) ? 1 : 0);
-  // Pedidos que todavía no le toca saber (esperan su turno): no están en la ruta.
-  const waiting = home.trips.filter((t) => !t.current && !home.steps.some((s) => s.tripId === t.id));
-  const debtsAside = home.debts.filter((d) => d !== debtTurn);
-  const idle = turn.length === 0 && !debtTurn;
+  // Un pendiente de regreso solo se ve cuando es el paso de ahora: la ruta lo exige y sin verlo no podría seguir.
+  const debtTurn = !turn && first?.kind === "B" ? (home.debts.find((d) => d.inRoute && d.canClose) ?? null) : null;
+  const hasRoute = home.trips.length > 0 || home.steps.length > 0;
 
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-1 flex-col">
       <Header />
-      {offline && <p className="rounded-xl bg-warn-soft px-3 py-2 text-sm font-medium text-warn">Sin conexión: lo que ves puede estar desactualizado.</p>}
-      {turn.map((trip) => (
-        <section key={trip.id} className="flex flex-col gap-2">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-clapi">Ahora</h2>
-          <OrderCard trip={trip} />
-        </section>
-      ))}
-      {debtTurn && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-xs font-extrabold uppercase tracking-wider text-clapi">Ahora</h2>
-          <DebtCard debt={debtTurn} />
-        </section>
-      )}
-      {idle && (home.trips.length === 0 && home.debts.length === 0 ? <EmptyState /> : <WaitingCard />)}
-      {later.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-bold">Luego, en este orden</h2>
-          <Card className="flex flex-col gap-0 !p-0">
-            {later.map((step, i) => (
-              <StepRow key={step.key} n={i + 2 - (idle ? 1 : 0)} text={step.text} last={i === later.length - 1} />
-            ))}
-          </Card>
-          <p className="text-xs text-ink-3">Sigue este orden: la app te marca cada paso cuando te toca.</p>
-        </section>
-      )}
-      {waiting.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-bold">Después</h2>
-          {waiting.map((trip) => (
-            <NextCard key={trip.id} trip={trip} />
-          ))}
-        </section>
-      )}
-      {debtsAside.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-bold">Por devolver</h2>
-          {debtsAside.map((debt) => (
-            <DebtCard key={debt.id} debt={debt} />
-          ))}
-        </section>
-      )}
-    </div>
-  );
-}
-
-function WaitingCard() {
-  return (
-    <Card className="py-8 text-center">
-      <p className="text-3xl" aria-hidden>
-        ⏳
-      </p>
-      <p className="mt-2 text-base font-bold">Ya tienes pedidos en tu ruta</p>
-      <p className="mt-1 text-sm text-ink-2">Cuando sea tu turno aparece aquí con su botón.</p>
-    </Card>
-  );
-}
-
-/** Una parada de lo que sigue, numerada en el orden de la ruta. */
-function StepRow({ n, text, last }: { n: number; text: string; last: boolean }) {
-  return (
-    <div className={`flex items-center gap-3 px-3.5 py-3 ${last ? "" : "border-b border-line"}`}>
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-clapi-soft text-sm font-extrabold text-clapi">{n}</span>
-      <p className="min-w-0 flex-1 text-[15px] font-medium">{text}</p>
+      {offline && <p className="mx-4 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-warn">Sin conexión: lo que ves puede estar desactualizado.</p>}
+      {turn ? <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} /> : debtTurn ? <DebtStep key={`debt:${debtTurn.id}`} debt={debtTurn} /> : <Idle waiting={hasRoute} />}
     </div>
   );
 }
@@ -104,7 +43,8 @@ function StepRow({ n, text, last }: { n: number; text: string; last: boolean }) 
 function Header() {
   const { home, busy, run } = useCourierApp();
   const [error, setError] = useState<string | null>(null);
-  // La señal se vuelve a medir cada 5 s sin pedir nada: «hace 5 s» sigue corriendo.
+  const [gpsHelp, setGpsHelp] = useState(false);
+  // La señal se vuelve a medir cada 5 s sin pedir nada.
   const now = useNow(5000);
   if (!home) return null;
 
@@ -120,231 +60,230 @@ function Header() {
   }
 
   return (
-    <header className="flex flex-col gap-3">
-      <div className="flex items-center gap-3">
-        <Avatar name={courier.name} photo={courier.photo} size={56} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-bold">Hola, {courier.name.split(" ")[0]} 👋</p>
-          <button
-            type="button"
-            onClick={toggle}
-            disabled={busy || paused}
-            aria-pressed={on}
-            className={`ease-ui mt-1 flex h-10 w-full items-center justify-between rounded-full px-4 text-sm font-bold text-white disabled:opacity-70 ${paused ? "bg-danger" : on ? "bg-ok" : "bg-ink-3"}`}
-          >
-            <span>{paused ? "En pausa (la central)" : on ? "En turno" : "Fuera de turno"}</span>
-            <span className={`flex h-6 w-11 items-center rounded-full bg-white/30 p-0.5 ${on ? "justify-end" : "justify-start"}`}>
-              <span className="h-5 w-5 rounded-full bg-white" />
-            </span>
+    <header className="px-4 pb-1 pt-3">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 truncate text-xl font-extrabold tracking-tight">{courier.name.split(" ")[0]}</p>
+        <button
+          type="button"
+          onClick={toggle}
+          disabled={busy || paused}
+          aria-pressed={on}
+          className={`ease-ui flex h-8 shrink-0 items-center gap-1.5 rounded-full pl-3 pr-1 text-xs font-bold text-white disabled:opacity-70 ${paused ? "bg-danger" : on ? "bg-ok" : "bg-ink-3"}`}
+        >
+          {paused ? "En pausa" : on ? "En turno" : "Fuera de turno"}
+          <span className={`flex h-6 w-10 items-center rounded-full bg-white/30 p-0.5 ${on ? "justify-end" : "justify-start"}`}>
+            <span className="h-5 w-5 rounded-full bg-white" />
+          </span>
+        </button>
+        <span className="flex-1" />
+        {live ? (
+          <span className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-ok-soft px-2.5 text-xs font-bold text-ok" role="status">
+            <MapPin size={15} aria-hidden /> GPS
+          </span>
+        ) : (
+          <button type="button" onClick={() => setGpsHelp(true)} className="animate-gps-blink flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-danger px-2.5 text-xs font-bold text-white" role="alert">
+            <MapPinOff size={15} aria-hidden /> Sin señal
           </button>
-        </div>
+        )}
       </div>
-      {error && <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
-      <p className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium ${live ? "bg-ok-soft text-ok" : "bg-danger-soft text-danger"}`}>
-        <MapPin size={16} aria-hidden />
-        {live
-          ? `GPS enviando ubicación · ${agoShort(gps.updatedAt, now)}`
-          : gps.updatedAt
-            ? `Sin señal de GPS desde ${clock(gps.updatedAt)} · abre Traccar Client`
-            : "GPS sin señal. Prende Traccar Client."}
-      </p>
+      {error && (
+        <p role="alert" className="mt-2 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+          {error}
+        </p>
+      )}
+      {gpsHelp && (
+        <ConfirmSheet
+          text={`${gps.updatedAt ? `Tu celular no manda la ubicación desde las ${clock(gps.updatedAt)}.` : "Tu celular todavía no manda la ubicación."} Abre Traccar Client y revisa que esté prendido y con el GPS activo.`}
+          confirmLabel="Entendido"
+          busy={false}
+          onConfirm={() => setGpsHelp(false)}
+          onCancel={() => setGpsHelp(false)}
+        />
+      )}
     </header>
   );
 }
 
-function EmptyState() {
+function Idle({ waiting }: { waiting: boolean }) {
   const { home } = useCourierApp();
-  const on = home?.courier.status === "available";
+  const on = home?.courier.status === "available" || home?.courier.status === "busy";
   return (
-    <Card className="py-10 text-center">
-      <p className="text-4xl" aria-hidden>
-        {on ? "🛵" : "😴"}
+    <div className="animate-step-in flex flex-1 flex-col items-center justify-center px-8 pb-16 text-center">
+      <p className="text-5xl" aria-hidden>
+        {waiting ? "⏳" : on ? "🛵" : "😴"}
       </p>
-      <p className="mt-3 text-base font-bold">{on ? "Estás libre" : "Estás fuera de turno"}</p>
-      <p className="mt-1 text-sm text-ink-2">{on ? "Cuando haya un pedido para ti, suena aquí y te avisamos." : "Conéctate arriba para empezar a recibir pedidos."}</p>
-    </Card>
-  );
-}
-
-/** Una fila de dato con su ícono, para que se lea de un vistazo. */
-function Line({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start gap-2.5 text-[15px]">
-      <span className="mt-0.5 shrink-0 text-clapi" aria-hidden>
-        {icon}
-      </span>
-      <div className="min-w-0 flex-1">{children}</div>
+      <p className="mt-4 text-xl font-extrabold">{waiting ? "Un momento" : on ? "Estás libre" : "Estás fuera de turno"}</p>
+      <p className="mt-1.5 text-[15px] text-ink-2">
+        {waiting ? "Cuando te toque tu siguiente paso aparece aquí." : on ? "Cuando haya un pedido para ti, suena aquí y te avisamos." : "Actívate arriba para empezar a recibir pedidos."}
+      </p>
     </div>
   );
 }
 
-function OrderCard({ trip }: { trip: AppTrip }) {
+/** El código del pedido en un cuadrito amarillo, como lo ve en la central. */
+function CodeChip({ code }: { code: string }) {
+  return <span className="inline-flex shrink-0 items-center rounded-lg bg-gold px-2.5 py-1 text-xl font-extrabold leading-none text-[#1a1a1a]">{code}</span>;
+}
+
+/** «Recoge en:» / «Llévalo a:»: cada dato con su etiqueta en negrilla, como el mensaje de WhatsApp. */
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <p className="text-[15px] leading-snug text-ink">
+      <span className="font-bold">{label}</span> {children}
+    </p>
+  );
+}
+
+function OrderStep({ trip }: { trip: AppTrip }) {
   const { busy, run } = useCourierApp();
   const [pending, setPending] = useState<AppAction | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const now = useNow(30_000);
 
   const errand = trip.kind === "errand";
-  const beforePickup = trip.delivery.address === null && !errand;
+  const toPickup = trip.delivery.address === null && !errand;
+  const giveBack = trip.phase === "undelivered";
   const primary = trip.actions.find((a) => a.primary) ?? null;
   const others = trip.actions.filter((a) => !a.primary);
   const readyAt = trip.pickup.readyAt ? new Date(trip.pickup.readyAt) : null;
-  const call = telHref(beforePickup ? trip.pickup.phone : trip.delivery.customerPhone);
-  const destination = beforePickup ? { point: trip.pickup.location, address: trip.pickup.address ?? trip.pickup.restaurant } : { point: trip.delivery.location, address: trip.delivery.address ?? trip.pickup.restaurant };
-  const links = navigationLinks(destination.point, destination.address);
+
+  // Hacia dónde va ahora: el restaurante hasta que recoge, y después la entrega.
+  const place = toPickup || errand || giveBack ? { point: trip.pickup.location, address: trip.pickup.address ?? trip.pickup.restaurant } : { point: trip.delivery.location, address: trip.delivery.address ?? trip.pickup.restaurant };
+  const links = navigationLinks(place.point, place.address);
+  const title = errand ? "Encargo" : giveBack ? "Devolver" : toPickup ? "Recoger" : "Entregar";
 
   async function perform(action: AppAction) {
     setPending(null);
     setError(null);
-    setError(await run({ action: action.id, tripId: trip.id }));
+    // El paso empieza a salir en cuanto se marca; si no se pudo registrar, vuelve.
+    setLeaving(true);
+    const failed = await run({ action: action.id, tripId: trip.id });
+    if (failed) {
+      setLeaving(false);
+      setError(failed);
+    }
   }
-  const choose = (action: AppAction) => (action.confirm ? setPending(action) : void perform(action));
 
   return (
-    <Card className="flex flex-col gap-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-3xl font-extrabold tracking-tight">{trip.code}</h2>
-        <Pill tone={trip.tone}>{errand ? "Encargo" : trip.phaseLabel}</Pill>
+    <section className={`flex flex-1 flex-col gap-4 px-4 pb-4 pt-3 ${leaving ? "animate-step-out" : "animate-step-in"}`}>
+      <div className="flex items-center gap-3">
+        <CodeChip code={trip.code} />
+        <h1 className="text-3xl font-extrabold tracking-tight">{title}</h1>
       </div>
 
-      {errand ? (
-        <>
-          <Line icon={<Store size={18} />}>
-            <p className="font-semibold">Para {trip.pickup.restaurant}</p>
-            {trip.pickup.address && <p className="text-ink-2">{trip.pickup.address}</p>}
-          </Line>
-          {trip.errandText && <p className="rounded-xl bg-sunken px-3 py-2.5 text-[15px]">{trip.errandText}</p>}
-        </>
-      ) : (
-        <>
-          <Line icon={<Store size={18} />}>
-            <p className="font-semibold">{trip.pickup.restaurant}</p>
-            {beforePickup && trip.pickup.address && <p className="text-ink-2">{trip.pickup.address}</p>}
-            {beforePickup && trip.pickup.detail && <p className="text-sm text-ink-3">{trip.pickup.detail}</p>}
-          </Line>
-          {beforePickup ? (
-            <>
-              {trip.delivery.zone && (
-                <Line icon={<MapPin size={18} />}>
-                  <p className="text-ink-2">
-                    Entrega en <span className="font-semibold text-ink">{trip.delivery.zone}</span>
-                  </p>
-                </Line>
-              )}
-              {readyAt && <p className="text-sm font-semibold">{readyAt.getTime() > now ? `Listo ${clock(readyAt)}` : "Ya está listo para recoger"}</p>}
-              {trip.money.needsDatafono && <p className="rounded-xl bg-gold-soft px-3 py-2 text-sm font-semibold text-gold-ink">💳 El cliente paga con tarjeta: pide el datáfono en el restaurante.</p>}
-            </>
-          ) : (
-            <>
-              <Line icon={<MapPin size={18} />}>
-                <p className="font-semibold">{trip.delivery.address}</p>
-                {trip.delivery.zone && <p className="text-sm text-ink-3">{trip.delivery.zone}</p>}
-              </Line>
-              {(trip.delivery.customerName || trip.delivery.customerPhone) && (
-                <p className="text-[15px] text-ink-2">
-                  {trip.delivery.customerName}
-                  {trip.delivery.customerPhone ? ` · ${trip.delivery.customerPhone}` : ""}
-                </p>
-              )}
-              {trip.delivery.notes && <p className="rounded-xl bg-sunken px-3 py-2.5 text-[15px]">{trip.delivery.notes}</p>}
-            </>
-          )}
-          <p className={`rounded-xl px-3 py-2.5 text-[15px] font-semibold ${trip.money.collect !== null ? "bg-gold-soft text-gold-ink" : "bg-ok-soft text-ok"}`}>
-            {trip.money.collect !== null ? `💵 Cobra al cliente ${pesos(trip.money.collect)}${trip.money.method === "datafono" ? " con datáfono" : ""}` : "✅ Ya está pagado: no le cobres al cliente"}
+      <div>
+        {errand || giveBack || toPickup ? (
+          <>
+            <p className="text-xl font-bold leading-tight">{trip.pickup.restaurant}</p>
+            {trip.pickup.address && <p className="mt-0.5 text-[15px] text-ink-2">{trip.pickup.address}</p>}
+            {trip.pickup.detail && <p className="text-sm text-ink-3">{trip.pickup.detail}</p>}
+          </>
+        ) : (
+          <>
+            <p className="text-xl font-bold leading-tight">{trip.delivery.address}</p>
+            {trip.delivery.zone && <p className="mt-0.5 text-[15px] text-ink-2">{trip.delivery.zone}</p>}
+          </>
+        )}
+      </div>
+
+      <NavButtons waze={links.waze} maps={links.maps} />
+
+      <div className="flex flex-col gap-2">
+        {errand ? (
+          trip.errandText && <Fact label="Lo que pidió:">{trip.errandText}</Fact>
+        ) : toPickup ? (
+          <>
+            <Fact label="Está listo:">{!readyAt ? "el restaurante no dijo la hora." : readyAt.getTime() > now ? `a las ${clock(readyAt)}` : `ya, desde las ${clock(readyAt)}.`}</Fact>
+            {trip.delivery.zone && <Fact label="Lo llevas a:">{trip.delivery.zone}</Fact>}
+          </>
+        ) : giveBack ? (
+          <Fact label="El cliente no contestó:">devuélvelo al restaurante.</Fact>
+        ) : (
+          <>
+            {(trip.delivery.customerName || trip.delivery.customerPhone) && (
+              <Fact label="Cliente:">
+                {trip.delivery.customerName}
+                {trip.delivery.customerName && trip.delivery.customerPhone ? " · " : ""}
+                {trip.delivery.customerPhone && <CopyPhone phone={trip.delivery.customerPhone} call={telHref(trip.delivery.customerPhone)} />}
+              </Fact>
+            )}
+            {trip.delivery.notes && <Fact label="Indicaciones:">{trip.delivery.notes}</Fact>}
+          </>
+        )}
+
+        {!errand && !giveBack && (
+          <Fact label={trip.money.collect !== null ? "Cobra al cliente:" : "Pago:"}>
+            {trip.money.collect !== null ? `${pesos(trip.money.collect)}${trip.money.method === "datafono" ? " con datáfono" : ""}` : "ya está pagado, no le cobres."}
+          </Fact>
+        )}
+        {toPickup && trip.money.needsDatafono && <p className="text-[15px] font-bold">Pide el datáfono en el restaurante.</p>}
+        <Fact label="Tu domicilio:">{pesos(trip.money.fee)}</Fact>
+      </div>
+
+      <div className="mt-auto flex flex-col gap-2.5 pt-2">
+        {error && (
+          <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+            {error}
           </p>
-        </>
-      )}
-
-      <p className="text-sm text-ink-2">
-        Tu domicilio: <span className="font-bold text-ink">{pesos(trip.money.fee)}</span>, te lo paga el restaurante
-      </p>
-
-      {error && (
-        <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">
-          {error}
-        </p>
-      )}
-
-      {primary && (
-        <div className="flex gap-2">
-          <button type="button" disabled={busy} onClick={() => choose(primary)} className="ease-ui h-12 flex-1 rounded-xl bg-clapi text-base font-bold text-white disabled:opacity-60">
-            {primary.label}
-          </button>
-          {call && (
-            <a href={call} className="ease-ui flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-clapi px-4 text-base font-bold text-clapi">
-              <Phone size={18} aria-hidden /> Llamar
-            </a>
-          )}
-        </div>
-      )}
-
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <a href={links.waze} target="_blank" rel="noreferrer" className="font-semibold text-clapi">
-          Abrir en Waze
-        </a>
-        <a href={links.maps} target="_blank" rel="noreferrer" className="font-semibold text-clapi">
-          Abrir en Google Maps
-        </a>
-      </div>
-
-      {others.length > 0 && (
-        <details className="group rounded-xl bg-sunken">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-3 text-sm font-semibold text-ink-2">
-            Otras opciones
-            <ChevronDown size={16} className="transition-transform group-open:rotate-180" aria-hidden />
-          </summary>
-          <div className="flex flex-col gap-2 px-3 pb-3">
+        )}
+        {primary && <HoldButton label={primary.label} disabled={busy} onComplete={() => void perform(primary)} />}
+        {others.length > 0 && (
+          <div className="flex gap-2.5">
             {others.map((action) => (
-              <button key={action.id} type="button" disabled={busy} onClick={() => choose(action)} className="h-11 rounded-xl bg-surface text-sm font-semibold text-ink disabled:opacity-60">
+              <button
+                key={action.id}
+                type="button"
+                disabled={busy}
+                onClick={() => (action.confirm ? setPending(action) : void perform(action))}
+                className="ease-ui h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2 text-[13px] font-semibold leading-tight text-ink-2 active:bg-sunken disabled:opacity-60"
+              >
                 {action.label}
               </button>
             ))}
           </div>
-        </details>
-      )}
+        )}
+      </div>
 
       {pending && <ConfirmSheet text={pending.confirm ?? pending.label} confirmLabel="Sí, continuar" busy={busy} onConfirm={() => void perform(pending)} onCancel={() => setPending(null)} />}
-    </Card>
+    </section>
   );
 }
 
-function NextCard({ trip }: { trip: AppTrip }) {
-  return (
-    <Card className="flex items-center justify-between gap-3 !p-3.5">
-      <div className="min-w-0">
-        <p className="text-lg font-extrabold">{trip.code}</p>
-        <p className="truncate text-sm text-ink-2">{trip.kind === "errand" ? `Encargo para ${trip.pickup.restaurant}` : trip.pickup.restaurant}</p>
-        <p className="truncate text-sm text-ink-3">{trip.kind === "errand" ? "Encargo" : (trip.pickup.address ?? trip.delivery.zone ?? "")}</p>
-      </div>
-      <Pill tone={trip.waiting ? "info" : trip.tone}>{trip.waiting ? "Después" : trip.phaseLabel}</Pill>
-    </Card>
-  );
-}
-
-function DebtCard({ debt }: { debt: AppDebt }) {
+/** El pendiente de regreso que la ruta pone de primero: sin verlo no podría seguir con lo demás. */
+function DebtStep({ debt }: { debt: AppDebt }) {
   const { busy, run } = useCourierApp();
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function done() {
+    setError(null);
+    setLeaving(true);
+    const failed = await run({ action: "debt_done", debtId: debt.id });
+    if (failed) {
+      setLeaving(false);
+      setError(failed);
+    }
+  }
+
   return (
-    <Card className="flex flex-col gap-2.5 !p-3.5">
+    <section className={`flex flex-1 flex-col gap-4 px-4 pb-4 pt-3 ${leaving ? "animate-step-out" : "animate-step-in"}`}>
+      <h1 className="text-3xl font-extrabold tracking-tight">Devolver</h1>
       <div>
-        <p className="font-bold">
-          {debt.reason === "datafono" ? "💳" : debt.reason === "plata" ? "💵" : "📦"} {debt.label} en {debt.restaurant}
+        <p className="text-xl font-bold leading-tight">{debt.restaurant}</p>
+        <p className="mt-0.5 text-[15px] text-ink-2">
+          {debt.label}
+          {debt.codes ? ` · ${debt.codes}` : ""}
         </p>
-        {debt.codes && <p className="text-sm text-ink-3">{debt.codes}</p>}
       </div>
-      {error && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
-      {debt.canClose ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={async () => setError(await run({ action: "debt_done", debtId: debt.id }))}
-          className="h-11 rounded-xl border-2 border-clapi text-sm font-bold text-clapi disabled:opacity-60"
-        >
-          {debtCloseButtonTitle(debt.reason).replace(/^[^\p{L}]+/u, "")}
-        </button>
-      ) : (
-        <p className="text-sm text-ink-3">{debt.inRoute ? "Va en tu ruta: te toca después de lo de arriba." : "La central te dice cuándo pasar."}</p>
-      )}
-    </Card>
+      <div className="mt-auto flex flex-col gap-2.5 pt-2">
+        {error && (
+          <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
+            {error}
+          </p>
+        )}
+        <HoldButton label={debtCloseButtonTitle(debt.reason).replace(/^[^\p{L}]+/u, "")} disabled={busy} onComplete={() => void done()} />
+      </div>
+    </section>
   );
 }

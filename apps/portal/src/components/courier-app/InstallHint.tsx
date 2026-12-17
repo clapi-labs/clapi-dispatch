@@ -44,7 +44,7 @@ export function InstallHint() {
   }
 
   return (
-    <div className="mx-auto flex max-w-md items-center gap-3 bg-clapi-soft px-4 py-2.5 text-sm text-clapi">
+    <div className="mx-auto flex w-full max-w-md items-center gap-3 bg-clapi-soft px-4 py-2.5 text-sm text-clapi">
       <Download size={18} className="shrink-0" aria-hidden />
       {mode === "android" ? (
         <button type="button" onClick={() => void promptInstall()} className="min-w-0 flex-1 text-left font-semibold">

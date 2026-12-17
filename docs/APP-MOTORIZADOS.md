@@ -4,13 +4,14 @@ Una vista del portal pensada para el celular en la calle (`/m`), para que el dom
 
 ## Qué ve
 
-Tres pestañas abajo:
+Dos pestañas abajo:
 
 | Pestaña | Qué trae |
 |---|---|
-| **Pedidos** | Saludo y botón de turno («En turno» / «Fuera de turno»), la señal del GPS («enviando ubicación · hace 5 s»), el pedido de ahora con su siguiente paso, los que vienen después y lo que debe devolver a los restaurantes (datáfono, plata, pedido) |
-| **Ruta** | Mapa con el trazado por calle (OSRM propio, línea recta si no responde; nunca Google), las paradas en orden, km y minutos (a 25 km/h, lo mismo que supone el algoritmo) y «Abrir en el mapa» (Waze) |
+| **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Debajo, **una sola cosa: el paso de ahora**. Título con el código del pedido en un cuadrito amarillo y la acción («A-08 Recoger», «A-08 Entregar»), el lugar, los botones de Waze y Google Maps, los datos como líneas del mensaje de WhatsApp (el teléfono del cliente se copia con un toque) y abajo el botón del paso con las otras opciones a la vista |
 | **Finanzas** | Lo generado hoy, la semana y el mes (lo mismo que cuenta Finanzas en el portal), lo de hoy viaje por viaje, las barras de la semana, y la parte de la agencia con el estado del cuadre semanal |
+
+**No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (unos 0,7 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. Lo que pide confirmación («Lo dejé en portería», «El cliente no contesta») sigue pidiéndola. Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
 
 El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, el barrio de la entrega y el cobro; **desde que recoge** ve la dirección exacta, el cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
 
@@ -22,7 +23,7 @@ El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está a
 
 El domiciliario **no escoge por dónde ir**: la app le dice qué sigue y solo tiene que marcar. Los tiempos prometidos a los restaurantes dependen de que cada quien haga la ruta que calculó el algoritmo (`courier_routes`, la misma que ven Flota y los mensajes de WhatsApp); si entrega antes de recoger lo que la ruta dice, se descuadran todos.
 
-- **Pedidos** muestra un solo «Ahora» con su botón (la primera parada de la ruta) y debajo «Luego, en este orden», numerado y sin botones: «2 Recoge A-08 en…», «3 Entrega A-07 (El Caney)». Antes de recoger, la entrega dice solo el barrio.
+- **Pedidos** muestra solo el paso de ahora, con su botón (la primera parada de la ruta). No muestra lo que sigue. Antes de recoger, la entrega dice solo el barrio.
 - **El servidor lo exige**, no solo la pantalla: el bot rechaza (`out_of_turn`, 409) cualquier paso sobre un pedido que no es el de la primera parada, y el mensaje dice cuál sigue («Todavía no te toca. Sigue la ruta: ahora recoge A-11 en…»). Un toque viejo o de otro celular sigue siendo «stale» si ya no aplica a la fase.
 - Si el algoritmo reordena la ruta, el turno cambia con ella en el siguiente toque o refresco.
 - Un pedido que todavía no se le avisó (espera su turno, `notified_at` nulo) no está en la ruta que conoce y no se puede tocar.

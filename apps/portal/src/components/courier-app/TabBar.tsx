@@ -1,16 +1,15 @@
 "use client";
 
-import { Banknote, MapPin, ShoppingBag } from "lucide-react";
+import { Banknote, ShoppingBag } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/m", label: "Pedidos", icon: ShoppingBag },
-  { href: "/m/ruta", label: "Ruta", icon: MapPin },
   { href: "/m/finanzas", label: "Finanzas", icon: Banknote },
 ] as const;
 
-/** Las tres pantallas de la app, abajo, al alcance del pulgar. */
+/** Las dos pantallas de la app, abajo, al alcance del pulgar. Sin «Ruta»: el domiciliario no mira la ruta, sigue el paso que le toca. */
 export function TabBar() {
   const pathname = usePathname();
   return (
