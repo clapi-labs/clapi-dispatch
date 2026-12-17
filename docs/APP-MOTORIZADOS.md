@@ -8,7 +8,7 @@ Dos pestañas abajo:
 
 | Pestaña | Qué trae |
 |---|---|
-| **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Debajo, **una sola cosa: el paso de ahora**. La acción a la izquierda («Recoger», «Entregar») y el código del pedido a la derecha en un cuadrito amarillo; el lugar; los botones de Waze y Google Maps; al entregar, el teléfono del cliente grande con «Copiar» y «Llamar» (el nombre debajo, si lo hay); el cobro y el domicilio como líneas del mensaje de WhatsApp, y las indicaciones de último. Abajo, los botones apilados del mismo tamaño, como en WhatsApp |
+| **Pedidos** | Arriba, su nombre con el interruptor «En turno» al lado y el estado del GPS (un cuadro verde «GPS» si manda ubicación; uno rojo «Sin señal · 12 min» que **titila** hasta que lo arregle, y al tocarlo dice cómo). Con dos o más pedidos, una línea con **la cola en orden, solo los códigos** («3 pedidos: A-42 (ahora) · A-43 · A-44»). Debajo, **una sola cosa: el paso de ahora**. La acción a la izquierda («Recoger», «Entregar») y el código del pedido a la derecha en un cuadrito amarillo; el lugar; los botones de Waze y Google Maps; al entregar, el teléfono del cliente grande con «Copiar» y «Llamar» (el nombre debajo, si lo hay); el cobro y el domicilio como líneas del mensaje de WhatsApp, y las indicaciones de último. Abajo, los botones apilados del mismo tamaño, como en WhatsApp |
 | **Finanzas** | Lo generado hoy, la semana y el mes (lo mismo que cuenta Finanzas en el portal), lo de hoy viaje por viaje, las barras de la semana, y la parte de la agencia con el estado del cuadre semanal |
 
 **No hay mapa de la ruta ni lista de lo que sigue**: el domiciliario no evalúa la ruta, hace el paso que le dicen, y cuando lo marca sale y entra el siguiente (con una animación corta). **El botón del paso se mantiene presionado** (0,4 s, se va llenando) en vez de tocarse, para que no se marque por error; soltar antes lo cancela. «Entregado» y «Lo dejé en portería» se mantienen presionados; «El cliente no contesta» y «Cancelar pedido» piden confirmar. Al completar un paso se ignoran los toques hasta que suelta el dedo: la pantalla cambia debajo y, sin eso, el toque de soltar caía en el botón del paso siguiente (al completar «Ya recogí» se abría «¿El cliente no contesta?»). Un pendiente de regreso solo se ve cuando la ruta lo pone de primero (el servidor no deja avanzar sin cerrarlo); la lista de pendientes y su pantalla no están todavía.
@@ -32,6 +32,11 @@ Recoger llevando el datáfono o quedando debiendo ya no tiene botón en la panta
 - **Ya recogido:** no se suelta. La app le dice «No puedes cancelar este pedido porque ya lo recogiste. Ya le avisamos a la central…», y su chat pasa a la central con el motivo («X quiere cancelar el A-13, pero ya lo recogió»), que dispara la alerta al celular de la central.
 
 El celular vibra y suena cuando aparece un pedido nuevo (mientras la app está abierta).
+
+## Turno, GPS y terminar
+
+- **Sin GPS no le llegan pedidos nuevos.** El engine solo usa motos con señal: en movimiento, sin reporte en 30 s ya es «sin señal»; quieta (esperando en un restaurante), hasta 30 min. Lo que ya lleva lo sigue haciendo. La app muestra cuánto lleva sin señal («Sin señal · 12 min») y, al tocar el cuadro, cómo arreglarlo y que si no puede le escriba a la central. Por WhatsApp le llega el aviso de GPS perdido y un recordatorio a los 15, 30 y 60 min (`noticeLostGps` en `notify.ts`; si el aviso sale tarde, un solo mensaje).
+- **Terminar el turno sin soltar lo que lleva.** El interruptor de la app o «desactivado» por WhatsApp: sin pedidos, queda desconectado de una vez; con pedidos, queda «terminando» (`couriers.shift_ending_at`, migración `0049`): el engine no le asigna más y, al cerrar lo último, `releaseCourier` lo deja desconectado solo. Mientras tanto el interruptor dice «Terminando · toca para seguir»; tocarlo o escribir «activo» lo devuelve al turno (`endShift` y `keepShift` en `trip-lifecycle.ts`). En pausa de la central no puede desactivarse.
 
 ## A tiempo o atrasado
 
@@ -111,7 +116,7 @@ Pruebas automáticas (con Postgres de pruebas, ver `docs/OPERACION.md`): `bot/co
 
 **Carga con servidores de verdad:** con el portal y el bot prendidos (`BOT_ACTIVE=false`), `npm run bot:app:carga -- --motos 100 --pedidos 4` arma domiciliarios «Carga N» en la base local, los hace entrar y seguir su ruta toque a toque todos a la vez (con toques fuera de turno y dobles toques a propósito), revisa en la base que cada quien hizo su ruta completa y en orden, imprime los tiempos y borra lo que creó. Con 100 domiciliarios y 400 pedidos (800 pasos y 662 toques fuera de turno negados, sin pausa entre toques, en `next dev` en un portátil) no se coló ninguno; los pasos tardaron p50 1,3 s y p95 3,4 s, y el refresco de «Pedidos» p50 0,45 s: es el peor caso, todos a la vez y sin pensar.
 
-**A mano:** con el compose local, crear un domiciliario en Flota, ponerle clave, abrir `/m` en el celular (o el navegador con vista móvil), asignarle un pedido desde Viajes y tocar los pasos mirando la tarjeta en el portal. Las pruebas sin base son `packages/shared/src/domain/courier-app.test.ts` y `apps/portal/src/lib/courier-session.test.ts`.
+**A mano:** con el compose local, crear un domiciliario en Flota, mandarle el enlace («Mandar enlace por WhatsApp»), abrirlo en el celular (o el navegador con vista móvil), asignarle un pedido desde Viajes y tocar los pasos mirando la tarjeta en el portal. Las pruebas sin base son `packages/shared/src/domain/courier-app.test.ts` y `apps/portal/src/lib/courier-session.test.ts`.
 
 ## Lo que no hace todavía
 

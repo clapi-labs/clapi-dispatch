@@ -262,7 +262,7 @@ export type AppDebt = {
 };
 
 export type AppHome = {
-  courier: { id: number; name: string; photo: string | null; status: "available" | "busy" | "paused" | "offline" };
+  courier: { id: number; name: string; photo: string | null; status: "available" | "busy" | "paused" | "offline"; /** Pidió desconectarse: termina lo que lleva y no recibe más. */ endingShift: boolean };
   gps: { updatedAt: string | null; moving: boolean | null };
   /** En el orden de su ruta: el primero es el de ahora. */
   trips: AppTrip[];
@@ -410,7 +410,7 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   const route = await knownCourierRoute(courierId);
   const [tripList, debts] = await Promise.all([courierAppTrips(courierId, route), courierAppDebts(courierId, route)]);
   return {
-    courier: { id: courier.id, name: courier.name, photo: courier.photo, status: courier.status },
+    courier: { id: courier.id, name: courier.name, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
     gps: { updatedAt: courier.locationUpdatedAt?.toISOString() ?? null, moving: courier.locationMoving },
     trips: tripList,
     steps: courierAppSteps(route),

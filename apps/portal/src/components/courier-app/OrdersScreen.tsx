@@ -42,6 +42,7 @@ export function OrdersScreen() {
   return (
     <div className="flex flex-1 flex-col">
       <Header />
+      <Queue />
       {offline && <p className="mx-4 rounded-lg bg-warn-soft px-3 py-2 text-sm font-medium text-warn">Sin conexión: lo que ves puede estar desactualizado.</p>}
       {turn ? (
         <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} moving={home.gps.moving} onDone={done} />
@@ -55,6 +56,24 @@ export function OrdersScreen() {
   );
 }
 
+/** «4 min», «1 h 5 min»: cuánto lleva sin señal. */
+function minutesSince(iso: string, now: number): string {
+  const m = Math.max(1, Math.floor((now - new Date(iso).getTime()) / 60_000));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+/** Cuántos pedidos tiene en cola y cuáles, en el orden de su ruta: solo los códigos, sin recoge ni entrega. */
+function Queue() {
+  const { home } = useCourierApp();
+  if (!home || home.trips.length < 2) return null;
+  const [now, ...next] = home.trips;
+  return (
+    <p className="border-b border-line bg-surface px-4 py-1.5 text-[13px] text-ink-2">
+      <span className="font-bold text-ink">{home.trips.length} pedidos</span>: {now.code} (ahora){next.length ? ` · ${next.map((t) => t.code).join(" · ")}` : ""}
+    </p>
+  );
+}
+
 function Header() {
   const { home, busy, run } = useCourierApp();
   const [error, setError] = useState<string | null>(null);
@@ -64,13 +83,15 @@ function Header() {
   if (!home) return null;
 
   const { courier, gps } = home;
-  const on = courier.status === "available" || courier.status === "busy";
+  const ending = courier.endingShift;
+  const on = (courier.status === "available" || courier.status === "busy") && !ending;
   const paused = courier.status === "paused";
   const state = signalState({ lat: gps.updatedAt ? 0 : null, lng: gps.updatedAt ? 0 : null, locationUpdatedAt: gps.updatedAt, locationMoving: gps.moving }, now);
   const live = state === "live" || state === "still";
 
   async function toggle() {
     setError(null);
+    // Terminando también se toca para arrepentirse: vuelve a «En turno».
     setError(await run({ action: on ? "shift_off" : "shift_on" }));
   }
 
@@ -84,13 +105,13 @@ function Header() {
             role="switch"
             onClick={toggle}
             disabled={busy || paused}
-            aria-checked={on}
+            aria-checked={on || ending}
             className="mt-0.5 flex items-center gap-2 text-[13px] font-semibold text-ink-2 disabled:opacity-70"
           >
-            <span className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${paused ? "bg-danger" : on ? "bg-ok" : "bg-ink-3/40"}`}>
-              <span className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-4" : ""}`} />
+            <span className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${paused ? "bg-danger" : ending ? "bg-warn" : on ? "bg-ok" : "bg-ink-3/40"}`}>
+              <span className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${on || ending ? "translate-x-4" : ""}`} />
             </span>
-            <span className={paused ? "text-danger" : on ? "text-ok" : ""}>{paused ? "En pausa (la central)" : on ? "En turno" : "Fuera de turno"}</span>
+            <span className={paused ? "text-danger" : ending ? "text-warn" : on ? "text-ok" : ""}>{paused ? "En pausa (la central)" : ending ? "Terminando · toca para seguir" : on ? "En turno" : "Fuera de turno"}</span>
           </button>
         </div>
         {live ? (
@@ -99,7 +120,7 @@ function Header() {
           </span>
         ) : (
           <button type="button" onClick={() => setGpsHelp(true)} className="animate-gps-blink flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-danger px-3 text-[13px] font-bold text-white" role="alert">
-            <MapPinOff size={16} aria-hidden /> Sin señal
+            <MapPinOff size={16} aria-hidden /> Sin señal{gps.updatedAt ? ` · ${minutesSince(gps.updatedAt, now)}` : ""}
           </button>
         )}
       </div>
@@ -110,7 +131,7 @@ function Header() {
       )}
       {gpsHelp && (
         <ConfirmSheet
-          text={`${gps.updatedAt ? `Tu celular no manda la ubicación desde las ${clock(gps.updatedAt)}.` : "Tu celular todavía no manda la ubicación."} Abre Traccar Client y revisa que esté prendido y con el GPS activo.`}
+          text={`${gps.updatedAt ? `Tu celular no manda la ubicación desde las ${clock(gps.updatedAt)}.` : "Tu celular todavía no manda la ubicación."} Mientras no llegue, no te asignamos pedidos nuevos. Abre Traccar Client y revisa que esté prendido y con el GPS activo. Si no se arregla, escríbele a la central.`}
           confirmLabel="Entendido"
           busy={false}
           onConfirm={() => setGpsHelp(false)}

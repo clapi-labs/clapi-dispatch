@@ -61,6 +61,7 @@ La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Falta:
 - **Alertas push a su celular** (hoy solo vibra y suena con la app abierta; el aviso con la app cerrada es la línea de WhatsApp).
 - **Pendientes del turno** (la cuarta pestaña del diseño: devolver el datáfono a la central, entregar el efectivo): la central no tiene dónde crearlos todavía.
 - **GPS desde la app**, para no depender de Traccar Client (en segundo plano un navegador no reporta bien).
+- **Ver en Flota quién está «terminando»** el turno (`couriers.shift_ending_at`): hoy la central lo ve como ocupado hasta que cierra lo último.
 - **Medir el tiempo del paso** en la calle: la app espera la respuesta del bot antes de refrescar (hasta 15 s).
 
 ## 4. Después de salir

@@ -344,6 +344,13 @@
       "when": 1797516708378,
       "tag": "0048_enlace_de_acceso_app",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797526925751,
+      "tag": "0049_terminar_turno",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, max, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
 
 import {
   assignTripTo,
@@ -128,7 +128,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     db
       .select()
       .from(schema.couriers)
-      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]))),
+      // Quien pidió desconectarse (`shift_ending_at`) termina lo que lleva y no recibe más.
+      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]), isNull(schema.couriers.shiftEndingAt))),
     db
       .selectDistinct({ courierId: schema.assignments.courierId })
       .from(schema.assignments)

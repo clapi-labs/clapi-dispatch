@@ -698,6 +698,30 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id], "31 min sin ningún reporte sí");
     });
 
+    it("si sigue sin arreglarlo, se le recuerda a los 15, 30 y 60 minutos, con cuánto lleva", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(7));
+      await notify.noticeLostGps(AFTERNOON);
+      outbox.length = 0;
+      await lastReport(w.courier.id, before(16));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.match(toCourier(w)[0].text, /llevas más de 15 min sin ubicación/);
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [], "una sola vez por tramo");
+      await lastReport(w.courier.id, before(31));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.match(toCourier(w).at(-1)!.text, /más de 30 min/);
+      await lastReport(w.courier.id, before(61));
+      await notify.noticeLostGps(AFTERNOON);
+      assert.match(toCourier(w).at(-1)!.text, /más de 1 h/);
+    });
+
+    it("quien se entera por primera vez a los 40 minutos recibe un solo mensaje, no tres", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(40));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.equal(toCourier(w).length, 1);
+    });
+
     it("antes de 5 minutos, desconectada o con todo cerrado, no escribe", async () => {
       const w = await world();
       await lastReport(w.courier.id, before(4));

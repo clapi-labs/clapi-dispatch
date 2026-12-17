@@ -5,7 +5,9 @@ import {
   declareReturnDebt,
   deliverTrip,
   db,
+  endShift,
   getReturnDebt,
+  keepShift,
   openReturnDebts,
   noteTrips,
   openTripCondition,
@@ -31,6 +33,7 @@ export type Courier = typeof schema.couriers.$inferSelect;
 const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
 
 /** Al desconectarse: que apague el GPS, y cómo volver. */
+const ENDING_TEXT = "Listo 👍 No te vamos a asignar más pedidos. Termina lo que llevas y quedas desconectado solo. Si te arrepientes, escribe *activo*.";
 const DISCONNECTED_TEXT = "Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.";
 
 /** Quiere conectarse pero su celular no está mandando la ubicación. */
@@ -341,20 +344,16 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       return;
     }
     if (courier.status === "paused") return;
-    const [disconnected] = !trips.length
-      ? await db
-          .update(schema.couriers)
-          .set({ status: "offline" })
-          .where(and(eq(schema.couriers.id, courier.id), eq(schema.couriers.status, courier.status)))
-          .returning({ id: schema.couriers.id })
-      : [];
-    await say(
-      conversation.id,
-      message.phone,
-      disconnected
-        ? DISCONNECTED_TEXT
-        : "Termina primero lo que llevas y vuelve a escribir desactivado.",
-    );
+    // Sin pedidos se desconecta en el acto; con pedidos, termina lo que lleva y no recibe más.
+    const result = await endShift(courier.id);
+    await say(conversation.id, message.phone, result === "offline" ? DISCONNECTED_TEXT : ENDING_TEXT);
+    return;
+  }
+
+  // «Activo» mientras termina lo que lleva: se arrepintió, vuelve a recibir pedidos.
+  if (message.kind === "text" && courier.shiftEndingAt && isConnectWord(message.text)) {
+    await keepShift(courier.id);
+    await say(conversation.id, message.phone, "Listo, sigues en turno y vuelves a recibir pedidos 🛵");
     return;
   }
 

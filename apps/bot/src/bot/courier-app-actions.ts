@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
-import { db, declareReturnDebt, declineTrip, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
+import { db, declareReturnDebt, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
 import { canDo, debtFree, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
 
 import { isMine, mark, markDelivered, markNoAnswer, markPicked, markReturned } from "@/bot/courier";
@@ -130,25 +130,20 @@ function outOfTurn(route: Awaited<ReturnType<typeof knownCourierRoute>>): Courie
 
 /** Conectarse y terminar el turno, con las mismas reglas que escribir «activo» y «desactivado». */
 async function changeShift(courier: typeof schema.couriers.$inferSelect, on: boolean): Promise<CourierAppResult> {
-  const isOpen = (await db
-    .select({ tripId: schema.assignments.tripId })
-    .from(schema.assignments)
-    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
-    .where(and(eq(schema.assignments.courierId, courier.id), openTripCondition()))
-    .limit(1)).length > 0;
-
   if (!on) {
     if (courier.status === "offline") return { ok: true };
     // En pausa (emergencia) la pone y la quita la central.
     if (courier.status === "paused") return { ok: false, reason: "blocked", message: "La central tiene tu turno en pausa: comunícate con ella." };
-    if (isOpen) return { ok: false, reason: "blocked", message: "Termina primero lo que llevas y vuelve a intentarlo." };
-    await db
-      .update(schema.couriers)
-      .set({ status: "offline" })
-      .where(and(eq(schema.couriers.id, courier.id), eq(schema.couriers.status, courier.status)));
+    // Con pedidos, termina lo que lleva y no recibe más; sin pedidos, se desconecta ya.
+    await endShift(courier.id);
     return { ok: true };
   }
 
+  // Estaba terminando y se arrepintió: sigue en turno.
+  if (courier.shiftEndingAt) {
+    await keepShift(courier.id);
+    return { ok: true };
+  }
   if (courier.status !== "offline") return { ok: true };
   if (!courier.simulated && needsOnboarding(courier, await getCourierOnboardingState(courier.id))) return { ok: false, reason: "blocked", message: ONBOARDING };
   if (!courier.isAdmin && (await owesDues(courier.id))) return { ok: false, reason: "blocked", message: DUES_BLOCKED };

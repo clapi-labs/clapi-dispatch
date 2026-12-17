@@ -684,13 +684,39 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         assert.equal(classified.length, 1);
       });
 
-      it("con un pedido activo se bloquea y se le dice que termine primero", async () => {
+      it("con un pedido activo no se desconecta de golpe: termina lo que lleva y no recibe más", async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await write(w, "desactivado");
-        assert.equal((await getCourier(w.courier.id)).status, "busy", "no se desconecta");
-        assert.equal(plain(toCourier(w)[0].text), "Termina primero lo que llevas y vuelve a escribir desactivado.");
+        const row = await getCourier(w.courier.id);
+        assert.equal(row.status, "busy", "sigue con lo que lleva");
+        assert.ok(row.shiftEndingAt, "queda marcada como terminando");
+        assert.match(plain(toCourier(w)[0].text), /No te vamos a asignar más pedidos\. Termina lo que llevas y quedas desconectado solo/);
         assert.equal((await getTrip(trip.id)).status, "en_route");
+      });
+
+      it("al entregar lo último queda desconectada sola", async () => {
+        const w = await world();
+        const { trip } = await ticketed(w);
+        await write(w, "desactivado");
+        await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
+        await courier.markDelivered(trip.id, "customer", { id: w.courier.id, phone: w.courier.phone });
+        const row = await getCourier(w.courier.id);
+        assert.equal(row.status, "offline");
+        assert.equal(row.shiftEndingAt, null);
+      });
+
+      it("si se arrepiente antes de terminar, «activo» la deja recibiendo pedidos otra vez", async () => {
+        const w = await world();
+        const { trip } = await ticketed(w);
+        await write(w, "desactivado");
+        outbox.length = 0;
+        await write(w, "activo");
+        assert.equal((await getCourier(w.courier.id)).shiftEndingAt, null);
+        assert.match(plain(toCourier(w)[0].text), /sigues en turno/);
+        await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
+        await courier.markDelivered(trip.id, "customer", { id: w.courier.id, phone: w.courier.phone });
+        assert.equal((await getCourier(w.courier.id)).status, "available");
       });
 
       it("con el pedido ya entregado sí puede desconectarse", async () => {

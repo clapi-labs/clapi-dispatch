@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { courierAppHome, db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, engineCalls, getAssignment, getConversation, getCourier, getTrip, installMocks, liveCourier, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
@@ -213,17 +213,27 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
   });
 
   describe("el turno", () => {
-    it("no termina el turno con un pedido abierto, y sí sin pedidos", async () => {
+    it("con un pedido abierto, el interruptor deja terminar lo que lleva; sin pedidos se desconecta ya", async () => {
       const w = await appWorld();
       const { trip } = await knownTrip(w);
-      const blocked = await actions.performCourierAppAction(w.courier.id, { action: "shift_off" });
-      assert.equal(!blocked.ok && blocked.reason, "blocked");
-      assert.notEqual((await getCourier(w.courier.id)).status, "offline");
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_off" }), { ok: true });
+      const ending = await getCourier(w.courier.id);
+      assert.notEqual(ending.status, "offline");
+      assert.ok(ending.shiftEndingAt);
+      const home = await courierAppHome(w.courier.id);
+      assert.equal(home?.courier.endingShift, true);
 
       await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
       await actions.performCourierAppAction(w.courier.id, { action: "delivered", tripId: trip.id });
-      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_off" }), { ok: true });
-      assert.equal((await getCourier(w.courier.id)).status, "offline");
+      assert.equal((await getCourier(w.courier.id)).status, "offline", "al entregar lo último queda desconectado");
+    });
+
+    it("terminando, tocar el interruptor otra vez la deja seguir en turno", async () => {
+      const w = await appWorld();
+      await knownTrip(w);
+      await actions.performCourierAppAction(w.courier.id, { action: "shift_off" });
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_on" }), { ok: true });
+      assert.equal((await getCourier(w.courier.id)).shiftEndingAt, null);
     });
 
     it("no se conecta sin ubicación reciente; con ella, sí", async () => {

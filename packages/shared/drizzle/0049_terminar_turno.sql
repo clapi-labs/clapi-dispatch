@@ -1,0 +1,1 @@
+ALTER TABLE "couriers" ADD COLUMN "shift_ending_at" timestamp with time zone;

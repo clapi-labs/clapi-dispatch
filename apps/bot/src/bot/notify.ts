@@ -658,7 +658,27 @@ export async function noticeLostGps(now = new Date()): Promise<number[]> {
     await say((await conversationOf(c.phone)).id, c.phone, lostGpsText(c.name, caliClock(c.lastReport), c.codes.length > 0));
     told.push(c.id);
   }
+  // Y si sigue sin arreglarlo, se le recuerda a los 15, 30 y 60 minutos, diciéndole cuánto lleva.
+  // Al que se le acaba de escribir por primera vez no se le repite en el mismo tick.
+  for (const minutes of GPS_LOST_REMINDER_MIN) {
+    const due = lost.filter((c) => now.getTime() - c.lastReport.getTime() >= minutes * 60_000);
+    const reminded = await newlyIn(`courier_gps_lost_${minutes}`, due.map((c) => c.id));
+    for (const c of due) {
+      if (!reminded.has(c.id) || entered.has(c.id)) continue;
+      await say((await conversationOf(c.phone)).id, c.phone, lostGpsReminderText(c.name, minutes));
+      told.push(c.id);
+    }
+  }
   return told;
+}
+
+/** A los cuántos minutos sin GPS se le vuelve a recordar. */
+export const GPS_LOST_REMINDER_MIN = [15, 30, 60];
+
+export function lostGpsReminderText(name: string, minutes: number) {
+  const first = name.trim().split(/\s+/)[0];
+  const lapse = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+  return `📍 ${first}, llevas más de ${lapse} sin ubicación: mientras tanto no te llegan pedidos nuevos. Abre Traccar Client y revisa que esté en *Start*. Si no lo puedes arreglar, escríbele a la central.`;
 }
 
 /** Lo que se le dice a la moto que perdió el GPS: qué pasa, qué hacer y por qué importa. */

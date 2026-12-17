@@ -468,6 +468,9 @@ export const couriers = pgTable("couriers", {
   /** Foto pequeña, como data URL. */
   photo: text("photo"),
   status: text("status").notNull().$type<CourierStatus>().default("offline"),
+  /** Pidió desconectarse llevando pedidos: no recibe más, termina lo que lleva y al
+   *  quedar libre pasa a `offline` (`releaseCourier`). Nulo si no. */
+  shiftEndingAt: timestamp("shift_ending_at", { withTimezone: true }),
 
   /** Última posición conocida. Columnas simples, no PostGIS/Redis geo: a la
    *  escala de un MVP (decenas de motos) un `real` por eje y un filtro
