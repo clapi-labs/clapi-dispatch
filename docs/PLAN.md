@@ -93,6 +93,18 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Registrar los reportes de GPS descartados (identificador desconocido, precisión de más de 100 m) y mostrarlos en el portal: hoy `/api/gps` no deja rastro.
 - Margen de unos 300 m en el borde de un rango de la tabla de tarifas.
 
+**Con la app del domiciliario** (desde el 17/12 los domiciliarios usan la app; todo esto se hace en sintonía con ella, no antes. Contexto y cómo leer los datos: [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md))
+- Correr `docs/sql/tiempos-prometido-vs-real.sql` con el 16/12 en producción y anotar los números en el documento: separa si la diferencia es de la ruta, del aviso perdido o del cálculo.
+- Guardar con la app el orden de paradas que se le dio a cada moto y la hora real de cada parada, para medir si siguió la ruta (hoy no se puede saber).
+- Prometer con hora, desde que la comida está lista, y decir la espera real antes de confirmar cuando la demanda es alta o muy alta: «llega a las 12:25, 15 min después de que esté lista; no confirmes si no estás de acuerdo».
+- Margen para el domiciliario dentro de la promesa, calibrado con datos; tiempo por parada por tipo (recoger / entregar) con lo que mida la app.
+- Si el domiciliario se demora, recalcular las paradas que siguen, avisar al restaurante que espera y reasignar si no llega a tiempo.
+- Que el bot no contradiga la promesa después de confirmar: «¿cómo va?» parte de la hora prometida (hoy calcula otra en línea recta), y el aviso de quién va confirma la hora o dice la nueva (hoy solo dice el nombre).
+- Decidir si se le dice al restaurante cuándo llega donde el cliente (hoy solo se promete la recogida).
+- En demanda normal y alta, que mande llegar a tiempo y no la equidad (hoy pesa 0,35 en normal y 0,10 en alta).
+- Revisar con los datos de la app: velocidad, `T_PARADA_MIN`, margen de despacho, cupo, tope en la maleta, escala de la promesa y umbrales de demanda (la tabla está en el documento).
+- «Muy alta» no se ha visto en la calle: ver qué hace cuando se active.
+
 **Portal**
 - Registro de quién hizo cada acción manual (asignar, pasar a otra moto, cancelar, marcar entrega).
 - Aviso si la central escribe un precio raro al responder una consulta (por ejemplo $200).
