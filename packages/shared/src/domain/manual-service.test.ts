@@ -135,6 +135,22 @@ Pago: Transferencia
     assert.equal(parseOrderText("paga en efectivo").payment, "efectivo");
   });
 
+  it("la vía pegada al número: «CR12», «Cl5»", () => {
+    assert.equal(parseOrderText("CR12 # 34-56 · Apartamento 101 Torre A").address, "CR12 # 34-56 · Apartamento 101 Torre A");
+    assert.equal(parseOrderText("Cl5 # 40-12").address, "Cl5 # 40-12");
+  });
+
+  it("el tiempo: «en 10», «En 15 minutos está listo», «ya está»", () => {
+    assert.equal(parseOrderText("Carrera 8 9-10 torre A apto 101\nAna 3001234567\nen 10").readyInMinutes, 10);
+    assert.equal(parseOrderText("En 15 minutos está listo").readyInMinutes, 15);
+    assert.equal(parseOrderText("20 min").readyInMinutes, 20);
+    assert.equal(parseOrderText("Ya está listo").readyInMinutes, 0);
+    assert.equal(parseOrderText("Ya esta").readyInMinutes, 0);
+    // Los números de la dirección no son minutos.
+    assert.equal(parseOrderText("Calle 10 # 5-20").readyInMinutes, undefined);
+    assert.equal(parseOrderText("Cra 12 34 56 apto 101").readyInMinutes, undefined);
+  });
+
   it("no inventa lo que no hay", () => {
     assert.deepEqual(parseOrderText("hola buenas tardes"), {});
     assert.deepEqual(parseOrderText(""), {});

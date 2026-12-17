@@ -101,12 +101,32 @@ export function parseManualService(body: unknown): { ok: true; value: ManualServ
 // ---------------------------------------------------------------------------
 
 /** Lo que se pudo leer de un mensaje; solo vienen los campos que se encontraron. */
-export type ParsedOrderText = Partial<{ address: string; detail: string; phone: string; name: string; payment: PaymentMethod }>;
+export type ParsedOrderText = Partial<{ address: string; detail: string; phone: string; name: string; payment: PaymentMethod; readyInMinutes: number }>;
 
 /** `Etiqueta: valor`, con o sin asteriscos de WhatsApp (`*Cliente:* Ana`). */
 const LABELED = /^[\s*_>•-]*([\p{L} ]{2,24}?)\s*[*_]*\s*[:=]\s*[*_]*\s*(.+?)\s*$/u;
 
-const STREET_WORD = /\b(?:carrera|cra|kr|cr|calle|cll|cl|avenida|av|diagonal|diag|dg|transversal|trans|tv|circular|autopista)\b\.?\s*#?\s*\d/iu;
+// Sin \b al final: «CR12 # 34-56» y «Cl5» también son vías.
+const STREET_WORD = /\b(?:carrera|cra|kra|kr|cr|calle|cll|cl|avenida|av|diagonal|diag|dg|transversal|trans|tv|circular|autopista)\.?\s*#?\s*\d/iu;
+
+/** «Ya está», «listo ya», «ya sale»: la comida ya está lista. */
+const READY_NOW = /^\s*(?:ya\s+est[aá](?:\s+list[oa]s?)?|list[oa]s?\s+ya|ya\s+(?:sale|sali[oó]|list[oa]s?)|ya)\s*[.!👍🙏]*\s*$/iu;
+/** «en 10», «En 15 minutos está listo», «20 min», «listo en 5». */
+const READY_IN = /(?:^|[\s,(])(?:en|dentro\s+de)\s+(\d{1,3})\s*(?:min(?:utos?)?|m)?(?![\d#-])|(?:^|[\s,(])(\d{1,3})\s*min(?:utos?)?\b/iu;
+
+/** Los minutos que dice el mensaje para que esté lista, o nada. Solo de 0 a 120. */
+function readyIn(lines: string[]): number | undefined {
+  let found: number | undefined;
+  for (const line of lines) {
+    if (READY_NOW.test(line)) found = 0;
+    else if (!STREET_WORD.test(line) || /min/i.test(line)) {
+      const m = READY_IN.exec(line);
+      const n = m ? Number(m[1] ?? m[2]) : NaN;
+      if (Number.isFinite(n) && n <= 120) found = n;
+    }
+  }
+  return found;
+}
 const MOBILE = /(?<!\d)(?:\+?57[\s.-]?)?(3\d{2})[\s.-]?(\d{3})[\s.-]?(\d{2})[\s.-]?(\d{2})(?!\d)/u;
 
 function paymentIn(value: string): PaymentMethod | null {
@@ -163,6 +183,9 @@ export function parseOrderText(message: string): ParsedOrderText {
       break;
     }
   }
+
+  const ready = readyIn(lines);
+  if (ready !== undefined) found.readyInMinutes = ready;
 
   const payment = found.payment ?? paymentIn(message);
   if (payment) found.payment = payment;
