@@ -236,7 +236,7 @@ function OrderStep({ trip }: { trip: AppTrip }) {
                 type="button"
                 disabled={busy}
                 onClick={() => (action.confirm ? setPending(action) : void perform(action))}
-                className="ease-ui h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2 text-[13px] font-semibold leading-tight text-ink-2 active:bg-sunken disabled:opacity-60"
+                className="ease-ui min-h-12 min-w-0 flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-[13px] font-semibold leading-tight text-ink-2 active:bg-sunken disabled:opacity-60"
               >
                 {action.label}
               </button>
