@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { createCourierAppLink, db, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, bot, botCalls, browser, createCourier, forgetSessions, installMocks, params, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
@@ -22,6 +22,8 @@ let home: typeof import("./home/route");
 let action: typeof import("./action/route");
 let finance: typeof import("./finanzas/route");
 let access: typeof import("../couriers/[id]/app/route");
+let enter: typeof import("./entrar/route");
+let askLink: typeof import("./enlace/route");
 
 before(async () => {
   if (integrationSkip) return;
@@ -32,6 +34,8 @@ before(async () => {
   action = await import("./action/route");
   finance = await import("./finanzas/route");
   access = await import("../couriers/[id]/app/route");
+  enter = await import("./entrar/route");
+  askLink = await import("./enlace/route");
 });
 
 beforeEach(async () => {
@@ -247,12 +251,11 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
   });
 
   describe("el acceso, desde Flota (PUT/DELETE /api/couriers/:id/app)", () => {
-    it("crear el acceso pide la clave; cambiarla cierra sus sesiones; quitarlo también", async () => {
+    it("una clave de antes se valida y al cambiarla cierra sus sesiones; quitar el acceso también", async () => {
       const courier = await createCourier({ phone: "573001112233" });
       const where = params({ id: courier.id });
       const put = (body: unknown) => access.PUT(request("PUT", `/api/couriers/${courier.id}/app`, { body }), where);
 
-      assert.equal((await put({ replacesWhatsapp: false })).status, 400);
       assert.equal((await put({ password: "123" })).status, 400);
       const created = await put({ password: PASSWORD });
       assert.equal(created.status, 200);
@@ -282,6 +285,118 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       const sim = await createCourier({ simulated: true });
       const res = await access.GET(request("GET", `/api/couriers/${sim.id}/app`), params({ id: sim.id }));
       assert.equal(res.status, 404);
+    });
+  });
+  describe("el enlace de WhatsApp (POST /api/m/entrar)", () => {
+    const open = (token: string, body: Record<string, unknown> = {}) => enter.POST(request("POST", "/api/m/entrar", { body: { token, ...body } }));
+    const cookieOf = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${COURIER_COOKIE}=`));
+
+    it("entra una vez con el enlace, queda la sesión por un año y no hace falta clave", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const token = await createCourierAppLink(courier.id);
+      const res = await open(token);
+      assert.equal(res.status, 200);
+      const cookie = cookieOf(res);
+      assert.ok(cookie, "guarda la cookie");
+      assert.match(cookie!, /HttpOnly/i);
+      assert.ok(Number(/Max-Age=(\d+)/i.exec(cookie!)![1]) >= 364 * 24 * 3600, "dura un año");
+      browser.courierCookie = cookie!.split(";")[0].slice(COURIER_COOKIE.length + 1);
+      assert.equal((await home.GET()).status, 200);
+      const [session] = await db.select().from(schema.courierAppSessions);
+      assert.equal(session.courierId, courier.id);
+      assert.ok(session.expiresAt.getTime() - Date.now() > 364 * 24 * 3600 * 1000);
+    });
+
+    it("el enlace sirve una sola vez: el segundo toque, o el de otro celular, no entra", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const token = await createCourierAppLink(courier.id);
+      const [a, b] = await Promise.all([open(token), open(token)]);
+      assert.deepEqual([a.status, b.status].sort(), [200, 401]);
+      assert.equal((await db.select().from(schema.courierAppSessions)).length, 1);
+    });
+
+    it("uno vencido, uno inventado y uno de un domiciliario quitado de la flota no entran", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const old = await createCourierAppLink(courier.id, new Date(Date.now() - 3 * 24 * 3600 * 1000));
+      assert.equal((await open(old)).status, 401);
+      assert.equal((await open("x".repeat(32))).status, 401);
+      assert.equal((await open("")).status, 401);
+      const gone = await createCourier({ phone: "573009998877", active: false });
+      assert.equal((await open(await createCourierAppLink(gone.id))).status, 401);
+      assert.equal((await db.select().from(schema.courierAppSessions)).length, 0);
+    });
+
+    it("uno nuevo anula el anterior sin usar", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const first = await createCourierAppLink(courier.id);
+      const second = await createCourierAppLink(courier.id);
+      assert.equal((await open(first)).status, 401);
+      assert.equal((await open(second)).status, 200);
+    });
+
+    it("crea la cuenta sin clave y la clave no entra por /api/m/login", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      await createCourierAppLink(courier.id);
+      const [account] = await db.select().from(schema.courierAppAccounts);
+      assert.equal(account.passwordHash, null);
+      assert.equal(account.replacesWhatsapp, true);
+      assert.equal((await signIn("3001112233", "cualquiera-123")).status, 401);
+    });
+
+    it("la sesión se renueva sola cuando le queda menos de 300 días", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const res = await open(await createCourierAppLink(courier.id));
+      browser.courierCookie = cookieOf(res)!.split(";")[0].slice(COURIER_COOKIE.length + 1);
+      const fresh = await home.GET();
+      assert.equal(fresh.headers.getSetCookie().length, 0, "recién abierta no se renueva");
+      await db.update(schema.courierAppSessions).set({ expiresAt: new Date(Date.now() + 100 * 24 * 3600 * 1000) });
+      // La cookie firmada también lleva el vencimiento: se emite una de 100 días como la de la base.
+      const { createCourierToken } = await import("@/lib/courier-session");
+      const [row] = await db.select().from(schema.courierAppSessions);
+      browser.courierCookie = createCourierToken(courier.id, row.id, Math.floor(Date.now() / 1000) + 100 * 24 * 3600);
+      (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
+      const renewed = await home.GET();
+      assert.equal(renewed.status, 200);
+      const set = renewed.headers.getSetCookie().find((c) => c.startsWith(`${COURIER_COOKIE}=`));
+      assert.ok(set, "manda una cookie nueva");
+      const [after] = await db.select().from(schema.courierAppSessions);
+      assert.ok(after.expiresAt.getTime() - Date.now() > 364 * 24 * 3600 * 1000);
+    });
+  });
+
+  describe("pedir el enlace con el número (POST /api/m/enlace)", () => {
+    const ask = (phone: string) => askLink.POST(request("POST", "/api/m/enlace", { body: { phone }, headers: { "x-forwarded-for": freshIp() } }));
+
+    it("a un número de la flota le pide al bot que mande el enlace, en cualquier formato", async () => {
+      const courier = await createCourier({ phone: "573001112233" });
+      const res = await ask("300 111 2233");
+      assert.equal(res.status, 200);
+      assert.deepEqual(bot.calls.map((c) => [c.path, c.body]), [["/api/internal/app-link", { courierId: courier.id }]]);
+    });
+
+    it("responde lo mismo si el número no está, y no le pide nada al bot", async () => {
+      await createCourier({ phone: "573001112233" });
+      const known = await (await ask("3001112233")).json();
+      bot.calls.length = 0;
+      const unknown = await ask("3170000000");
+      assert.equal(unknown.status, 200);
+      assert.deepEqual(await unknown.json(), known);
+      assert.equal(bot.calls.length, 0);
+    });
+
+    it("una moto simulada o quitada de la flota no recibe nada", async () => {
+      await createCourier({ phone: "573005550001", simulated: true });
+      await createCourier({ phone: "573005550002", active: false });
+      await ask("3005550001");
+      await ask("3005550002");
+      assert.equal(bot.calls.length, 0);
+    });
+
+    it("el mismo número no puede pedirlo más de cinco veces en 15 minutos", async () => {
+      await createCourier({ phone: "573007776655" });
+      for (let i = 0; i < 5; i++) assert.equal((await ask("3007776655")).status, 200);
+      assert.equal((await ask("3007776655")).status, 429);
+      assert.equal(bot.calls.length, 5);
     });
   });
 });

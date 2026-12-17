@@ -38,6 +38,7 @@ type Stop = { tipo: "R" | "C" | "W" | "V"; pedido: number };
 async function appWorld() {
   const w = await world();
   await setCourierAppAccess({ courierId: w.courier.id, password: "clave-de-prueba" });
+  await db.insert(schema.courierAppSessions).values({ courierId: w.courier.id, expiresAt: new Date(Date.now() + 86_400_000) });
   return w;
 }
 
@@ -362,6 +363,7 @@ describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integra
       const shared = await world({ restaurantName: "Burger Compartido" });
       const couriers = await Promise.all(Array.from({ length: 10 }, () => createCourier({ status: "available" })));
       await Promise.all(couriers.map((c) => setCourierAppAccess({ courierId: c.id, password: "clave-de-prueba" })));
+      await db.insert(schema.courierAppSessions).values(couriers.map((c) => ({ courierId: c.id, expiresAt: new Date(Date.now() + 86_400_000) })));
       const trips: { courierId: number; id: number; code: string }[] = [];
       for (const [i, c] of couriers.entries()) {
         const made = await assignedTrip(shared, { code: `B-${i + 1}` }, { courier: c });

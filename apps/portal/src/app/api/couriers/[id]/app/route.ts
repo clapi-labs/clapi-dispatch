@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 
 import { courierAppAccount, db, MIN_APP_PASSWORD_LENGTH, removeCourierAppAccess, schema, setCourierAppAccess } from "@dispatch/shared/db";
 
+import { callBot } from "@/lib/bot";
 import { closeCourierSessions, courierSessionCount } from "@/lib/courier-auth";
 import { readJsonObject } from "@/lib/json";
 
@@ -33,9 +34,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 /**
- * Fija o cambia la clave (`password`) y elige si la app reemplaza a WhatsApp
- * (`replacesWhatsapp`). Cambiar la clave cierra sus sesiones abiertas: tiene que
- * entrar otra vez con la nueva. Sin cuenta, la clave es obligatoria.
+ * Crea el acceso (sin clave: entra con el enlace de WhatsApp) y elige si la app
+ * reemplaza a WhatsApp (`replacesWhatsapp`). `password` solo existe para las
+ * cuentas de antes del enlace; cambiarla cierra sus sesiones.
  */
 export async function PUT(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const id = await courierId(params);
@@ -47,9 +48,28 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   if (password !== undefined && (password.length < MIN_APP_PASSWORD_LENGTH || password.length > 100)) {
     return Response.json({ error: `La clave debe tener al menos ${MIN_APP_PASSWORD_LENGTH} caracteres.` }, { status: 400 });
   }
-  const saved = await setCourierAppAccess({ courierId: id, password, replacesWhatsapp });
-  if (!saved) return Response.json({ error: "Falta la clave para crear el acceso." }, { status: 400 });
+  await setCourierAppAccess({ courierId: id, password, replacesWhatsapp });
   if (password !== undefined) await closeCourierSessions(id);
+  return Response.json(await status(id));
+}
+
+/**
+ * Le manda por WhatsApp el enlace para entrar a su app (crea el acceso si no lo
+ * tenía). Si WhatsApp no lo deja salir (no ha escrito en las últimas 24 horas),
+ * lo dice: que escriba «app» al número del bot y el enlace le llega en ese
+ * momento.
+ */
+export async function POST(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const id = await courierId(params);
+  if (id === null) return Response.json({ error: "No existe" }, { status: 404 });
+  const sent = await callBot("/api/internal/app-link", { courierId: id });
+  if (!sent.ok) {
+    const reason =
+      sent.reason === "no_portal"
+        ? "Falta configurar el dominio del portal en el bot (PORTAL_HOST)."
+        : "No se pudo mandar el enlace por WhatsApp. Si no ha escrito en las últimas 24 horas, pídele que escriba «app» al WhatsApp de Clapi.";
+    return Response.json({ error: reason, ...(await status(id)) }, { status: 502 });
+  }
   return Response.json(await status(id));
 }
 

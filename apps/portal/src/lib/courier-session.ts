@@ -11,8 +11,16 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const COURIER_COOKIE = "courier_session";
 
-/** El domiciliario usa el celular de trabajo: la sesión dura 30 días, instalada o no. */
-export const COURIER_SESSION_SECONDS = 30 * 24 * 60 * 60;
+/**
+ * El domiciliario usa el celular de trabajo y entra una sola vez, con el enlace
+ * que le llega por WhatsApp: la sesión dura un año y se renueva mientras la use
+ * (`renewCourierSession`), así que en la práctica no se vuelve a salir. Un año
+ * es lo más que un navegador deja vivir a una cookie.
+ */
+export const COURIER_SESSION_SECONDS = 365 * 24 * 60 * 60;
+
+/** Cuando le queda menos que esto, se renueva por otro año. */
+export const COURIER_RENEW_BELOW_SECONDS = 300 * 24 * 60 * 60;
 
 type Payload = { c: number; s: number; exp: number };
 

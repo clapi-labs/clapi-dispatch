@@ -13,7 +13,7 @@ export default async function CourierTabsLayout({ children }: { children: React.
   if ((await currentCourier()) === null) redirect("/m/login");
   return (
     <CourierProvider>
-      <div className="mx-auto flex h-dvh max-w-md flex-col">
+      <div className="mx-auto flex h-full max-w-md flex-col">
         <main className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</main>
         <TabBar />
       </div>

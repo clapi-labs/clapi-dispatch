@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { deviceLabel } from "@dispatch/shared";
 import { db, schema } from "@dispatch/shared/db";
 
-import { COURIER_COOKIE, COURIER_SESSION_SECONDS, createCourierToken, verifyCourierToken, type CourierSessionToken } from "@/lib/courier-session";
+import { COURIER_COOKIE, COURIER_RENEW_BELOW_SECONDS, COURIER_SESSION_SECONDS, createCourierToken, verifyCourierToken, type CourierSessionToken } from "@/lib/courier-session";
 
 /**
  * Las sesiones de la app del domiciliario en la base (`courier_app_sessions`).
@@ -72,6 +72,19 @@ export async function openCourierSession(courierId: number, installed: boolean, 
     .returning({ id: schema.courierAppSessions.id });
   await db.update(schema.courierAppAccounts).set({ lastLoginAt: new Date() }).where(eq(schema.courierAppAccounts.courierId, courierId));
   return { token: createCourierToken(courierId, row.id, expiresAt), maxAge };
+}
+
+/**
+ * Una sesión que ya lleva más de dos meses y medio se renueva por otro año:
+ * devuelve la cookie nueva para que quien la usa la guarde, o null si todavía
+ * no hace falta. Lo llama el sondeo de «Pedidos», que corre mientras la usa.
+ */
+export async function renewCourierSession(session: CourierSessionToken): Promise<IssuedCourierSession | null> {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (session.expiresAt - nowSeconds > COURIER_RENEW_BELOW_SECONDS) return null;
+  const expiresAt = nowSeconds + COURIER_SESSION_SECONDS;
+  await db.update(schema.courierAppSessions).set({ expiresAt: new Date(expiresAt * 1000) }).where(eq(schema.courierAppSessions.id, session.sessionId));
+  return { token: createCourierToken(session.courierId, session.sessionId, expiresAt), maxAge: COURIER_SESSION_SECONDS };
 }
 
 export async function closeCourierSession(sessionId: number) {

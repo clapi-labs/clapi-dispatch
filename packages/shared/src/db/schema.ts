@@ -626,7 +626,9 @@ export const courierAppAccounts = pgTable("courier_app_accounts", {
   courierId: integer("courier_id")
     .primaryKey()
     .references(() => couriers.id, { onDelete: "cascade" }),
-  passwordHash: text("password_hash").notNull(),
+  /** Sin uso desde el enlace de acceso (`courier_app_links`): ya no se fija una
+   *  clave. Se conserva para las cuentas que la tenían. */
+  passwordHash: text("password_hash"),
   /** `true`: los pedidos le llegan por la app y por WhatsApp solo un aviso corto
    *  («tienes un pedido, ábrelo en la app»). `false`: la app es una vista más y
    *  WhatsApp sigue como antes. La central lo cambia por domiciliario. */
@@ -634,6 +636,26 @@ export const courierAppAccounts = pgTable("courier_app_accounts", {
   passwordSetAt: timestamp("password_set_at", { withTimezone: true }).notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
+
+/**
+ * El enlace con el que el domiciliario entra a la app: se le manda por WhatsApp
+ * (el número es la prueba de que es él) y al tocarlo queda con la sesión abierta
+ * en ese celular. Se guarda solo el hash del código; sirve una vez y vence.
+ */
+export const courierAppLinks = pgTable(
+  "courier_app_links",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("courier_app_links_token_idx").on(t.tokenHash), index("courier_app_links_courier_idx").on(t.courierId)],
+);
 
 /** Cada inicio de sesión en la app del domiciliario: como `portal_sessions`,
  *  la cookie va firmada y lleva este id; si la fila no existe, está cerrada. */

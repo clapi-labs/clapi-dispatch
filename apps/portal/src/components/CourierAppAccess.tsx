@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRound } from "lucide-react";
+import { Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { elapsedLabel } from "@/lib/format";
@@ -9,13 +9,12 @@ type Access = { enabled: boolean; replacesWhatsapp: boolean; lastLoginAt: string
 
 /**
  * «App del domiciliario» en la ficha de Flota (docs/APP-MOTORIZADOS.md): la
- * central le fija la clave con la que entra a `/m` junto con su número de
- * WhatsApp, elige si la app le reemplaza los mensajes de pedidos de WhatsApp y
- * puede quitarle el acceso. Cambiar la clave cierra sus sesiones abiertas.
+ * central le manda por WhatsApp el enlace con el que entra a `/m` (sin clave),
+ * elige si la app le reemplaza los mensajes de pedidos de WhatsApp y puede
+ * quitarle el acceso.
  */
 export function CourierAppAccess({ courierId }: { courierId: number }) {
   const [access, setAccess] = useState<Access | null>(null);
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -31,7 +30,7 @@ export function CourierAppAccess({ courierId }: { courierId: number }) {
     };
   }, [courierId]);
 
-  async function send(method: "PUT" | "DELETE", body?: Record<string, unknown>, done?: string) {
+  async function send(method: "PUT" | "DELETE" | "POST", body?: Record<string, unknown>, done?: string) {
     setBusy(true);
     setMessage(null);
     const res = await fetch(`/api/couriers/${courierId}/app`, {
@@ -49,11 +48,8 @@ export function CourierAppAccess({ courierId }: { courierId: number }) {
     if (done) setMessage({ ok: true, text: done });
   }
 
-  async function savePassword(event: React.FormEvent) {
-    event.preventDefault();
-    if (password.length < 6) return;
-    await send("PUT", { password }, access?.enabled ? "Clave cambiada. Tiene que volver a entrar." : "Acceso creado. Dile su número y su clave.");
-    setPassword("");
+  async function sendLink() {
+    await send("POST", undefined, "Enlace enviado por WhatsApp. Al tocarlo queda dentro, sin clave.");
   }
 
   return (
@@ -67,30 +63,17 @@ export function CourierAppAccess({ courierId }: { courierId: number }) {
             {access.enabled ? (
               <>
                 <span className="font-semibold text-ok">Con acceso</span>
-                {access.lastLoginAt ? ` · entró hace ${elapsedLabel(new Date(access.lastLoginAt), new Date())}` : " · todavía no ha entrado"}
+                {access.lastLoginAt ? ` · entró hace ${elapsedLabel(new Date(access.lastLoginAt), new Date())}` : " · todavía no abre el enlace"}
                 {access.sessions > 0 ? ` · ${access.sessions} ${access.sessions === 1 ? "celular" : "celulares"}` : ""}
               </>
             ) : (
-              "Sin acceso: recibe todo por WhatsApp."
+              "Sin acceso: recibe todo por WhatsApp. También le llega el enlace solo cuando escribe «hola» o «app»."
             )}
           </p>
 
-          <form onSubmit={savePassword} className="flex gap-2">
-            <input
-              type="text"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={access.enabled ? "Nueva clave (mín. 6)" : "Clave (mín. 6)"}
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              maxLength={100}
-              className="ease-ui h-9 min-w-0 flex-1 rounded-lg bg-sunken px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/40"
-            />
-            <button type="submit" disabled={busy || password.length < 6} className="ease-ui inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-clapi px-3 text-[11px] font-semibold text-white disabled:opacity-50">
-              <KeyRound size={12} /> {access.enabled ? "Cambiar" : "Crear acceso"}
-            </button>
-          </form>
+          <button type="button" disabled={busy} onClick={sendLink} className="ease-ui inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-clapi px-3 text-[11px] font-semibold text-white disabled:opacity-50">
+            <Send size={12} /> {access.enabled ? "Mandar enlace otra vez por WhatsApp" : "Dar acceso y mandar enlace por WhatsApp"}
+          </button>
 
           {access.enabled && (
             <>

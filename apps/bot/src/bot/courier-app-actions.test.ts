@@ -39,6 +39,8 @@ beforeEach(async () => {
 async function appWorld(over: { replacesWhatsapp?: boolean } = {}) {
   const w = await world();
   await setCourierAppAccess({ courierId: w.courier.id, password: "clave-de-prueba", replacesWhatsapp: over.replacesWhatsapp });
+  // Ya abrió la app: sin sesión abierta, WhatsApp sigue como siempre.
+  await db.insert(schema.courierAppSessions).values({ courierId: w.courier.id, expiresAt: new Date(Date.now() + 86_400_000) });
   return w;
 }
 

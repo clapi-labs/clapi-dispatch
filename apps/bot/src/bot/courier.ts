@@ -16,6 +16,7 @@ import {
 } from "@dispatch/shared/db";
 import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
+import { isAppLinkRequest, sendAppLinkIfNew, sendCourierAppLink } from "@/bot/courier-app-link";
 import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
@@ -300,6 +301,16 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   // Con la central al frente de su chat, el bot no se mete.
   if (conversation.botPaused) return;
 
+  // «App»: el enlace para entrar a su app. Sirve en cualquier momento (celular
+  // nuevo, sesión perdida) y a un domiciliario real, también durante la activación.
+  if (message.kind === "text" && !courier.simulated && isAppLinkRequest(message.text)) {
+    const sent = await sendCourierAppLink(courier.id);
+    if (!sent.ok && sent.reason !== "send_failed") {
+      await say(conversation.id, message.phone, "Todavía no podemos mandarte la app. Escríbele a la central 🙏");
+    }
+    return;
+  }
+
   const trips = await activeTrips(courier.id);
 
   // Un «ok» o «voy» con un pedido sin confirmar es «Voy en camino»: así lo
@@ -415,6 +426,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
         ? testNumberWelcome(courier.name)
         : `👋 ${first}, quedaste conectado ✅ Te escribo apenas tengas un servicio 🛵 Deja Traccar Client prendido mientras estés en turno. Para desconectarte escribe *desactivado*.`,
     );
+    if (!testNumber && !courier.simulated) await sendAppLinkIfNew(courier.id);
     return;
   }
   if (testNumber && !trips.length && message.kind === "text") {

@@ -1,4 +1,6 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
+
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
 import { hashPassword } from "../auth/password";
 import { AGENCY_RATE } from "../domain/courier-day-report";
@@ -10,7 +12,7 @@ import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
-import { assignments, courierAdjustments, courierAppAccounts, courierWeekPayments, couriers, restaurants, trips } from "./schema";
+import { assignments, courierAdjustments, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
 import { openTripCondition } from "./trip-lifecycle";
 
 /**
@@ -49,27 +51,22 @@ export async function courierAppAccount(courierId: number): Promise<CourierAppAc
   return row ?? null;
 }
 
-/** La central le fija o le cambia la clave, y elige si la app reemplaza a WhatsApp. */
-export async function setCourierAppAccess(input: { courierId: number; password?: string; replacesWhatsapp?: boolean }): Promise<CourierAppAccount | null> {
-  const existing = await courierAppAccount(input.courierId);
-  if (!existing && !input.password) return null;
+/**
+ * Crea la cuenta (sin clave: entra con el enlace que le llega por WhatsApp) o
+ * cambia si la app le reemplaza a WhatsApp. Con `password` también guarda una
+ * clave, para las cuentas de antes del enlace.
+ */
+export async function setCourierAppAccess(input: { courierId: number; password?: string; replacesWhatsapp?: boolean }): Promise<CourierAppAccount> {
   const passwordHash = input.password ? await hashPassword(input.password) : null;
-  if (!existing) {
-    const [row] = await db
-      .insert(courierAppAccounts)
-      .values({ courierId: input.courierId, passwordHash: passwordHash!, replacesWhatsapp: input.replacesWhatsapp ?? true })
-      .returning();
-    return row;
-  }
-  const [row] = await db
-    .update(courierAppAccounts)
-    .set({
-      ...(passwordHash ? { passwordHash, passwordSetAt: new Date() } : {}),
-      ...(input.replacesWhatsapp === undefined ? {} : { replacesWhatsapp: input.replacesWhatsapp }),
-    })
-    .where(eq(courierAppAccounts.courierId, input.courierId))
-    .returning();
-  return row;
+  const changes = {
+    ...(passwordHash ? { passwordHash, passwordSetAt: new Date() } : {}),
+    ...(input.replacesWhatsapp === undefined ? {} : { replacesWhatsapp: input.replacesWhatsapp }),
+  };
+  const insert = db.insert(courierAppAccounts).values({ courierId: input.courierId, passwordHash, replacesWhatsapp: input.replacesWhatsapp ?? true });
+  // Sin nada que cambiar, la cuenta que ya existe se queda como está.
+  if (!Object.keys(changes).length) await insert.onConflictDoNothing();
+  else await insert.onConflictDoUpdate({ target: courierAppAccounts.courierId, set: changes });
+  return (await courierAppAccount(input.courierId))!;
 }
 
 /** Quita el acceso: vuelve a WhatsApp como antes (sus sesiones se cierran con la cuenta, en el portal). */
@@ -78,18 +75,76 @@ export async function removeCourierAppAccess(courierId: number): Promise<boolean
   return rows.length > 0;
 }
 
-/** Los domiciliarios cuyos pedidos van por la app: con cuenta y con «reemplaza a WhatsApp». */
-export async function couriersUsingApp(courierIds: number[]): Promise<Set<number>> {
+/**
+ * Los domiciliarios cuyos pedidos van por la app: con cuenta, con «reemplaza a
+ * WhatsApp» y con la app ya abierta en algún celular. Mientras no ha tocado el
+ * enlace, WhatsApp sigue como siempre: un pedido no se le puede quedar en un
+ * aviso corto que no sabe abrir.
+ */
+export async function couriersUsingApp(courierIds: number[], now = new Date()): Promise<Set<number>> {
   if (!courierIds.length) return new Set();
   const rows = await db
-    .select({ id: courierAppAccounts.courierId })
+    .selectDistinct({ id: courierAppAccounts.courierId })
     .from(courierAppAccounts)
+    .innerJoin(courierAppSessions, and(eq(courierAppSessions.courierId, courierAppAccounts.courierId), gte(courierAppSessions.expiresAt, now)))
     .where(and(inArray(courierAppAccounts.courierId, courierIds), eq(courierAppAccounts.replacesWhatsapp, true)));
   return new Set(rows.map((r) => r.id));
 }
 
 export async function courierUsesApp(courierId: number): Promise<boolean> {
   return (await couriersUsingApp([courierId])).has(courierId);
+}
+
+// ---------------------------------------------------------------------------
+// El enlace de acceso
+// ---------------------------------------------------------------------------
+
+/** Cuánto sirve un enlace sin tocar. Uno por WhatsApp se abre casi enseguida; un día basta. */
+export const APP_LINK_TTL_MS = 24 * 60 * 60_000;
+
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/**
+ * Un enlace nuevo para que el domiciliario entre a la app: crea la cuenta si no
+ * la tenía y anula los enlaces anteriores sin usar. Devuelve el código, que
+ * solo existe aquí (en la base va su hash); quien lo manda arma
+ * `<portal>/m/entrar?t=<código>`.
+ */
+export async function createCourierAppLink(courierId: number, now = new Date()): Promise<string> {
+  await setCourierAppAccess({ courierId });
+  await db.delete(courierAppLinks).where(and(eq(courierAppLinks.courierId, courierId), isNull(courierAppLinks.usedAt)));
+  const token = randomBytes(24).toString("base64url");
+  await db.insert(courierAppLinks).values({ courierId, tokenHash: hashToken(token), expiresAt: new Date(now.getTime() + APP_LINK_TTL_MS) });
+  return token;
+}
+
+/**
+ * Gasta el enlace: devuelve al domiciliario al que pertenece, o `null` si el
+ * código no existe, ya se usó, venció o el domiciliario ya no está en la flota.
+ * Es una sola sentencia, así que dos toques seguidos no entran los dos.
+ */
+export async function consumeCourierAppLink(token: string, now = new Date()): Promise<{ id: number; name: string } | null> {
+  if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
+  const [link] = await db
+    .update(courierAppLinks)
+    .set({ usedAt: now })
+    .where(and(eq(courierAppLinks.tokenHash, hashToken(token)), isNull(courierAppLinks.usedAt), gte(courierAppLinks.expiresAt, now)))
+    .returning({ courierId: courierAppLinks.courierId });
+  if (!link) return null;
+  const [courier] = await db
+    .select({ id: couriers.id, name: couriers.name })
+    .from(couriers)
+    .where(and(eq(couriers.id, link.courierId), eq(couriers.active, true), eq(couriers.simulated, false)));
+  return courier ?? null;
+}
+
+/** Cuántos celulares tienen abierta su app (el enlace de WhatsApp solo se manda a quien no la tiene). */
+export async function courierHasAppSession(courierId: number, now = new Date()): Promise<boolean> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(courierAppSessions)
+    .where(and(eq(courierAppSessions.courierId, courierId), gte(courierAppSessions.expiresAt, now)));
+  return (row?.n ?? 0) > 0;
 }
 
 // ---------------------------------------------------------------------------

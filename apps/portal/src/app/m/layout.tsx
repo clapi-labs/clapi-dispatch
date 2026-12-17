@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 
+import { InstallHint } from "@/components/courier-app/InstallHint";
 import { BRAND } from "@/lib/brand";
 
 /**
@@ -27,5 +28,10 @@ export const viewport: Viewport = {
 };
 
 export default function CourierAppLayout({ children }: { children: React.ReactNode }) {
-  return <div className="h-dvh bg-canvas text-ink">{children}</div>;
+  return (
+    <div className="flex h-dvh flex-col bg-canvas text-ink">
+      <InstallHint />
+      <div className="min-h-0 flex-1">{children}</div>
+    </div>
+  );
 }

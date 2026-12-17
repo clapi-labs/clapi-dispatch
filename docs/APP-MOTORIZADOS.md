@@ -34,14 +34,19 @@ La regla pura está en `tripInTurn`, `debtInTurn` y `debtFree` (`domain/courier-
 
 ## Cómo entra
 
-- **No hay registro.** La central crea el acceso en **Flota → «Ver más» → App del domiciliario**: fija la clave (mínimo 6 caracteres) y se la da al domiciliario junto con la dirección `/m` del portal. Entra con su **número de WhatsApp y esa clave**.
-- La sesión dura **30 días** en el celular (instalada o no) y se guarda en `courier_app_sessions`. Cambiar la clave o quitar el acceso cierra todas sus sesiones. Una moto quitada de la flota deja de entrar.
-- Cinco fallos seguidos del mismo número y la misma IP bloquean 15 minutos (como el login de la central), y un número que no existe tarda lo mismo que uno que sí.
-- `/m` y `/api/m` no pasan por el proxy del portal: tienen su cookie (`courier_session`, firmada aparte de la de la central, así que una no sirve como la otra) y cada página y cada ruta la revisa. El domiciliario sale siempre de la sesión, nunca del cuerpo de la petición.
+**Sin clave: con un enlace que le llega por WhatsApp.** El número de WhatsApp es la prueba de que es él; tenerlo escrito no basta (lo conocen los restaurantes y los clientes, y la app muestra direcciones, teléfonos y plata).
+
+1. **El enlace le llega solo:** al terminar la activación, al conectarse con «hola» si todavía no tiene la app abierta en ningún celular, o cuando escribe **«app»** al WhatsApp de Clapi (sirve siempre: celular nuevo, sesión perdida). La central también se lo manda desde **Flota → «Ver más» → App del domiciliario → «Mandar enlace por WhatsApp»** (crea el acceso si no lo tenía).
+2. **Lo toca y queda dentro.** `/m/entrar?t=…` gasta el código y abre la sesión en ese celular. El código sirve **una sola vez** y vence a las 24 horas; uno nuevo anula los anteriores sin usar. Lo gasta la pantalla (no la visita), para que la vista previa de WhatsApp no lo consuma.
+3. **No vuelve a entrar.** La sesión dura **un año** y se renueva sola mientras la use (`courier_app_sessions`, cookie `courier_session` firmada aparte de la de la central). Cerrar todas las sesiones o quitar el acceso desde Flota la corta; una moto quitada de la flota deja de entrar.
+4. **Si la pierde** (celular nuevo, borró los datos, la app instalada en iPhone empieza sin la sesión del navegador): la pantalla de entrada pide su número y el bot le manda otro enlace por WhatsApp. Responde lo mismo esté o no el número en la flota; cinco pedidos por número cada 15 minutos.
+5. **Instalarla es opcional.** En Android sale la franja «Instala la app»; en iPhone, «Compartir → Añadir a pantalla de inicio». La sesión sirve igual en el navegador.
+
+La clave de las primeras versiones (`/api/m/login`) ya no se ofrece: queda para las cuentas que la tenían. `/m` y `/api/m` no pasan por el proxy del portal: cada página y cada ruta revisa la cookie, y el domiciliario sale siempre de la sesión, nunca del cuerpo de la petición.
 
 ## Qué pasa con WhatsApp
 
-Por domiciliario, la central elige en Flota si **la app reemplaza a WhatsApp** (viene prendido al crear el acceso):
+Por domiciliario, la central elige en Flota si **la app reemplaza a WhatsApp** (viene prendido al crear el acceso, pero **solo empieza a valer cuando ya abrió la app en algún celular**: antes, los pedidos le siguen llegando completos por WhatsApp):
 
 - **Reemplaza:** al asignarle un pedido le llega **una línea** («🛵 Pedido nuevo A-24. Ábrelo en la app: …») en vez de la ficha con botones, y no le llegan la ruta, el «voy en camino» aparte, la nota de «después de entregar tienes otro», ni el «✅ A-24 terminado». Esa línea es lo que lo avisa si no tiene la app abierta y mantiene abierta la ventana de 24 horas de WhatsApp.
 - **Sigue por WhatsApp (la app es una vista más):** todo llega como siempre, con botones.
@@ -51,7 +56,7 @@ Sin cuenta de la app, nada cambia. Quitar el acceso lo devuelve a WhatsApp.
 
 ## Cómo funciona por dentro
 
-- **Datos:** `courier_app_accounts` (clave con scrypt y el interruptor «reemplaza a WhatsApp») y `courier_app_sessions`, en tablas aparte de `couriers` porque el bot lee esa fila en cada mensaje (migración `0047`). La cuenta y lo que ve en cada pantalla: `packages/shared/src/db/courier-app.ts`; las fases, los pasos, los textos y los enlaces (puro, con pruebas): `domain/courier-app.ts`.
+- **Datos:** `courier_app_accounts` (el interruptor «reemplaza a WhatsApp» y, solo en cuentas viejas, la clave con scrypt), `courier_app_links` (los enlaces: solo el hash del código, una vez, 24 h) y `courier_app_sessions`, en tablas aparte de `couriers` porque el bot lee esa fila en cada mensaje (migraciones `0047` y `0048`). La cuenta y lo que ve en cada pantalla: `packages/shared/src/db/courier-app.ts`; las fases, los pasos, los textos y los enlaces (puro, con pruebas): `domain/courier-app.ts`.
 - **Los pasos los hace el bot**, no el portal: la app llama a `POST /api/m/action`, que autentica la sesión y le pasa el id al bot en `/api/internal/courier-action` (`x-internal-secret`). El bot ejecuta el mismo código que el botón de WhatsApp (`courier.ts`) —marca la hora, entrega el viaje, avisa al restaurante y a la central— desde `apps/bot/src/bot/courier-app-actions.ts`. Si el bot no responde, el paso **no** se hizo y la app lo dice (a diferencia de la central, que guarda el estado aunque WhatsApp falle).
 - **El aviso corto** sale de `courierSay` (`notify.ts`): cada llamada dice qué hacer si el domiciliario usa la app (reemplazar por una línea, no mandar nada, o mandar igual).
 - **Sondeo:** `/api/m/home` cada 4 s mientras la app está a la vista; la ruta, cada 10 s o cuando cambia lo que lleva; finanzas, cada 30 s.
