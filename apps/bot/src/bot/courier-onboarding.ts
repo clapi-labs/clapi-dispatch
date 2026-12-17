@@ -26,6 +26,7 @@ import {
   onboardingRetryButtons,
   type OnboardingAction,
 } from "@/bot/courier-buttons";
+import { sendAppLinkIfNew } from "@/bot/courier-app-link";
 import { say, sayVideo } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { env } from "@/env";
@@ -242,6 +243,7 @@ async function finishOnboarding(courier: Courier, conversation: Conversation, ph
     await updateConversation(conversation.id, { botPaused: false, escalationReason: null });
   }
   await say(conversation.id, phone, onboardingDoneText(courier.name));
+  await sendAppLinkIfNew(courier.id);
 }
 
 /** Los botones del consentimiento: en staging, además, quedarse como número de prueba. */

@@ -22,15 +22,36 @@ export type PromiseRow = {
   deliveredAt: Date | null;
   /** Cuántos pedidos llevaba la moto al recoger este, contándolo. */
   loadAtPickup: number | null;
+  /** Algún paso lo marcó el domiciliario desde la app. */
+  viaApp?: boolean;
 };
 
 export type RangeResult = { minutes: number; total: number; onTime: number };
+
+/**
+ * Cuánto se pasó de la hora prometida (o llegó antes): lo que dice si el margen
+ * de la app (`TIMING.graceMin`) alcanza. «0–3» es lo que el margen cubre.
+ */
+export const LATE_BUCKETS = ["early", "0-3", "3-5", "5-10", "10+"] as const;
+export type LateBucket = (typeof LATE_BUCKETS)[number];
+
+export function lateBucket(lateMin: number): LateBucket {
+  if (lateMin <= 0) return "early";
+  if (lateMin <= 3) return "0-3";
+  if (lateMin <= 5) return "3-5";
+  if (lateMin <= 10) return "5-10";
+  return "10+";
+}
+
+export type ChannelResult = { total: number; buckets: Record<LateBucket, number> };
 
 export type PromiseReport = {
   /** Entregados del día con tiempo dicho y llegada conocida. */
   measured: number;
   /** Por rango dicho, de menor a mayor. */
   byRange: RangeResult[];
+  /** Cuánto se pasó de la hora prometida, de lo hecho con la app y de lo hecho por WhatsApp. */
+  byChannel: { app: ChannelResult; whatsapp: ChannelResult };
   /** Real menos calculado, en minutos (positivo: llegó después de lo calculado). */
   estimateDiff: { count: number; avg: number | null; avgAbs: number | null };
   /** De recoger a entregar. */
@@ -47,6 +68,8 @@ export function promiseReport(rows: PromiseRow[]): PromiseReport {
   const ranges = new Map<number, RangeResult>();
   const diffs: number[] = [];
   let measured = 0;
+  const empty = (): ChannelResult => ({ total: 0, buckets: { early: 0, "0-3": 0, "3-5": 0, "5-10": 0, "10+": 0 } });
+  const byChannel = { app: empty(), whatsapp: empty() };
   for (const r of rows) {
     if (r.promisedMin == null || !r.promisedAt || !r.arrivedAt) continue;
     measured++;
@@ -54,6 +77,9 @@ export function promiseReport(rows: PromiseRow[]): PromiseReport {
     range.total++;
     if (r.arrivedAt.getTime() <= r.promisedAt.getTime()) range.onTime++;
     ranges.set(r.promisedMin, range);
+    const channel = byChannel[r.viaApp ? "app" : "whatsapp"];
+    channel.total++;
+    channel.buckets[lateBucket(minutesBetween(r.promisedAt, r.arrivedAt))]++;
     if (r.estimatedMin != null) diffs.push(minutesBetween(r.createdAt, r.arrivedAt) - r.estimatedMin);
   }
 
@@ -64,6 +90,7 @@ export function promiseReport(rows: PromiseRow[]): PromiseReport {
   return {
     measured,
     byRange: [...ranges.values()].sort((a, b) => a.minutes - b.minutes),
+    byChannel,
     estimateDiff: { count: diffs.length, avg: avg(diffs), avgAbs: avg(diffs.map(Math.abs)) },
     bag: {
       count: bag.length,

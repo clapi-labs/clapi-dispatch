@@ -66,8 +66,8 @@ const call = (pathname: string, opts: { cookie?: string; method?: string; search
   );
 
 const passes = (res: Response) => res.headers.get("x-middleware-next") === "1";
-/** Lo que se queda fuera del proxy a propósito: el login, su API, el enlace de contraseña (/clave/<token>), la política de tratamiento de datos que el bot le enlaza al domiciliario y lo que el celular pide sin cookie para instalar el portal. */
-const PUBLIC = (p: string) => p === "/login" || p === "/tratamiento-de-datos" || p.startsWith("/clave/") || p.startsWith("/api/auth/");
+/** Lo que se queda fuera del proxy a propósito: el login, su API, el enlace de contraseña (/clave/<token>), la app del domiciliario (`/m` y `/api/m`, que tiene su propia sesión y la revisa cada página y cada ruta: app/api/m/m.test.ts), la política de tratamiento de datos que el bot le enlaza al domiciliario y lo que el celular pide sin cookie para instalar el portal. */
+const PUBLIC = (p: string) => p === "/login" || p === "/tratamiento-de-datos" || p.startsWith("/clave/") || p.startsWith("/api/auth/") || p === "/m" || p.startsWith("/m/") || p.startsWith("/api/m/");
 
 describe("proxy.ts: protección de las rutas (Postgres)", { skip: integrationSkip }, () => {
   after(async () => {
@@ -90,7 +90,7 @@ describe("proxy.ts: protección de las rutas (Postgres)", { skip: integrationSki
 
   describe("el matcher", () => {
     it("deja fuera solo el login, su API (/api/auth), la política de datos y lo que el celular pide sin cookie para instalar el portal", () => {
-      for (const open of ["/login", "/api/auth/login", "/api/auth/logout", "/api/auth/session", "/api/auth/password-setup", "/clave/abc.def", "/tratamiento-de-datos", "/_next/static/chunk.js", "/_next/image", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"]) {
+      for (const open of ["/login", "/api/auth/login", "/api/auth/logout", "/api/auth/session", "/api/auth/password-setup", "/clave/abc.def", "/tratamiento-de-datos", "/m", "/m/login", "/api/m/home", "/api/m/action", "/_next/static/chunk.js", "/_next/image", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"]) {
         assert.equal(proxied(open), false, `${open} no debería pasar por el proxy`);
       }
     });
@@ -104,7 +104,7 @@ describe("proxy.ts: protección de las rutas (Postgres)", { skip: integrationSki
     });
 
     it("la lista de lo público es corta y conocida (si crece, que sea a propósito)", () => {
-      assert.deepEqual([...API_ROUTES, ...PAGES].filter(PUBLIC).sort(), ["/api/auth/login", "/api/auth/logout", "/api/auth/password-setup", "/api/auth/session", "/clave/1", "/login", "/tratamiento-de-datos"]);
+      assert.deepEqual([...API_ROUTES, ...PAGES].filter(PUBLIC).sort(), ["/api/auth/login", "/api/auth/logout", "/api/auth/password-setup", "/api/auth/session", "/api/m/action", "/api/m/enlace", "/api/m/entrar", "/api/m/finanzas", "/api/m/home", "/api/m/login", "/api/m/logout", "/api/m/ruta", "/clave/1", "/login", "/m", "/m/entrar", "/m/finanzas", "/m/login", "/tratamiento-de-datos"]);
     });
   });
 

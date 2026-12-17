@@ -51,6 +51,19 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 7. Demora del restaurante: ¿los 10 minutos de tolerancia cuentan desde la hora acordada? ¿Liberar al domiciliario es automático o lo decide la central?
 8. ¿Le sirven los 30 minutos del aviso del datáfono, y el texto del aviso de portería?
 
+## App de los domiciliarios
+
+La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Falta:
+
+- **Mandar el enlace a los 19 domiciliarios** el día de la salida: escriben «hola» o «app» (así la ventana de 24 h de WhatsApp está abierta), o la central lo manda desde Flota a quien haya escrito hoy.
+- **El reloj, de la pantalla a los avisos** ([APP-MOTORIZADOS](APP-MOTORIZADOS.md), «A tiempo o atrasado»): recordarle por WhatsApp o push cuando le toca salir y no se ha movido en 5 min; contar en el engine lo que se demora en cada parada (la entrega o la recogida que tarda más de lo calculado retrasa lo que sigue); y, con pruebas, avisar al restaurante que la moto llega más tarde. Calibrar los márgenes (`TIMING`) y medir el viaje con OSRM como el engine en producción.
+- **Probarla con un domiciliario real** en staging antes de prender «reemplaza a WhatsApp» en producción: ver si el aviso corto y el sonido bastan para enterarse de un pedido con el celular bloqueado.
+- **Alertas push a su celular** (hoy solo vibra y suena con la app abierta; el aviso con la app cerrada es la línea de WhatsApp).
+- **Pendientes del turno** (la cuarta pestaña del diseño: devolver el datáfono a la central, entregar el efectivo): la central no tiene dónde crearlos todavía.
+- **GPS desde la app**, para no depender de Traccar Client (en segundo plano un navegador no reporta bien).
+- **Ver en Flota quién está «terminando»** el turno (`couriers.shift_ending_at`): hoy la central lo ve como ocupado hasta que cierra lo último.
+- **Medir el tiempo del paso** en la calle: la app espera la respuesta del bot antes de refrescar (hasta 15 s).
+
 ## 4. Después de salir
 
 - **Mes de prueba:** al cerrarlo, volumen real, costo real por servicio y la lista de mejoras.

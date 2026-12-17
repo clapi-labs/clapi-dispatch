@@ -1,7 +1,8 @@
-import { and, asc, eq, gte, inArray, isNotNull, max, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
 
 import {
   assignTripTo,
+  couriersWhoDeclined,
   db,
   deliveryTripCondition,
   dispatchableCourier,
@@ -127,7 +128,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     db
       .select()
       .from(schema.couriers)
-      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]))),
+      // Quien pidió desconectarse (`shift_ending_at`) termina lo que lleva y no recibe más.
+      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]), isNull(schema.couriers.shiftEndingAt))),
     db
       .selectDistinct({ courierId: schema.assignments.courierId })
       .from(schema.assignments)
@@ -219,7 +221,10 @@ async function evaluate(
   config: EngineRunConfig,
   pending: SnapshotTrip[],
 ): Promise<{ result: Evaluated; common: Partial<typeof schema.engineEvaluations.$inferInsert> }> {
-  const built = buildEvaluarRequest(trip, couriers, now, config, pending);
+  // Quien canceló este pedido desde la app no lo vuelve a recibir.
+  const declined = await couriersWhoDeclined(trip.id);
+  const candidates = declined.size ? couriers.filter((c) => !declined.has(c.id)) : couriers;
+  const built = buildEvaluarRequest(trip, candidates, now, config, pending);
   // Con qué modo se evaluó y la demanda de ese momento, como queda el resto.
   const asked = { mode: config.modo, demand: config.demand };
   if (!built.ok) {

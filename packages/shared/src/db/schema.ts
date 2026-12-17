@@ -468,6 +468,9 @@ export const couriers = pgTable("couriers", {
   /** Foto pequeña, como data URL. */
   photo: text("photo"),
   status: text("status").notNull().$type<CourierStatus>().default("offline"),
+  /** Pidió desconectarse llevando pedidos: no recibe más, termina lo que lleva y al
+   *  quedar libre pasa a `offline` (`releaseCourier`). Nulo si no. */
+  shiftEndingAt: timestamp("shift_ending_at", { withTimezone: true }),
 
   /** Última posición conocida. Columnas simples, no PostGIS/Redis geo: a la
    *  escala de un MVP (decenas de motos) un `real` por eje y un filtro
@@ -616,6 +619,71 @@ export const courierProfiles = pgTable("courier_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * El acceso del domiciliario a la app web (`/m` en el portal): su cuenta, con
+ * la clave que le fija la central desde Flota. Tabla aparte y no columnas en
+ * `couriers`, por la misma razón que `courier_profiles`: esa fila la lee el bot
+ * en cada mensaje. Sin fila, el domiciliario sigue solo con WhatsApp.
+ */
+export const courierAppAccounts = pgTable("courier_app_accounts", {
+  courierId: integer("courier_id")
+    .primaryKey()
+    .references(() => couriers.id, { onDelete: "cascade" }),
+  /** Sin uso desde el enlace de acceso (`courier_app_links`): ya no se fija una
+   *  clave. Se conserva para las cuentas que la tenían. */
+  passwordHash: text("password_hash"),
+  /** `true`: los pedidos le llegan por la app y por WhatsApp solo un aviso corto
+   *  («tienes un pedido, ábrelo en la app»). `false`: la app es una vista más y
+   *  WhatsApp sigue como antes. La central lo cambia por domiciliario. */
+  replacesWhatsapp: boolean("replaces_whatsapp").notNull().default(true),
+  passwordSetAt: timestamp("password_set_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+});
+
+/**
+ * El enlace con el que el domiciliario entra a la app: se le manda por WhatsApp
+ * (el número es la prueba de que es él) y al tocarlo queda con la sesión abierta
+ * en ese celular. Se guarda solo el hash del código; sirve una vez y vence.
+ */
+export const courierAppLinks = pgTable(
+  "courier_app_links",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull(),
+    /** El código de 6 números que viene con el enlace, para quien instala la app y se la
+     *  encuentra sin sesión (en iPhone la app instalada no comparte la sesión de Safari). */
+    codeHash: text("code_hash"),
+    /** Códigos equivocados: a los 5 el código deja de servir. */
+    codeAttempts: integer("code_attempts").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("courier_app_links_token_idx").on(t.tokenHash), index("courier_app_links_courier_idx").on(t.courierId)],
+);
+
+/** Cada inicio de sesión en la app del domiciliario: como `portal_sessions`,
+ *  la cookie va firmada y lleva este id; si la fila no existe, está cerrada. */
+export const courierAppSessions = pgTable(
+  "courier_app_sessions",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    /** Abierta desde la app instalada en la pantalla de inicio. */
+    installed: boolean("installed").notNull().default(false),
+    device: text("device").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("courier_app_sessions_courier_idx").on(t.courierId)],
+);
+
 /** El orden en que la moto hace sus paradas: el `plan` del engine en su última
  *  asignación. Solo el orden: qué le falta sale de la fase de cada viaje
  *  (`domain/phase`), y así lo ya hecho no hay que borrarlo de aquí. */
@@ -678,6 +746,9 @@ export const assignments = pgTable(
     undeliveredAt: timestamp("undelivered_at", { withTimezone: true }),
     /** La hora real de la entrega, aunque después tenga que volver. */
     deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    /** Algún paso de este servicio lo marcó el domiciliario desde la app (no por WhatsApp
+     *  ni la central): sirve para comparar los tiempos de una y otra (página Tiempos). */
+    viaApp: boolean("via_app").notNull().default(false),
     deliveryPlace: text("delivery_place").$type<DeliveryPlace>(),
     /** Sin uso desde los pendientes de regreso (`return_debts`): el servicio
      *  termina al entregar. Se conserva para los viajes de antes. */

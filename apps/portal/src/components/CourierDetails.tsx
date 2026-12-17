@@ -4,6 +4,7 @@ import { isTripOpen } from "@dispatch/shared/domain/phase";
 import { Pencil, RotateCcw, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { CourierAppAccess } from "@/components/CourierAppAccess";
 import { PhoneInput } from "@/components/PhoneInput";
 import { useTrips } from "@/components/TripsProvider";
 import { durationLabel, elapsedLabel } from "@/lib/format";
@@ -179,6 +180,8 @@ export function CourierDetails({
         </button>
         {adminFailed && <p className="mt-1.5 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[11px] font-medium text-danger">No se pudo guardar. Intenta de nuevo.</p>}
       </section>
+
+      {!courier.simulated && <CourierAppAccess courierId={courier.id} />}
 
       <section>
         <Heading>Viaje en curso</Heading>

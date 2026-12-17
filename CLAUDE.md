@@ -60,5 +60,5 @@ Cambios de esquema: editar `schema.ts`, correr `db:generate` y commitear la migr
 
 - VPS Hetzner (OpenTofu en `infra/`), Caddy delante (`deploy/caddy/Caddyfile`); solo `/api/webhook/whatsapp`, `/api/health` y `/api/gps` del bot son públicos.
 - `images.yml` publica `ghcr.io/clapi-labs/dispatch-*:<hash>` en cada push a `dev`/`main`; se despliega por hash con `deploy/deploy.sh` (nunca `latest`). Rama `dev` → staging; `main` → producción, solo vía PR desde `dev`.
-- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
+- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/APP-MOTORIZADOS.md` (su app web en `/m`), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
 - Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/CAPACIDAD.md` (cuánto aguanta), `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.
