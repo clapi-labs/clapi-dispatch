@@ -5,7 +5,8 @@ import { useState } from "react";
 
 import type { AdvisorQueryItem } from "@/lib/types";
 
-type Answer = { valida: boolean | null; precio: string; direccion: string };
+type Motivo = "sin_cobertura" | "mal_escrita";
+type Answer = { valida: boolean | null; motivo: Motivo | null; razon: string; precio: string; direccion: string };
 
 const FIELD = "ease-ui h-10 min-w-0 rounded-xl bg-surface px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/40";
 const CHOICE = "ease-ui h-10 flex-1 rounded-xl px-3 text-xs font-semibold";
@@ -27,7 +28,7 @@ const money = (n: number) => n.toLocaleString("es-CO");
 export function AdvisorQueryPanel({ conversationId, items, onDone }: { conversationId: number; items: AdvisorQueryItem[]; onDone: () => void }) {
   const [answers, setAnswers] = useState<Record<number, Answer>>(() =>
     Object.fromEntries(
-      items.map((i) => [i.indice, { valida: null, precio: i.cobertura ? money(i.cobertura.precio) : "", direccion: i.direccion.split(" · ")[0] }]),
+      items.map((i) => [i.indice, { valida: null, motivo: null, razon: "", precio: i.cobertura ? money(i.cobertura.precio) : "", direccion: i.direccion.split(" · ")[0] }]),
     ),
   );
   const coverage = items.some((i) => i.cobertura);
@@ -38,7 +39,7 @@ export function AdvisorQueryPanel({ conversationId, items, onDone }: { conversat
   const price = (a: Answer) => Number(a.precio.replace(/\D/g, ""));
   const ready = items.every((i) => {
     const a = answers[i.indice];
-    return a.valida === false || (a.valida === true && price(a) > 0);
+    return (a.valida === false && (coverage || a.motivo != null)) || (a.valida === true && price(a) > 0);
   });
 
   async function submit(e: React.FormEvent) {
@@ -53,6 +54,8 @@ export function AdvisorQueryPanel({ conversationId, items, onDone }: { conversat
         indice: i.indice,
         valida: a.valida === true,
         precio: a.valida ? price(a) : null,
+        motivo: !coverage && a.valida === false ? a.motivo : null,
+        razon: !coverage && a.motivo === "mal_escrita" && a.razon.trim() ? a.razon.trim() : null,
         direccion: !coverage && a.direccion.trim() && a.direccion.trim() !== original ? a.direccion.trim() : null,
       };
     });
@@ -95,19 +98,47 @@ export function AdvisorQueryPanel({ conversationId, items, onDone }: { conversat
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => set(item.indice, { valida: true })}
+                onClick={() => set(item.indice, { valida: true, motivo: null })}
                 className={`${CHOICE} ${a.valida === true ? "bg-ok text-white" : "bg-surface text-ink shadow-sm"}`}
               >
                 {coverage ? "Sí, se hace" : "Es válida"}
               </button>
-              <button
-                type="button"
-                onClick={() => set(item.indice, { valida: false })}
-                className={`${CHOICE} ${a.valida === false ? "bg-danger text-white" : "bg-surface text-ink shadow-sm"}`}
-              >
-                {coverage ? "No se hace" : "No es válida"}
-              </button>
+              {coverage ? (
+                <button
+                  type="button"
+                  onClick={() => set(item.indice, { valida: false })}
+                  className={`${CHOICE} ${a.valida === false ? "bg-danger text-white" : "bg-surface text-ink shadow-sm"}`}
+                >
+                  No se hace
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => set(item.indice, { valida: false, motivo: "sin_cobertura" })}
+                    className={`${CHOICE} ${a.motivo === "sin_cobertura" ? "bg-danger text-white" : "bg-surface text-ink shadow-sm"}`}
+                  >
+                    Sin cobertura
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => set(item.indice, { valida: false, motivo: "mal_escrita" })}
+                    className={`${CHOICE} ${a.motivo === "mal_escrita" ? "bg-danger text-white" : "bg-surface text-ink shadow-sm"}`}
+                  >
+                    Dirección mal escrita
+                  </button>
+                </>
+              )}
             </div>
+            {!coverage && a.motivo === "mal_escrita" && (
+              <input
+                value={a.razon}
+                onChange={(e) => set(item.indice, { razon: e.target.value })}
+                placeholder="Razón para el restaurante (opcional), ej. falta el número"
+                aria-label="Razón"
+                className={`${FIELD} w-full`}
+              />
+            )}
             {a.valida && (
               <div className="flex flex-col gap-2 sm:flex-row">
                 {!coverage && (
