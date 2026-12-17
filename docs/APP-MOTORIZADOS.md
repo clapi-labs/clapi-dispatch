@@ -19,13 +19,12 @@ Botones (`appActionsFor` en `domain/courier-app.ts`), los menos posibles en cada
 
 | Fase | Botones |
 |---|---|
-| Pedido nuevo | «Voy en camino», «Cancelar pedido» |
-| De camino o en el restaurante | «Ya recogí», «Cancelar pedido» |
+| Antes de recoger | «Ya recogí», «Cancelar pedido» |
 | Con el pedido | «Entregado», «Lo dejé en portería», «El cliente no contesta», «Cancelar pedido» |
 | Esperando al cliente | «Entregado», «Lo dejé en portería», «Cancelar pedido» |
 | No lo recibieron | «Ya devolví el pedido» |
 
-Recoger llevando el datáfono o quedando debiendo ya no tiene botón en la pantalla (lo resuelve con la central), pero el servidor lo sigue aceptando. Se rechaza un paso que no corresponde a la fase de ahora (otro celular, la central ya lo marcó).
+**No hay «Voy en camino»**: solo «Ya recogí» y «Entregado», para que tenga los menos botones posibles. El «en camino» lo marca el GPS cuando la moto se acerca al restaurante (`seenAt` en `bot/gps.ts`), y antes de eso el reloj le dice cuándo salir. Recoger llevando el datáfono o quedando debiendo ya no tiene botón en la pantalla (lo resuelve con la central), pero el servidor lo sigue aceptando, igual que «Voy en camino» de una app que quedó abierta con la versión anterior. Se rechaza un paso que no corresponde a la fase de ahora (otro celular, la central ya lo marcó).
 
 **Cancelar pedido** (pide confirmar):
 - **Antes de recoger:** el pedido vuelve a despacho (`returnTripToDispatch`) y el engine se lo da a otra moto. Queda anotado que esta no lo quiso (`dispatch_offers` con `rejected`) y el engine no se lo vuelve a ofrecer (`couriersWhoDeclined` en `dispatch/engine.ts`). Se puede cancelar aunque no sea su turno en la ruta.
@@ -64,7 +63,7 @@ Todo es suave a propósito: un minuto tarde no puede estresar a nadie. Cuando ti
 | «Ya estás en el restaurante» / «donde el cliente» | Ya llegó: no se le apura más, el contador dice cuánto lleva ahí | Verde claro |
 | «Esperando al cliente» | Marcó que no contesta. El contador es la espera: amarillo a los 5 min, rojo a los 10 | Del color de la espera |
 
-Al marcar un paso sale arriba un aviso corto: «Pedido A-56 entregado», «Pedido A-56 en portería», «Pedido A-56 recogido», «Vas en camino a recoger el A-56»…
+Al marcar un paso sale arriba un aviso corto: «Pedido A-56 entregado», «Pedido A-56 en portería», «Pedido A-56 recogido»…
 
 ## La ruta manda
 

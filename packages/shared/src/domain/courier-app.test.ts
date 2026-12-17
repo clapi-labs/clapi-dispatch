@@ -4,10 +4,19 @@ import { describe, it } from "node:test";
 import { agoShort, appActionsFor, canDo, debtFree, debtInTurn, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
 
 describe("pasos del domiciliario en la app", () => {
-  it("un pedido nuevo muestra «Voy en camino» y «Cancelar pedido», nada más", () => {
-    const ids = appActionsFor("unread", "delivery").map((a) => a.id);
-    assert.deepEqual(ids, ["going", "decline"]);
-    assert.equal(appActionsFor("read", "delivery")[0].primary, true);
+  it("un pedido nuevo muestra «Ya recogí» y «Cancelar pedido», nada más: «en camino» lo marca el GPS", () => {
+    for (const phase of ["unread", "read"] as const) {
+      const list = appActionsFor(phase, "delivery");
+      assert.deepEqual(list.map((a) => a.id), ["picked", "decline"]);
+      assert.equal(list[0].primary, true);
+    }
+  });
+
+  it("«Voy en camino» de una app vieja sigue valiendo antes de salir, y después ya no", () => {
+    assert.equal(canDo("unread", "delivery", "going"), true);
+    assert.equal(canDo("read", "delivery", "going"), true);
+    assert.equal(canDo("going", "delivery", "going"), false);
+    assert.equal(canDo("unread", "errand", "going"), false);
   });
 
   it("lo que la pantalla ya no muestra antes de recoger sigue valiendo en el servidor", () => {

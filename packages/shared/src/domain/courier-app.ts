@@ -82,14 +82,14 @@ function actions(primary: AppActionId, rest: AppActionId[]): AppAction[] {
 /**
  * Lo que puede tocar en un pedido en esa fase: el paso que sigue y, debajo, lo
  * mínimo. Antes de recoger, solo «Ya recogí» (si lleva datáfono o queda
- * debiendo lo resuelve con la central). «Cancelar pedido» en todo el camino:
+ * debiendo lo resuelve con la central): «en camino» lo marca el GPS cuando se
+ * acerca al restaurante, no un botón. «Cancelar pedido» en todo el camino:
  * antes de recoger lo pasa a otra moto; después, avisa a la central.
  */
 export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): AppAction[] {
   // Un encargo termina con un solo toque.
   if (kind === "errand") return phase === "delivered" || phase === "cancelled" ? [] : actions("delivered", []);
   const decline = (picked: boolean): AppAction => ({ ...(picked ? DECLINE_PICKED : ACTION.decline), primary: false });
-  if (phase === "unread" || phase === "read") return [...actions("going", []), decline(false)];
   if (isBeforePickup(phase)) return [...actions("picked", []), decline(false)];
   if (phase === "carrying" || phase === "at_delivery") return [...actions("delivered", ["gate", "no_answer"]), decline(true)];
   if (phase === "waiting_customer") return [...actions("delivered", ["gate"]), decline(true)];
@@ -101,7 +101,9 @@ export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): Ap
  *  celular, la central ya lo marcó) no hace nada. */
 export function canDo(phase: TripPhase, kind: "delivery" | "errand", action: AppActionId): boolean {
   if (appActionsFor(phase, kind).some((a) => a.id === action)) return true;
-  // Lo que la pantalla ya no muestra sigue valiendo: recoger de una vez y recoger declarando datáfono o deuda.
+  // Lo que la pantalla ya no muestra sigue valiendo: recoger declarando datáfono o deuda, y
+  // «Voy en camino» de una app que quedó abierta con la versión anterior.
+  if (kind === "delivery" && action === "going") return phase === "unread" || phase === "read";
   return kind === "delivery" && isBeforePickup(phase) && (action === "picked" || action === "picked_datafono" || action === "picked_plata");
 }
 

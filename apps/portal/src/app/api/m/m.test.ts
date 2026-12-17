@@ -150,7 +150,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(trip.delivery.address, null);
       assert.equal(trip.delivery.customerName, null);
       assert.equal(trip.delivery.customerPhone, null);
-      assert.deepEqual(trip.actions.map((a: { id: string }) => a.id), ["going", "decline"]);
+      assert.deepEqual(trip.actions.map((a: { id: string }) => a.id), ["picked", "decline"]);
       assert.equal(trip.current, true);
     });
 
