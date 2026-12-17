@@ -131,7 +131,7 @@ Lo normal es que no escriba: los botones bastan. Cuando escribe, el bot clasific
 | «Recogí, llevo datáfono», «quedé debiendo en Donde Lucho», «ya devolví el datáfono», «ya le pagué a Donde Lucho» | Declara o cierra un pendiente de regreso, en cualquier momento, también después de entregar. Si no se sabe de qué restaurante, se le pregunta. «No llevo datáfono» o un mensaje largo no cuentan y siguen a la clasificación |
 | «Ok», «voy», «ya recogí», «listo» sin nada por confirmar | Nada: no se responde |
 | «Mándame la dirección», «la ficha» | Se le reenvía la ficha |
-| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido 🙏 La central ya te contacta». Ante la duda, se trata como novedad |
+| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido. La central ya te contacta». Ante la duda, se trata como novedad |
 | Escribe estando desconectado y sin viajes | Queda conectado |
 
 **Paga con tarjeta:** «datáfono», «lleve datáfono», «paga con tarjeta» o «tarjeta» sin decir que ya está pagado se leen como pago con datáfono (`metodoPago: "datafono"`, corregido en código con `fixPaymentMethod` aunque el modelo lo lea como transferencia), y el mensaje 1 le dice al motorizado «Pide el datáfono en el restaurante». Al restaurante no se le pregunta el método de pago.
@@ -189,7 +189,7 @@ Nunca vuelve con la comida de otro cliente encima, salvo que el regreso sea al m
   - Al restaurante: «Ya le avisamos a Juan, va para allá 🛵».
   - En Pendientes queda anotado «Reclamado a las 9:40, avisado automáticamente».
 - **Cualquier otro caso** (deben varios domiciliarios, el que debe está ocupado con demanda alta sin cierre o desconectado, no hay ningún pendiente registrado, o el restaurante insiste después de haber avisado):
-  - Al restaurante: «La central ya lo está gestionando 🙏» (sin pausar su bot para futuros pedidos).
+  - Al restaurante: «La central ya lo está gestionando» (sin pausar su bot para futuros pedidos).
   - A la central: alerta al celular y tarjeta en «Reclamos por atender» arriba de `/pendientes`, con «Mandar ya» (o «Registrar pendiente» si no existía) y «Lo resuelvo yo».
 - **Antes del cierre del restaurante:** `closingDebtMinutes` (30 min por defecto) antes de la hora límite del restaurante, el tick le recuerda al domiciliario «⏰ Donde Lucho cierra pronto: pasa a devolver el datáfono / a pagar», con las mismas reglas del caso claro. Si llega la hora límite y todavía hay un **datáfono** afuera, le llega una alerta a la central («Datáfono afuera al cierre»); la **plata** puede quedar para el día siguiente sin alerta.
 
@@ -253,7 +253,7 @@ Hazla en este orden. Si cambia, te la mandamos otra vez.
 
 Si la ruta lo pone a **entregar otro pedido antes de recoger** el nuevo (en serie: recoge 1, entrega 1, recoge 2, entrega 2), el pedido 2 queda asignado pero **no se le manda todavía** (`assignments.notified_at` nulo). En su lugar le llega una línea:
 
-> 📌 Después de entregar A-07 tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏
+> 📌 Después de entregar A-07 tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes
 
 El tick (`sendDeferredTickets`) se lo manda cuando ya no tiene entregas antes de esa recogida (entregó la anterior), o antes si ya le toca salir: cuando falta para que la comida esté lista menos que el viaje desde la parada anterior (línea recta × 1,3 a 25 km/h) más 5 min. Sin hora de listo se le manda de una vez.
 

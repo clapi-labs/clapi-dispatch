@@ -333,6 +333,6 @@ describe("decideDebtClaim: caso claro vs. pasar a la central (#61)", () => {
       "⏰ Donde Lucho cierra pronto: pasa a devolver el datáfono (A-07). Cuando lo hagas, toca «Ya lo devolví».",
     );
     assert.equal(debtClaimRestaurantText({ kind: "auto", courierName: "Juan" }), "Ya le avisamos a Juan, va para allá 🛵");
-    assert.equal(debtClaimRestaurantText({ kind: "central" }), "La central ya lo está gestionando 🙏");
+    assert.equal(debtClaimRestaurantText({ kind: "central" }), "La central ya lo está gestionando");
   });
 });

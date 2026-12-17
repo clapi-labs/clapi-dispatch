@@ -23,7 +23,7 @@ describe("placeOnly", () => {
 
   it("los textos", () => {
     assert.match(servedPlaceText("Jamundí"), /^¡Sí! Llegamos a Jamundí 🙌 El precio depende de la dirección/);
-    assert.equal(notServedPlaceText("Palmira"), "Qué pena 🙏 A Palmira no llegamos: manejamos Cali y Jamundí.");
+    assert.equal(notServedPlaceText("Palmira"), "Qué pena. A Palmira no llegamos: manejamos Cali y Jamundí.");
   });
 });
 

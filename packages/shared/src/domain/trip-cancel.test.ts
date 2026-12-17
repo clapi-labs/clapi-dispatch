@@ -20,7 +20,7 @@ describe("chargesOnCancel", () => {
 
 describe("textos de la cancelación", () => {
   it("a la moto, según si ya tenía el pedido", () => {
-    assert.equal(courierCancelledText({ code: "A-57", errand: false, pickedUp: false }), "❌ Cancelaron el A-57: ya no lo llevas, no vayas a recogerlo 🙏");
+    assert.equal(courierCancelledText({ code: "A-57", errand: false, pickedUp: false }), "❌ Cancelaron el A-57: ya no lo llevas, no vayas a recogerlo");
     // Con el pedido en la mano: lo devuelve apenas pueda, le dice si cobra y cuánto, y que lo marque.
     assert.match(
       courierCancelledText({ code: "A-57", errand: false, pickedUp: true, charged: 6000, restaurant: "Donde Lucho" }),
@@ -37,7 +37,7 @@ describe("textos de la cancelación", () => {
     );
     // Un motivo interno no se le dice.
     assert.doesNotMatch(courierCancelledText({ code: "A-57", errand: false, pickedUp: true, reason: "Pedido duplicado o de prueba" }), /duplicado/);
-    assert.equal(courierCancelledText({ code: "A-15", errand: true, pickedUp: false }), "❌ Cancelaron el encargo A-15: ya no lo hagas 🙏");
+    assert.equal(courierCancelledText({ code: "A-15", errand: true, pickedUp: false }), "❌ Cancelaron el encargo A-15: ya no lo hagas");
   });
 
   it("al restaurante, con lo que se cobra si se cobra", () => {

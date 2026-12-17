@@ -616,7 +616,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const w = await world();
       const { trip: t } = await ticketed(w);
       await notify.notifyUnassigned(t.id, w.courier.id);
-      assert.equal(toCourier(w)[0].text, `📢 El pedido ${t.code} ya no está a tu nombre, no vayas a recogerlo 🙏`);
+      assert.equal(toCourier(w)[0].text, `📢 El pedido ${t.code} ya no está a tu nombre, no vayas a recogerlo`);
       outbox.length = 0;
       await notify.notifyUnassigned(99_999, w.courier.id);
       await notify.notifyUnassigned(t.id, 99_999);
@@ -1133,7 +1133,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
         const [row] = await claims();
         assert.deepEqual([row.restaurantName, row.restaurantId, row.reason, row.closing, row.conversationId, row.handledAt], ["Pizza Nona", w.restaurant.id, "datafono", false, w.restaurantConversation.id, null]);
         assert.equal(row.why, "No hay ningún datáfono pendiente registrado (el domiciliario no lo declaró).");
-        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando 🙏");
+        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando");
         assert.equal(toRestaurant(w)[0].replyTo, "wamid.claim.1");
         assert.equal(toCourier(w).length, 0);
       });
@@ -1195,7 +1195,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
         const again = await claimFor(w, { reason: "datafono", closing: false });
         assert.deepEqual(again, { kind: "central", why: "Ya se le había avisado a Pedro Gómez y el restaurante volvió a reclamar." });
         assert.equal(toCourier(w).length, 0, "no se le insiste al motorizado");
-        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando 🙏");
+        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando");
         assert.equal((await claims()).length, 1);
       });
 
@@ -1368,7 +1368,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const ticket = (await db.select().from(schema.messages).where(eq(schema.messages.tripId, t.id))).find((m) => m.role === "bot");
       await cancelTrip(t.id, { reason: "Lo pidió el restaurante", charge: false });
       await notify.notifyCancelled(t.id, w.courier.id);
-      assert.equal(toCourier(w)[0].text, `❌ Cancelaron el ${t.code}: ya no lo llevas, no vayas a recogerlo 🙏`);
+      assert.equal(toCourier(w)[0].text, `❌ Cancelaron el ${t.code}: ya no lo llevas, no vayas a recogerlo`);
       assert.equal(toCourier(w)[0].replyTo, ticket?.waMessageId ?? null);
       assert.deepEqual(toRestaurant(w).map((m) => m.text), [`❌ Tu pedido ${t.code} quedó cancelado.`]);
     });

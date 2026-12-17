@@ -48,12 +48,12 @@ describe("coverageAt: dónde cae la entrega", () => {
 describe("los textos", () => {
   it("al restaurante, sin servicio", () => {
     assert.equal(noServiceText([]), null);
-    assert.equal(noServiceText(["Navarro"]), "Qué pena, pero hasta Navarro no manejamos domicilio 🙏");
-    assert.equal(noServiceText(["Navarro", "La Buitrera", "Montebello"]), "Qué pena, pero hasta Navarro, La Buitrera y Montebello no manejamos domicilio 🙏");
+    assert.equal(noServiceText(["Navarro"]), "Qué pena, pero hasta Navarro no manejamos domicilio");
+    assert.equal(noServiceText(["Navarro", "La Buitrera", "Montebello"]), "Qué pena, pero hasta Navarro, La Buitrera y Montebello no manejamos domicilio");
   });
 
   it("al restaurante, mientras decide la central", () => {
-    assert.equal(nearEdgeText(["Bochalema"]), "Déjame confirmar con la central si llegamos hasta Bochalema 🙏 Te aviso en un momento.");
+    assert.equal(nearEdgeText(["Bochalema"]), "Déjame confirmar con la central si llegamos hasta Bochalema. Te aviso en un momento.");
   });
 
   it("a la central, con la dirección, la zona y los metros", () => {
