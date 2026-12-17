@@ -21,7 +21,7 @@
 - **Registrar restaurantes:** en el portal, menú **Restaurantes** (nombre, WhatsApp, dirección, detalle para el motorizado y coordenadas). La dirección y las coordenadas se copian de Google Maps: se busca el local por su nombre, la dirección es la de su ficha y las coordenadas salen del clic derecho sobre el pin (en el celular, manteniendo presionado). También acepta el enlace largo de Google Maps. No usa la API de Google: el punto es el que se marca, y el formulario no guarda coordenadas fuera de Cali y Jamundí.
 - **El precio** es la tabla por km del portal (menú **Tarifas**) más el ajuste fijo de la zona de servicio donde queda la entrega, salvo que una **regla de precio** de ese restaurante a esa zona lo fije. Ver «Precio del domicilio», «Reglas de precio» y «Distancia por calle», abajo. Sin ubicación no hay precio.
 - **Si Google no ubica la entrega, o no responde**, el bot le pregunta a la central si la dirección es válida y cuánto vale, y le dice al restaurante que ya le avisa. La central responde desde el panel de la conversación en el portal ([BOT.md](BOT.md), «La dirección»).
-- **Si Google falla al ubicar la recogida de un restaurante nuevo**, el bot responde «No puedo ubicar direcciones en este momento 🙏 Ya le paso tu pedido a la central» y la conversación queda en el portal con el pedido a medio armar.
+- **Si Google falla al ubicar la recogida de un restaurante nuevo**, el bot responde «No puedo ubicar direcciones en este momento. Ya le paso tu pedido a la central» y la conversación queda en el portal con el pedido a medio armar.
 - **Ubicación simulada** para pruebas y demostraciones: `GEOCODE_SIMULADO=true` (la misma dirección siempre cae en el mismo punto de Cali). El chat de prueba la usa por defecto; `npm run bot:chat -- --google` usa Google de verdad. Nunca en producción.
 - El nombre del barrio en la cotización sale de Google (o, si no lo trae, de lo que leyó el modelo). Solo es para nombrar la entrega: si hay servicio se decide con el punto en el mapa, no con ese nombre.
 - Formato exigido (torre y apto en conjuntos, etc.): [BOT.md](BOT.md), «La dirección».
@@ -318,8 +318,8 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 | Caso | Al restaurante | El pedido |
 |---|---|---|
 | Dentro | Lo de siempre: el precio y el botón | Sigue normal |
-| Cerca (≤ 100 m del borde) | «Déjame confirmar con la central si llegamos hasta … 🙏 Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
-| Fuera | «Qué pena, pero hasta … no manejamos domicilio 🙏» | Esa entrega no se pide; si no queda ninguna, no se crea el pedido |
+| Cerca (≤ 100 m del borde) | «Déjame confirmar con la central si llegamos hasta …. Te aviso en un momento.» | Queda guardado y el chat pasa a la central (consulta de cobertura) |
+| Fuera | «Qué pena, pero hasta … no manejamos domicilio» | Esa entrega no se pide; si no queda ninguna, no se crea el pedido |
 | Sin zonas | Lo de siempre | Sigue normal |
 
 - **La consulta de cobertura** usa el mismo panel que la consulta de dirección (`consultaAsesor` con `motivo: "cobertura"`, motivo «Consulta de cobertura: …» en el portal). La central ve la dirección, a cuántos metros de qué zona queda, los km de la cotización (por calle, si está encendido) y lo que vale (tabla por km más el ajuste de esa zona), y responde **Sí, se hace** (con ese precio o el que ponga) o **No se hace**. El bot retoma: el pedido con el botón de confirmar, o «no manejamos domicilio» y esa entrega se quita. Lo aplica `answerAdvisorQuery` en `apps/bot/src/bot/advisor.ts`.
@@ -332,7 +332,7 @@ En `order.ts`, con la entrega ubicada y antes de cotizar, cada entrega sin preci
 Cada zona puede tener su horario, **desde** y **hasta** (hora de Cali, igual todos los días; puede pasar la medianoche). Se pone en el mapa de zonas, al editar la zona; vacío, la zona sigue el horario general. Son dos capas: el restaurante pide dentro de su horario ([BOT.md](BOT.md), «Horario»), y dentro de ese, la entrega solo se toma si su zona está abierta.
 
 - **Qué zona manda:** la de la **entrega**. Si el punto cae en varias zonas, la más pequeña que tenga horario (`closedZoneAt` en `apps/bot/src/bot/coverage.ts`).
-- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a 21:00.». No escala. Las demás entregas del pedido siguen.
+- **Cerrada:** esa entrega no se toma y el bot le dice el horario: «Qué pena, a esta hora no puedo tomar ese domicilio. A Pance llegamos de 11:00 a 21:00.». No escala. Las demás entregas del pedido siguen.
 - **Se revisa en cada mensaje**, también en lo que ya tenía precio: un precio dado a las 8:55 en una zona que cierra a las 9:00 ya no se confirma a las 9:05.
 - **Lo ya creado sigue igual:** los pedidos confirmados no se tocan cuando la zona cierra.
 - «Probar» del mapa muestra el horario que manda en ese punto y si a esta hora se toma.

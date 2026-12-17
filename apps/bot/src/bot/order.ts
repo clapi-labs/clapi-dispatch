@@ -14,6 +14,8 @@ import {
   closedNoticeDue,
   correctedFields,
   countFields,
+  doorFromReply,
+  fullerDoor,
   parseClientCard,
   looksLikeCancelRequest,
   parseClientName,
@@ -246,7 +248,7 @@ function missingPhrase(keys: OrderFieldKey[]) {
 }
 
 const TECHNICAL_ERROR_MESSAGE =
-  "Tuve un problema técnico leyendo tu mensaje 🙏 No se perdió nada de lo que ya me diste. ¿Me lo reenvías en un momento?";
+  "Tuve un problema técnico leyendo tu mensaje. No se perdió nada de lo que ya me diste. ¿Me lo reenvías en un momento?";
 
 function cop(n: number) {
   return new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
@@ -267,6 +269,22 @@ async function save(ctx: Context, draft: OrderDraft | null, failedAttempts = 0) 
  *  conversación pasa a la central. */
 /** El mensaje del turno con los datos del pedido: la foto, o el texto con la
  *  dirección, no el saludo que llegó antes en la misma ráfaga. */
+/** Las cifras de una dirección, para saber si dos escrituras son la misma. */
+function addressDigits(address: string): string {
+  return (address.match(/\d+/g) ?? []).join("-");
+}
+
+/** La dirección de un pedido viejo, como la escribió el restaurante. */
+function oldOrderLabel(text: string): string {
+  const address = text.match(/(?:calle|cll?|carrera|cra|kr|av\.?|avenida|diagonal|dg|transversal|tv)\b[^\n/·]*\d[^\n/·]*/i)?.[0] ?? text.split("\n").find((l) => l.trim()) ?? text;
+  return address.trim().slice(0, 50);
+}
+
+/** Cita una cotización o un pedido de antes que ya no está abierto. */
+function staleOrderText(label: string): string {
+  return `Ese pedido a ${label} lo cotizaste antes y ya no lo tengo abierto. Si quieres pedirlo, envíame todos los datos otra vez (dirección, teléfono del cliente y en cuánto tiempo está listo) y te lo armo para que lo confirmes.`;
+}
+
 function dataMessageId(message: IncomingMessage): string {
   return (message.kind === "text" && message.dataMessageId) || message.waMessageId;
 }
@@ -452,7 +470,7 @@ export function splitPickup(said: string, profileName: string | null): { name: s
 
 /** Sin ubicación no hay precio, y Google no respondió (o no está
  *  configurado): no es culpa del restaurante, lo resuelve una persona. */
-const LOCATION_DOWN_MESSAGE = "No puedo ubicar direcciones en este momento 🙏 Ya le paso tu pedido a la central.";
+const LOCATION_DOWN_MESSAGE = "No puedo ubicar direcciones en este momento. Ya le paso tu pedido a la central.";
 
 /**
  * La primera entrega del mensaje que trae algo distinto de lo que ya se
@@ -487,7 +505,7 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
   if (missing.length <= 1) {
     const keys = missing[0]?.keys ?? [];
     const what = listEs([origin, keys.length ? missingPhrase(keys) : null].filter((x): x is string => !!x));
-    if (again) return `No encuentro ${what} en lo que me enviaste 🙏 ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
+    if (again) return `No encuentro ${what} en lo que me enviaste. ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
     if (!origin && keys.length === 1 && keys[0] === "listoEnMinutos") return "¿En cuánto tiempo está listo el pedido?";
     const phone = missing[0]?.d.telefonoCliente;
     if (!origin && keys.length === 1 && keys[0] === "telefonoCliente" && phone) {
@@ -497,7 +515,7 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
     return `Para pedir la moto, ¿me pasas ${what}?`;
   }
   const lines = missing.map((m) => `• ${deliveryLabel(m.d)}: ${missingPhrase(m.keys)}`);
-  const head = again ? "Todavía me falta 🙏" : `Para pedir ${quoted.length === 1 ? "la moto" : "las motos"} me falta:`;
+  const head = again ? "Todavía me falta:" : `Para pedir ${quoted.length === 1 ? "la moto" : "las motos"} me falta:`;
   return [head, origin ? `• ${origin}` : null, ...lines].filter(Boolean).join("\n");
 }
 
@@ -632,10 +650,10 @@ async function askAdvisor(ctx: Context, draft: OrderDraft, pending: DeliveryDraf
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text =
     why === "down"
-      ? `No puedo ubicar direcciones en este momento 🙏 Ya le pregunto a la central cuánto vale el domicilio a ${list}. Te aviso en un momento.`
+      ? `No puedo ubicar direcciones en este momento. Ya le pregunto a la central cuánto vale el domicilio a ${list}. Te aviso en un momento.`
       : why === "no_route"
-        ? `No puedo medir el domicilio a ${list} por calle 🙏 Ya le pregunto a la central cuánto vale. Te aviso en un momento.`
-        : `No logro ubicar ${list} en el mapa 🗺️ Ya le pregunto a la central si la dirección está bien y cuánto vale el domicilio. Te aviso en un momento 🙏`;
+        ? `No puedo medir el domicilio a ${list} por calle. Ya le pregunto a la central cuánto vale. Te aviso en un momento.`
+        : `No logro ubicar ${list} en el mapa 🗺️ Ya le pregunto a la central si la dirección está bien y cuánto vale el domicilio. Te aviso en un momento`;
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
 
@@ -772,6 +790,7 @@ async function respond(ctx: Context) {
   let confirms = false;
   let corrected = false;
   let fromImage = false;
+  let doorAnswered = false;
   let saidName: string | null = null;
   let query: "estado" | "cobertura" | null = null;
   let intent: "cotizar" | "pedir" | null = null;
@@ -909,7 +928,7 @@ async function respond(ctx: Context) {
     }
     // Solo botones, o algo que todavía no se lee (un audio, un sticker).
     if (!buttons.length) {
-      await say(conversation.id, message.phone, "Por ahora no puedo escuchar audios ni abrir archivos 🙏 ¿Me escribes la dirección de entrega?");
+      await say(conversation.id, message.phone, "Por ahora no puedo escuchar audios ni abrir archivos. ¿Me escribes la dirección de entrega?");
       return;
     }
     if (pressedConfirm && draft.entregas.some((d) => d.cotizacion)) confirms = true;
@@ -967,7 +986,7 @@ async function respond(ctx: Context) {
     }
     const images = (await Promise.all(imageIds.map(downloadImage))).filter((i): i is DownloadedImage => !!i);
     if (imageIds.length && !images.length && !text.trim() && !pins.length) {
-      await say(conversation.id, message.phone, "No pude abrir la imagen 🙏 ¿Me escribes la dirección de entrega?");
+      await say(conversation.id, message.phone, "No pude abrir la imagen. ¿Me escribes la dirección de entrega?");
       return;
     }
     const extraction = await interpretMessage(text, draft, images);
@@ -1068,7 +1087,13 @@ async function respond(ctx: Context) {
     // código («¿ya llegó el B-12?»).
     // Un mensaje suyo que no es el que creó el pedido, pero trae sus datos
     // (el teléfono o la dirección), también es ese pedido.
-    const quotedOwn = message.replyTo && !images.length && !pins.length && !claim ? await quotedOwnOrder(conversation.id, message.replyTo, now) : null;
+    // Sin borrador, la cotización del bot citada también lleva a los datos que
+    // cotizó: «Intervenir» o «Devolver al bot» borran el borrador, y el «Ya
+    // está» que responde a esa cotización igual es ese pedido (16/12).
+    const quotedOwn =
+      message.replyTo && !images.length && !pins.length && !claim
+        ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: !before.entregas.length })
+        : null;
     const quoted =
       (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ??
       (quotedOwn && "trip" in quotedOwn ? quotedOwn.trip : null) ??
@@ -1079,7 +1104,27 @@ async function respond(ctx: Context) {
     // Se retoma con lo del mensaje citado y lo que dice ahora. Lo que no se
     // puede retomar así pasa a la central: nunca se aplica a otro pedido
     // (15/12: «Pueden en 15?» le cambió la hora al que ya iba en la moto).
-    const quotedOrder = !quoted && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
+    // Si sin borrador vuelve a mandar el pedido completo citando el que no se
+    // creó, es un pedido nuevo como cualquiera (16/12: lo reenvió y pasó a la central).
+    // Cita una cotización o un pedido de antes (16/12): el bot solo tiene abierto
+    // el último, así que no adivina a cuál se refiere ni lo retoma a medias. Si
+    // el mensaje citado no trae el teléfono del cliente, o ya está armando otro
+    // pedido, le dice cuál era y le pide los datos completos otra vez.
+    if (message.replyTo && !quoted && !claim && !images.length && !pins.length && !extraction.fields.entregas.some((e) => !!e.direccionEntrega)) {
+      const old = before.entregas.length ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: true }) : quotedOwn;
+      if (old && "text" in old && !extraction.cancel && !looksLikeDropDraft(text) && !dropLastOf(text, [0, 0]).length) {
+        const label = oldOrderLabel(old.text);
+        const live = (e: DeliveryDraft) => !!e.mensajeOrigen && e.mensajeOrigen === old.id;
+        const isLive = before.mensajeOrigen === old.id || before.entregas.some((e) => live(e) || (!!e.direccionEntrega && addressDigits(e.direccionEntrega) === addressDigits(label)));
+        const complete = /\d{7,}/.test(old.text.replace(/[\s-]/g, ""));
+        if (!isLive && (before.entregas.length || !complete)) {
+          await say(conversation.id, message.phone, staleOrderText(label), { replyTo: message.waMessageId });
+          return;
+        }
+      }
+    }
+    const resent = !before.entregas.length && extraction.fields.entregas.some((e) => !!e.direccionEntrega);
+    const quotedOrder = !quoted && !resent && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
     if (quotedOrder) {
       // «ese ya no» (`dropLastOf`) también: el citado es el que no va.
       if (extraction.cancel || looksLikeDropDraft(text) || dropLastOf(text, [0, 0]).length) {
@@ -1093,6 +1138,7 @@ async function respond(ctx: Context) {
         return;
       }
       extraction.fields = again.fields;
+      if (saysReadyNow(text)) extraction.fields.entregas = extraction.fields.entregas.map((e) => (e.listoEnMinutos == null ? { ...e, listoEnMinutos: 0 } : e));
       extraction.confirms = false;
       extraction.cancel = null;
       extraction.query = query = null;
@@ -1304,8 +1350,23 @@ async function respond(ctx: Context) {
     const doorText = text.trim().replace(/^[:;,.\-–]+\s*/, "");
     if (saysNotAUnit(text) || (doorPending.length && NOT_APPLICABLE.test(doorText)) || (onlyDoorLeft && BARE_NO.test(text))) {
       for (const d of doorPending) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
+      doorAnswered = doorPending.length > 0;
     } else if (doorPending.length === 1 && images.length <= 1 && (DOOR_ANSWER.test(doorText) || DOOR_WORDS.test(doorText) || (onlyDoorLeft && DOOR_NUMBER.test(doorText)))) {
       doorPending[0].detalleDireccion = doorText.replace(/^en\s+/i, "").replace(/^./, (c) => c.toUpperCase());
+      doorAnswered = true;
+    } else if (doorPending.length === 1 && images.length <= 1) {
+      // La puerta dicha de otra forma o entre otras líneas del turno («503d», «D-503»,
+      // «106 torre 1», «la persona está en portería»; 16/12).
+      const said = doorFromReply(text);
+      if (said) {
+        doorPending[0].detalleDireccion = said;
+        doorAnswered = true;
+      }
+    }
+    // El modelo dejó el apto afuera («106 torre 1» quedó «Torre 1»): se completa con lo escrito.
+    for (const d of draft.entregas) {
+      const fuller = fullerDoor(d.detalleDireccion, text);
+      if (fuller) d.detalleDireccion = fuller;
     }
     // De qué mensaje sale cada entrega nueva, para citar ese en su viaje: con
     // una foto por pedido, la suya; si no, el mensaje del turno con los datos.
@@ -1422,7 +1483,7 @@ async function respond(ctx: Context) {
   }
 
   const located = (d: OrderDraft) => d.entregas.filter((e) => e.ubicacionEntrega).length;
-  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known);
+  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known) || doorAnswered;
 
   // 2. Sin dirección no hay cotización: es lo primero que se pide. Una entrega
   // sin dirección (solo un teléfono suelto, por ejemplo) espera a tenerla.
@@ -1512,10 +1573,10 @@ async function respond(ctx: Context) {
   // Lo que el mapa no ubique (o si no responde) se le pregunta a la central:
   // si la dirección es válida y cuánto vale.
   if (leftOut.length) {
-    await say(conversation.id, message.phone, `Dejo por fuera ${leftOut.map((a) => `«${a}»`).join(" y ")}: la central no la encontró. Si sí va, mándame la dirección corregida o la ubicación 🙏`);
+    await say(conversation.id, message.phone, `Dejo por fuera ${leftOut.map((a) => `«${a}»`).join(" y ")}: la central no la encontró. Si sí va, mándame la dirección corregida o la ubicación.`);
   }
   if (quotedOnly.length) {
-    await say(conversation.id, message.phone, `${listEs(quotedOnly)} quedó solo cotizado. Si también va, mándamelo completo 🙏`);
+    await say(conversation.id, message.phone, `${listEs(quotedOnly)} quedó solo cotizado. Si también va, mándamelo completo`);
   }
   if (droppedOrders.length) {
     await say(conversation.id, message.phone, `Listo, dejo por fuera ${droppedOrders.length > 1 ? "los domicilios a" : "el domicilio a"} ${listEs(droppedOrders)} 👍 Si después lo necesitas, cita ese mensaje y escríbeme *confirmado*.`);
@@ -1533,7 +1594,7 @@ async function respond(ctx: Context) {
     await say(
       conversation.id,
       message.phone,
-      `La central no encontró ${stillRejected.map((d) => `«${fullAddress(d)}»`).join(" ni ")} 🙏 Corrígeme la dirección con el número completo y el barrio, o mándame la ubicación. Si ese pedido ya no va, dime «ya no va».`,
+      `La central no encontró ${stillRejected.map((d) => `«${fullAddress(d)}»`).join(" ni ")}. Corrígeme la dirección con el número completo y el barrio, o mándame la ubicación. Si ese pedido ya no va, dime «ya no va».`,
       { replyTo: originQuote(ctx, draft) },
     );
     return;
@@ -1724,7 +1785,16 @@ async function respond(ctx: Context) {
     const reason = reply.summary ? "sin confirmar el servicio" : "sin los datos que faltan";
     if (priceChanged) await save(ctx, draft);
     else if (!(await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos ${reason}.`, corrected))) return;
-    const replyText = !priceChanged && !reply.summary && progressed ? `Anotado ✅\n\n${reply.text}` : reply.text;
+    // Con varias cotizaciones seguidas, un «ya está listo» o un «en 10» sin citar se aplica a la
+    // última (15/12). Se le dice a cuál, para que corrija si era otra.
+    const onlyAddsToQuote =
+      before.etapa === "cotizado" &&
+      before.entregas.length === 1 &&
+      draft.entregas.length === 1 &&
+      !before.entregas[0].telefonoCliente &&
+      draft.entregas[0].direccionEntrega === before.entregas[0].direccionEntrega;
+    const quoteRef = onlyAddsToQuote ? ` para ${deliveryLabel(draft.entregas[0])}` : "";
+    const replyText = !priceChanged && !reply.summary && progressed ? `Anotado ✅${quoteRef}\n\n${reply.text}${onlyAddsToQuote ? "\n\n¿Era otra dirección? Cita el mensaje de su precio o mándame los datos de nuevo." : ""}` : reply.text;
     await say(conversation.id, message.phone, replyText, { replyTo, buttons: reply.buttons });
     return;
   }

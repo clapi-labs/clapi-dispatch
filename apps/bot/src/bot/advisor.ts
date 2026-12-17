@@ -80,7 +80,7 @@ async function applyAdvisorAnswer(conversationId: number, answers: AdvisorAnswer
     await say(
       conversationId,
       conversation.phone,
-      `La central no encuentra ${invalid.join(" ni ")} 🙏 ¿Me confirmas la dirección con el número completo y el barrio? También puedes enviarme la ubicación.`,
+      `La central no encuentra ${invalid.join(" ni ")}. ¿Me confirmas la dirección con el número completo y el barrio? También puedes enviarme la ubicación.`,
       { replyTo },
     );
     return { ok: true, rejected: true };
@@ -131,7 +131,7 @@ async function answerCoverage(conversation: ConversationRow, draft: ReturnType<t
   // No quedó nada por pedir: el pedido no se crea.
   if (!draft.entregas.some((d) => d.cotizacion)) {
     await updateConversation(conversation.id, { botPaused: false, escalationReason: null, failedAttempts: 0, draft: null });
-    await say(conversation.id, conversation.phone, refusal ?? "Qué pena, pero hasta allá no manejamos domicilio 🙏", { replyTo });
+    await say(conversation.id, conversation.phone, refusal ?? "Qué pena, pero hasta allá no manejamos domicilio", { replyTo });
     return { ok: true };
   }
 
@@ -152,8 +152,8 @@ export function waitingForCentralText(draft: ReturnType<typeof normalizeDraft>):
   const labels = query.entregas.map((i) => draft.entregas[i]).filter(Boolean).map((d) => `«${fullAddress(d)}»`);
   const what = labels.length ? labels.join(" y ") : "la dirección";
   return query.motivo === "cobertura"
-    ? `Sigo esperando que la central me confirme si llegamos a ${what} 🙏 Te aviso apenas me responda.`
-    : `Sigo esperando que la central me confirme ${what} 🙏 Te aviso apenas me responda.`;
+    ? `Sigo esperando que la central me confirme si llegamos a ${what}. Te aviso apenas me responda.`
+    : `Sigo esperando que la central me confirme ${what}. Te aviso apenas me responda.`;
 }
 
 /**

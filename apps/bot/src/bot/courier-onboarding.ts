@@ -277,7 +277,7 @@ export async function handleOnboardingButton(
       botPaused: true,
       escalationReason: `Activación de ${courier.name}: pidió ayuda para configurar su cuenta o GPS.`,
     });
-    await say(conversation.id, message.phone, "Listo 🙏 Ya le avisamos a la central para que te ayude a configurar tu cuenta.");
+    await say(conversation.id, message.phone, "Listo. Ya le avisamos a la central para que te ayude a configurar tu cuenta.");
     return;
   }
 

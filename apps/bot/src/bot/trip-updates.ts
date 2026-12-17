@@ -231,7 +231,7 @@ async function applyCustomerComing(ctx: Context, trip: Trip) {
       escalationReason: `El cliente del ${trip.code} ya contestó, pero ${courier} ya iba de regreso con el pedido. Coordina si vuelve a entregarlo.`,
       failedAttempts: 0,
     });
-    await say(ctx.conversation.id, ctx.phone, `${courier} ya iba de regreso con el ${trip.code} porque se cumplió la espera. Le aviso a la central para que lo coordine 🙏`, opts);
+    await say(ctx.conversation.id, ctx.phone, `${courier} ya iba de regreso con el ${trip.code} porque se cumplió la espera. Le aviso a la central para que lo coordine`, opts);
     return;
   }
   await say(ctx.conversation.id, ctx.phone, `Listo ✅ Le aviso a ${courier} que el cliente ya sale.`, opts);

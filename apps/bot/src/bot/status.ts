@@ -212,7 +212,7 @@ export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>): string {
 
 /** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
 export function fullText(retryMin: number): string {
-  return `En este momento tenemos mucha demanda 🙏 Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
+  return `En este momento tenemos mucha demanda. Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
 }
 
 /** El tiempo empeoró entre la cotización y el «sí»: se le muestra antes de confirmar. */
@@ -298,14 +298,14 @@ export function delayComplaintReason(codes: string[]): string {
   return `Reclama demora: el domiciliario ${codes.length === 1 ? `del ${codes[0]}` : `de ${codes.join(", ")}`} no ha llegado. Llámalo y confírmale al restaurante.`;
 }
 
-export const DELAY_COMPLAINT_ACK = "Ya le aviso a la central para que lo llame y te confirmamos 🙏";
+export const DELAY_COMPLAINT_ACK = "Ya le aviso a la central para que lo llame y te confirmamos";
 
 /** Pregunta por un pedido que ya debería tener moto y no la tiene. */
 export function unassignedReason(codes: string[]): string {
   return `Pregunta por ${codes.length === 1 ? `el ${codes[0]}` : codes.join(", ")}: sigue sin domiciliario. Asígnalo en Viajes y confírmale al restaurante.`;
 }
 
-export const UNASSIGNED_ACK = "Ya le aviso a la central para que te asigne el domiciliario y te confirmamos 🙏";
+export const UNASSIGNED_ACK = "Ya le aviso a la central para que te asigne el domiciliario y te confirmamos";
 
 /** Una línea por pedido: dónde va y quién lo lleva (solo el nombre). */
 function describe(row: Row, withAddress: boolean) {
@@ -347,7 +347,7 @@ export function repeatedStatusReason(code: string): string {
   return `Pregunta otra vez por el ${code} y sigue igual. Llama al domiciliario y confírmale al restaurante.`;
 }
 
-export const REPEATED_STATUS_ACK = "Sigue igual que hace un momento 🙏 Ya le pedí a la central que lo revise y te confirmamos.";
+export const REPEATED_STATUS_ACK = "Sigue igual que hace un momento. Ya le pedí a la central que lo revise y te confirmamos.";
 
 /** La respuesta ya se le dio hace poco, con las mismas palabras. */
 async function saidRecently(conversationId: number, text: string, now: number) {
