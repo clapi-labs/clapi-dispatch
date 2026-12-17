@@ -1068,7 +1068,13 @@ async function respond(ctx: Context) {
     // código («¿ya llegó el B-12?»).
     // Un mensaje suyo que no es el que creó el pedido, pero trae sus datos
     // (el teléfono o la dirección), también es ese pedido.
-    const quotedOwn = message.replyTo && !images.length && !pins.length && !claim ? await quotedOwnOrder(conversation.id, message.replyTo, now) : null;
+    // Sin borrador, la cotización del bot citada también lleva a los datos que
+    // cotizó: «Intervenir» o «Devolver al bot» borran el borrador, y el «Ya
+    // está» que responde a esa cotización igual es ese pedido (16/12).
+    const quotedOwn =
+      message.replyTo && !images.length && !pins.length && !claim
+        ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: !before.entregas.length })
+        : null;
     const quoted =
       (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ??
       (quotedOwn && "trip" in quotedOwn ? quotedOwn.trip : null) ??
@@ -1079,7 +1085,10 @@ async function respond(ctx: Context) {
     // Se retoma con lo del mensaje citado y lo que dice ahora. Lo que no se
     // puede retomar así pasa a la central: nunca se aplica a otro pedido
     // (15/12: «Pueden en 15?» le cambió la hora al que ya iba en la moto).
-    const quotedOrder = !quoted && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
+    // Si sin borrador vuelve a mandar el pedido completo citando el que no se
+    // creó, es un pedido nuevo como cualquiera (16/12: lo reenvió y pasó a la central).
+    const resent = !before.entregas.length && extraction.fields.entregas.some((e) => !!e.direccionEntrega);
+    const quotedOrder = !quoted && !resent && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
     if (quotedOrder) {
       // «ese ya no» (`dropLastOf`) también: el citado es el que no va.
       if (extraction.cancel || looksLikeDropDraft(text) || dropLastOf(text, [0, 0]).length) {
@@ -1093,6 +1102,7 @@ async function respond(ctx: Context) {
         return;
       }
       extraction.fields = again.fields;
+      if (saysReadyNow(text)) extraction.fields.entregas = extraction.fields.entregas.map((e) => (e.listoEnMinutos == null ? { ...e, listoEnMinutos: 0 } : e));
       extraction.confirms = false;
       extraction.cancel = null;
       extraction.query = query = null;

@@ -141,12 +141,26 @@ const QUOTED_ORDER_HOURS = 6;
  * había dejado por fuera). `null` si la cita es de otra cosa: un mensaje del
  * bot, uno sin pedido o uno viejo.
  */
-export async function quotedOwnOrder(conversationId: number, quotedWaMessageId: string, now: Date): Promise<{ trip: Trip } | { text: string } | null> {
+export async function quotedOwnOrder(
+  conversationId: number,
+  quotedWaMessageId: string,
+  now: Date,
+  { throughBot = false } = {},
+): Promise<{ trip: Trip } | { text: string } | null> {
   const [row] = await db
-    .select({ text: schema.messages.text, role: schema.messages.role, tripId: schema.messages.tripId, at: schema.messages.createdAt })
+    .select({
+      text: schema.messages.text,
+      role: schema.messages.role,
+      tripId: schema.messages.tripId,
+      at: schema.messages.createdAt,
+      replyTo: schema.messages.replyToWaMessageId,
+    })
     .from(schema.messages)
     .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.waMessageId, quotedWaMessageId)))
     .limit(1);
+  // Con `throughBot`, un mensaje del bot sin pedido (una cotización) lleva al
+  // mensaje del restaurante al que respondía.
+  if (throughBot && row?.role === "bot" && !row.tripId && row.replyTo) return quotedOwnOrder(conversationId, row.replyTo, now);
   if (!row || row.role !== "restaurant" || row.tripId || !row.text?.trim()) return null;
   const since = new Date(now.getTime() - QUOTED_ORDER_HOURS * 60 * 60_000);
   if (row.at < since) return null;
