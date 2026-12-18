@@ -77,6 +77,18 @@ describe("isAppLinkRequest: quién pide la app y quién cuenta un problema", () 
   });
 });
 
+describe("el dominio del enlace: la app tiene el suyo", () => {
+  it("con APP_HOST el enlace va a ese dominio; sin él, al del portal", async () => {
+    const { appLinkUrl } = await import("@/bot/courier-app-link");
+    process.env.PORTAL_HOST = "portal.test";
+    delete process.env.APP_HOST;
+    assert.equal(appLinkUrl("abc"), "https://portal.test/m/entrar?t=abc");
+    process.env.APP_HOST = "https://app.test/";
+    assert.equal(appLinkUrl("abc"), "https://app.test/m/entrar?t=abc");
+    delete process.env.APP_HOST;
+  });
+});
+
 describe("el enlace de la app por WhatsApp (Postgres)", { skip: integrationSkip }, () => {
   after(async () => {
     restoreMocks();
