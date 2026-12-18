@@ -38,7 +38,7 @@ export function isConnectWord(text: string): boolean {
 
 /** El dominio del portal sale de `PORTAL_HOST`; sin él no hay a dónde mandarlo. */
 export function appLinkUrl(token: string): string | null {
-  return env.portalHost ? `https://${env.portalHost}/m/entrar?t=${encodeURIComponent(token)}` : null;
+  return env.appHost ? `https://${env.appHost}/m/entrar?t=${encodeURIComponent(token)}` : null;
 }
 
 export function appLinkText(courierName: string, url: string, code?: string): string {
@@ -58,7 +58,7 @@ export type AppLinkResult = { ok: true } | { ok: false; reason: "unknown" | "no_
 export async function sendCourierAppLink(courierId: number): Promise<AppLinkResult & { send?: SendResult }> {
   const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
   if (!courier || !courier.active || courier.simulated) return { ok: false, reason: "unknown" };
-  if (!env.portalHost) return { ok: false, reason: "no_portal" };
+  if (!env.appHost) return { ok: false, reason: "no_portal" };
   const { token, code } = await createCourierAppLinkWithCode(courier.id);
   const url = appLinkUrl(token);
   if (!url) return { ok: false, reason: "no_portal" };
@@ -68,6 +68,6 @@ export async function sendCourierAppLink(courierId: number): Promise<AppLinkResu
 
 /** El enlace al conectarse («hola», fin de la activación): solo si todavía no tiene la app abierta en ningún celular. */
 export async function sendAppLinkIfNew(courierId: number): Promise<boolean> {
-  if (!env.portalHost || (await courierHasAppSession(courierId))) return false;
+  if (!env.appHost || (await courierHasAppSession(courierId))) return false;
   return (await sendCourierAppLink(courierId)).ok;
 }

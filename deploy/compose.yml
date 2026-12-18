@@ -14,6 +14,8 @@ services:
     environment:
       PORTAL_HOST: ${PORTAL_HOST:?falta PORTAL_HOST en .env}
       BOT_HOST: ${BOT_HOST:?falta BOT_HOST en .env}
+      # Dominio propio de la app del domiciliario (opcional): ver el Caddyfile.
+      APP_HOST: ${APP_HOST:-http://app.invalid}
       ACME_EMAIL: ${ACME_EMAIL:?falta ACME_EMAIL en .env}
     volumes:
       # :z = etiqueta SELinux. Sin efecto en Ubuntu; necesario en Fedora/RHEL.
@@ -80,6 +82,8 @@ services:
       BOT_HOST: ${BOT_HOST:-}
       # El enlace a la política de tratamiento de datos que se le manda al domiciliario.
       PORTAL_HOST: ${PORTAL_HOST:-}
+      # La app del domiciliario (`/m`) en su propio dominio; vacío = el del portal.
+      APP_HOST: ${APP_HOST:-}
       # Solo en staging: "1" enciende el simulador (docs/OPERACION.md, «Simulador»).
       SIMULATOR_ENABLED: ${SIMULATOR_ENABLED:-}
       # Fotos de los chats: el bot las baja de Meta, las achica y las guarda aquí; el
@@ -124,6 +128,8 @@ services:
       SIMULATOR_ENABLED: ${SIMULATOR_ENABLED:-}
       BOT_URL: http://bot:3001
       BOT_HOST: ${BOT_HOST:-}
+      # La app del domiciliario en su propio dominio: ahí `/` lleva a `/m` (proxy.ts).
+      APP_HOST: ${APP_HOST:-}
       # Política de tratamiento de datos (/tratamiento-de-datos): el responsable. Fuera del repo, que es público.
       PRIVACY_OWNER_NAME: ${PRIVACY_OWNER_NAME:-}
       PRIVACY_OWNER_NIT: ${PRIVACY_OWNER_NIT:-}
