@@ -1,4 +1,4 @@
-import { DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { CANCEL_CONFIRM_PREFIX, CANCEL_KEEP_PREFIX, DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
@@ -349,7 +349,8 @@ async function claimPending(conversation: Conversation, throughId: number) {
 
 /** Los botones que responden una pregunta del bot («¿de cuál pedido?»): van
  *  en su propio turno, no se juntan con lo demás de la ráfaga. */
-const answersQuestion = (id: string) => id.startsWith(PICK_TRIP_PREFIX) || id.startsWith(STATUS_TRIP_PREFIX);
+const answersQuestion = (id: string) =>
+  id.startsWith(PICK_TRIP_PREFIX) || id.startsWith(STATUS_TRIP_PREFIX) || id.startsWith(CANCEL_CONFIRM_PREFIX) || id.startsWith(CANCEL_KEEP_PREFIX);
 
 /** Hasta cuánto después de que la central le escribió, lo que conteste el
  *  restaurante se toma como respuesta a la central. */

@@ -312,6 +312,7 @@ describe("medición de costos por servicio (#154)", { skip: integrationSkip }, (
   it("un pedido cancelado aparece con quién lo canceló y lo que alcanzó a costar", async () => {
     const [byRestaurant] = await placeOrder(delivery());
     await says("cancela el pedido", { entregas: [], cancelar: true });
+    await presses(`cancelar:${byRestaurant.id}`);
     const [byCentral] = await placeOrder(delivery({ direccionEntrega: "Calle 20 # 8-30" }));
     assert.ok(await cancelTrip(byCentral.id, { reason: "Pedido duplicado o de prueba", charge: false }));
 

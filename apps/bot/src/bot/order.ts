@@ -6,8 +6,15 @@ import {
   OTHER_DAY_QUOTE_NOTE,
   mentionsAnotherDay,
   otherDayReason,
+  CANCEL_ASK_PREFIX,
+  CANCEL_CONFIRM_PREFIX,
+  CANCEL_KEEP_PREFIX,
+  cancelAskText,
+  cancelKeptText,
   cancelReason,
   cancelReceivedText,
+  confirmsCancel,
+  keepsOrder,
   ERRAND_RECEIVED_MESSAGE,
   ESCALATION_MESSAGE,
   MAX_CLARIFICATION_ATTEMPTS,
@@ -111,7 +118,7 @@ import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
+import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, tripPickedUp, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage, parseDelivery } from "@/services/openai/extract";
@@ -330,12 +337,13 @@ async function closedForOrders(ctx: Context, opensAt: string, now: Date) {
 }
 
 /**
- * Pide cancelar un pedido ya creado. Si la moto todavía no lo recogió, el bot lo
- * cancela de una vez (sin cobro, la regla de la agencia), le avisa a la moto que
- * no vaya y se lo confirma al restaurante. Si ya lo recogió, hay que coordinar
- * la devolución y el cobro: el chat pasa a la central con el pedido en el
- * motivo. Sin decir cuál y con varios abiertos, también la central, que ve todos
- * en el motivo. El borrador que hubiera se conserva.
+ * Pide cancelar un pedido ya creado. Nunca se cancela de inmediato: con un solo
+ * pedido de por medio se le pregunta con dos botones («Sí, cancelar» y «No,
+ * mantenerlo»), igual que se le pide confirmar los datos antes de pedir la moto
+ * (un «el cliente quiere cancelar» o un «no cancelar» seguido no debe dejar el
+ * pedido cancelado). Al confirmar corre `cancelConfirmed`. Sin decir cuál y con
+ * varios abiertos, pasa a la central, que ve todos en el motivo. El borrador que
+ * hubiera se conserva.
  */
 async function cancelRequested(ctx: Context, quoted: Trip | null) {
   const { conversation, message } = ctx;
@@ -352,16 +360,78 @@ async function cancelRequested(ctx: Context, quoted: Trip | null) {
     return;
   }
   if (trips.length === 1) {
-    const cancelled = await cancelTrip(trips[0].id, { reason: CANCEL_REASONS[0], charge: false, onlyBeforePickup: true });
-    if (cancelled) {
-      await notifyCancelled(trips[0].id, cancelled.courierId);
-      return;
-    }
+    const [trip] = trips;
+    await say(conversation.id, message.phone, cancelAskText(trip.code, await tripPickedUp(trip.id)), {
+      replyTo: trip.sourceWaMessageId,
+      tripId: trip.id,
+      buttons: [
+        { id: `${CANCEL_CONFIRM_PREFIX}${trip.id}`, title: "Sí, cancelar" },
+        { id: `${CANCEL_KEEP_PREFIX}${trip.id}`, title: "No, mantenerlo" },
+      ],
+    });
+    return;
   }
+  await escalateCancel(ctx, trips);
+}
+
+/** El chat pasa a la central con los pedidos que pidió cancelar en el motivo. */
+async function escalateCancel(ctx: Context, trips: Trip[]) {
+  const { conversation, message } = ctx;
   noteTrips(trips.map((t) => t.id));
   const codes = trips.map((t) => t.code);
   await updateConversation(conversation.id, { botPaused: true, escalationReason: cancelReason(codes), failedAttempts: 0 });
   await say(conversation.id, message.phone, cancelReceivedText(codes), trips.length === 1 ? { replyTo: trips[0].sourceWaMessageId, tripId: trips[0].id } : undefined);
+}
+
+/**
+ * Confirmó la cancelación. Si la moto todavía no lo recogió, el bot lo cancela
+ * (sin cobro, la regla de la agencia), le avisa a la moto que no vaya y se lo
+ * confirma al restaurante. Si ya lo recogió, hay que coordinar la devolución y
+ * el cobro: el chat pasa a la central.
+ */
+async function cancelConfirmed(ctx: Context, trip: Trip) {
+  const cancelled = await cancelTrip(trip.id, { reason: CANCEL_REASONS[0], charge: false, onlyBeforePickup: true });
+  if (cancelled) {
+    await notifyCancelled(trip.id, cancelled.courierId);
+    return;
+  }
+  await escalateCancel(ctx, [trip]);
+}
+
+/**
+ * Respondió la pregunta de cancelar, con el botón (`cancelar:<viaje>` o
+ * `mantener:<viaje>`) o escribiendo «sí» / «no». Si el pedido ya no está abierto
+ * (se entregó o se canceló mientras tanto), se le dice cómo quedó.
+ */
+async function answerCancel(ctx: Context, trip: Trip | null, confirms: boolean) {
+  const { conversation, message } = ctx;
+  if (!trip || trip.conversationId !== conversation.id) {
+    await say(conversation.id, message.phone, "No encuentro ese pedido 🤔 ¿Me dices el código?");
+    return;
+  }
+  const options = { replyTo: trip.sourceWaMessageId, tripId: trip.id };
+  if (trip.status === "delivered" || trip.status === "cancelled") {
+    await say(conversation.id, message.phone, `El pedido ${trip.code} ya estaba ${trip.status === "delivered" ? "entregado" : "cancelado"} ✅`, options);
+    return;
+  }
+  if (!confirms) {
+    await say(conversation.id, message.phone, cancelKeptText(trip.code), options);
+    return;
+  }
+  await cancelConfirmed(ctx, trip);
+}
+
+/** El pedido por el que el bot acaba de preguntar si cancelar, si esa pregunta
+ *  fue lo último que dijo (para leer un «sí» o un «no» escrito). */
+async function pendingCancelTrip(conversationId: number): Promise<Trip | null> {
+  const [last] = await db
+    .select({ text: schema.messages.text, tripId: schema.messages.tripId })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "bot")))
+    .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
+    .limit(1);
+  if (!last?.tripId || !last.text?.startsWith(CANCEL_ASK_PREFIX)) return null;
+  return getTrip(last.tripId);
 }
 
 /** El último mensaje del bot en el chat fue este texto. */
@@ -849,6 +919,23 @@ async function respond(ctx: Context) {
     if (trip && trip.conversationId === conversation.id) await answerStatus(conversation, message.phone, trip);
     else await say(conversation.id, message.phone, "No encuentro ese pedido 🤔 ¿Me dices el código?");
     return;
+  }
+
+  // Respondió «¿Confirmas que quieres cancelar el J-02?»: con el botón, o
+  // escribiendo «sí» / «no» si esa pregunta fue lo último que dijo el bot.
+  const cancelButton = buttons.find((id) => id.startsWith(CANCEL_CONFIRM_PREFIX) || id.startsWith(CANCEL_KEEP_PREFIX));
+  if (cancelButton) {
+    const confirmsIt = cancelButton.startsWith(CANCEL_CONFIRM_PREFIX);
+    const trip = await getTrip(Number(cancelButton.slice((confirmsIt ? CANCEL_CONFIRM_PREFIX : CANCEL_KEEP_PREFIX).length)));
+    await answerCancel(ctx, trip, confirmsIt);
+    return;
+  }
+  if (!!text.trim() && !imageIds.length && !pins.length && !buttons.length && (confirmsCancel(text) || keepsOrder(text))) {
+    const pending = await pendingCancelTrip(conversation.id);
+    if (pending) {
+      await answerCancel(ctx, pending, confirmsCancel(text));
+      return;
+    }
   }
 
   // Un saludo suelto («hola», «buenas tardes»): no pide nada, así que no pasa
