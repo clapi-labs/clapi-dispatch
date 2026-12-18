@@ -12,9 +12,8 @@ export const metadata: Metadata = {
   title: `${BRAND.client.name} · Domiciliarios`,
   description: "Tus pedidos, tu ruta y tus finanzas",
   manifest: "/m/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Domiciliarios", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "Domiciliarios", statusBarStyle: "black-translucent" },
   icons: { icon: "/icons/icon-192.png", apple: "/icons/apple-touch-icon.png" },
-  // Ni la central ni un buscador tienen nada que hacer aquí.
   robots: { index: false, follow: false },
 };
 
@@ -24,7 +23,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#532ce1",
+  themeColor: "#0d0b14",
 };
 
 export default function CourierAppLayout({ children }: { children: React.ReactNode }) {

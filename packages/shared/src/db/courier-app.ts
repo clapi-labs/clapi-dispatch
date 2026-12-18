@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
 
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
 import { hashPassword } from "../auth/password";
 import { AGENCY_RATE } from "../domain/courier-day-report";
@@ -309,7 +309,7 @@ export type AppDebt = {
 };
 
 export type AppHome = {
-  courier: { id: number; name: string; photo: string | null; status: "available" | "busy" | "paused" | "offline"; /** Pidió desconectarse: termina lo que lleva y no recibe más. */ endingShift: boolean };
+  courier: { id: number; name: string; /** Su número de WhatsApp, como lo tiene la central. */ phone: string; photo: string | null; status: "available" | "busy" | "paused" | "offline"; /** Pidió desconectarse: termina lo que lleva y no recibe más. */ endingShift: boolean };
   gps: { updatedAt: string | null; moving: boolean | null };
   /** En el orden de su ruta: el primero es el de ahora. */
   trips: AppTrip[];
@@ -457,7 +457,7 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   const route = await knownCourierRoute(courierId);
   const [tripList, debts] = await Promise.all([courierAppTrips(courierId, route), courierAppDebts(courierId, route)]);
   return {
-    courier: { id: courier.id, name: courier.name, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
+    courier: { id: courier.id, name: courier.name, phone: courier.phone, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
     gps: { updatedAt: courier.locationUpdatedAt?.toISOString() ?? null, moving: courier.locationMoving },
     trips: tripList,
     steps: courierAppSteps(route),
@@ -516,6 +516,81 @@ async function earnings(courierId: number, from: Date, to: Date): Promise<(AppFi
 }
 
 const sum = (lines: { amount: number }[]) => lines.reduce((total, l) => total + l.amount, 0);
+
+// ---------------------------------------------------------------------------
+// Historial del día
+// ---------------------------------------------------------------------------
+
+/** Cómo terminó un servicio de hoy: entregado, en portería, devuelto sin entregar o cancelado. */
+export type HistoryStatus = "delivered" | "gate" | "undelivered" | "cancelled";
+
+/** Un servicio ya cerrado de la jornada, para la pestaña «Historial» de la app. */
+export type AppHistoryItem = {
+  id: number;
+  code: string;
+  restaurant: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  deliveryAddress: string;
+  /** Lo que ganó con este servicio: el domicilio (con el recargo del datáfono) si lo entregó, el cobro de cancelación si lo cancelaron con cobro, 0 si no. */
+  deliveryFee: number;
+  /** Lo que cobró al cliente; nulo si ya venía pagado o no llegó a cobrarlo. */
+  collectAmount: number | null;
+  paymentMethod: "efectivo" | "datafono" | "transferencia" | null;
+  status: HistoryStatus;
+  /** Cuándo se cerró (ISO). */
+  at: string;
+  notes: string | null;
+};
+
+/**
+ * Los servicios de este domiciliario que se cerraron en la jornada de `now` (la misma de «Finanzas»,
+ * con el corte a la 1:30 a. m.): entregados, dejados en portería, devueltos porque el cliente no
+ * contestó y cancelados. El más reciente primero. Lo que no llegó a recoger no enseña al cliente
+ * ni su dirección exacta, igual que en «Pedidos».
+ */
+export async function courierAppHistory(courierId: number, now = new Date()): Promise<AppHistoryItem[]> {
+  const from = dayStart(bogotaDate(now));
+  const to = new Date(from.getTime() + 24 * 60 * 60_000);
+  const rows = await db
+    .select({ trip: trips, assignment: assignments })
+    .from(assignments)
+    .innerJoin(trips, eq(trips.id, assignments.tripId))
+    .where(
+      and(
+        eq(assignments.courierId, courierId),
+        or(
+          and(eq(trips.status, "delivered"), gte(assignments.deliveredAt, from), lt(assignments.deliveredAt, to)),
+          and(eq(trips.status, "cancelled"), gte(trips.cancelledAt, from), lt(trips.cancelledAt, to)),
+          and(inArray(trips.status, ["assigned", "en_route"]), gte(assignments.undeliveredAt, from), lt(assignments.undeliveredAt, to)),
+        ),
+      ),
+    );
+
+  const items = rows.map(({ trip, assignment }): AppHistoryItem => {
+    const status: HistoryStatus = trip.status === "delivered" ? (assignment.deliveryPlace === "gate" ? "gate" : "delivered") : trip.status === "cancelled" ? "cancelled" : "undelivered";
+    const at = (status === "cancelled" ? trip.cancelledAt : status === "undelivered" ? assignment.undeliveredAt : assignment.deliveredAt)!;
+    const delivered = status === "delivered" || status === "gate";
+    // Un pedido que nunca recogió no le enseña quién es el cliente (la regla de «Pedidos»); uno que entregó, sí.
+    const seen = delivered || assignment.pickedUpAt !== null || trip.kind === "errand";
+    const collects = delivered && needsCollection(trip);
+    return {
+      id: trip.id,
+      code: trip.code,
+      restaurant: trip.originRestaurantName,
+      customerName: seen ? trip.customerName : null,
+      customerPhone: seen ? trip.customerPhone : null,
+      deliveryAddress: seen ? trip.deliveryAddress : (trip.deliveryZone ?? "Sin recoger"),
+      deliveryFee: delivered ? trip.deliveryFee + trip.datafonoSurcharge : status === "cancelled" ? (trip.cancelFee ?? 0) : 0,
+      collectAmount: collects ? (trip.valueToCollect ?? null) : null,
+      paymentMethod: collects ? trip.paymentMethod : null,
+      status,
+      at: at.toISOString(),
+      notes: seen ? trip.notes : null,
+    };
+  });
+  return items.sort((a, b) => b.at.localeCompare(a.at));
+}
 
 /**
  * Lo que ve en «Finanzas»: lo de hoy viaje por viaje, la semana por día, el mes

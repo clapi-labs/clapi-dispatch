@@ -3,7 +3,7 @@
 import { Check, Copy, Phone } from "lucide-react";
 import { useState } from "react";
 
-/** Copiar y llamar: dos botones a la mano, del mismo tamaño, junto al número. */
+/** Copiar y llamar: botones compactos y táctiles junto al número. */
 export function CopyPhone({ phone, call }: { phone: string; call: string | null }) {
   const [copied, setCopied] = useState(false);
 
@@ -14,24 +14,23 @@ export function CopyPhone({ phone, call }: { phone: string; call: string | null 
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      // Sin permiso del portapapeles (navegador viejo, sin https): que lo copie a mano.
       window.prompt("Copia el número", digits);
     }
   }
 
-  const cls = "ease-ui flex h-10 w-[4.25rem] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] font-semibold active:opacity-80";
+  const cls = "ease-ui flex h-9 shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 text-xs font-bold active:scale-95";
   return (
-    <>
+    <div className="flex shrink-0 items-center gap-1.5">
       <button type="button" onClick={copy} className={`${cls} ${copied ? "bg-ok-soft text-ok" : "bg-sunken text-ink"}`}>
-        {copied ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
-        {copied ? "Copiado" : "Copiar"}
+        {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+        <span>{copied ? "Copiado" : "Copiar"}</span>
       </button>
       {call && (
         <a href={call} className={`${cls} bg-clapi text-white`}>
-          <Phone size={18} aria-hidden />
-          Llamar
+          <Phone size={14} aria-hidden />
+          <span>Llamar</span>
         </a>
       )}
-    </>
+    </div>
   );
 }
