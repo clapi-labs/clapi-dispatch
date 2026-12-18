@@ -81,7 +81,7 @@ export function OrdersScreen() {
       )}
 
       {previewing ? (
-        <StepPreview trip={previewing.trip} kind={previewing.step.kind} currentCode={previewing.turn.code} onBack={() => setSelectedKey(null)} />
+        <StepPreview trip={previewing.trip} kind={previewing.step.kind} currentCode={previewing.turn.code} onBack={() => setSelectedKey(null)} onDone={done} />
       ) : turn ? (
         <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} moving={home.gps.moving} onDone={done} />
       ) : debtTurn ? (
@@ -128,12 +128,31 @@ function RouteStrip({ steps, trips, debts, activeKey, onSelect }: { steps: AppSt
   );
 }
 
-/** Vista previa de una parada de más adelante: qué es y lo básico, sin tocar el paso de ahora. */
-function StepPreview({ trip, kind, currentCode, onBack }: { trip: AppTrip; kind: AppStep["kind"]; currentCode: string; onBack: () => void }) {
+/**
+ * Una parada de más adelante, para mirarla: lo fundamental del pedido y, si todavía no lo recogió,
+ * «Cancelar pedido». Pasa mucho que miran el otro pedido y dicen «a ese no puedo»: pueden soltarlo
+ * sin esperar a que les toque. El paso de ahora no cambia.
+ */
+function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTrip; kind: AppStep["kind"]; currentCode: string; onBack: () => void; onDone: (text: string) => void }) {
+  const { busy, run } = useCourierApp();
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const decline = trip.actions.find((a) => a.id === "decline") ?? null;
   const readyAt = trip.pickup.readyAt ? new Date(trip.pickup.readyAt) : null;
-  const pickup = kind === "R";
-  const title = pickup ? "Siguiente recogida" : kind === "V" ? "Siguiente devolución" : "Siguiente entrega";
-  const where = pickup || kind === "V" ? trip.pickup.address : (trip.delivery.address ?? trip.delivery.place);
+  // Sin recoger todavía: ve de dónde sale y a dónde va. Ya recogido, solo lo que le falta (entrega o devolución).
+  const unpicked = trip.delivery.address === null && trip.kind === "delivery";
+  const title = kind === "R" ? "Siguiente recogida" : kind === "V" ? "Siguiente devolución" : "Siguiente entrega";
+  const from = unpicked || kind === "R" || kind === "V" ? trip.pickup.address : null;
+  const to = unpicked || (kind !== "R" && kind !== "V") ? (trip.delivery.address ?? trip.delivery.place) : null;
+
+  async function cancel() {
+    setAsking(false);
+    setError(null);
+    const failed = await run({ action: "decline", tripId: trip.id });
+    if (failed) setError(failed);
+    else onDone(`Pedido ${trip.code} cancelado: se le pasa a otra moto`);
+  }
+
   return (
     <section className="animate-step-in flex flex-1 flex-col gap-2.5 p-3">
       <Card className="flex flex-col gap-2.5 !p-3.5">
@@ -145,13 +164,27 @@ function StepPreview({ trip, kind, currentCode, onBack }: { trip: AppTrip; kind:
           <CodeChip code={trip.code} />
         </div>
 
-        {where && (
-          <div className="flex items-start gap-2 rounded-xl bg-canvas p-2.5 ring-1 ring-line">
-            {pickup || kind === "V" ? <Store size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden /> : <MapPin size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden />}
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-ink">{where}</p>
-              {pickup && trip.pickup.detail && <p className="text-xs text-ink-3">{trip.pickup.detail}</p>}
-            </div>
+        {(from || to) && (
+          <div className="flex flex-col gap-1.5 rounded-xl bg-canvas p-2.5 ring-1 ring-line">
+            {from && (
+              <div className="flex items-start gap-2">
+                <Store size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-ink-3">Recoger en</p>
+                  <p className="text-sm font-semibold text-ink">{from}</p>
+                  {trip.pickup.detail && <p className="text-xs text-ink-3">{trip.pickup.detail}</p>}
+                </div>
+              </div>
+            )}
+            {to && (
+              <div className="flex items-start gap-2">
+                <MapPin size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-ink-3">Entrega en</p>
+                  <p className="text-sm font-semibold text-ink">{to}</p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -164,21 +197,57 @@ function StepPreview({ trip, kind, currentCode, onBack }: { trip: AppTrip; kind:
               Cobro: <strong className="font-extrabold tabular-nums text-ink">{pesos(trip.money.collect)}</strong>
             </span>
           )}
-          {pickup && readyAt && (
+          {unpicked && readyAt && (
             <span>
               Listo: <strong className="font-bold tabular-nums text-ink">{clock(readyAt)}</strong>
             </span>
           )}
         </div>
 
+        {unpicked && trip.money.needsDatafono && (
+          <div className="flex items-center gap-1.5 rounded-xl bg-gold-soft px-2.5 py-1.5 text-xs font-extrabold text-gold-ink ring-1 ring-gold/50">
+            <CreditCard size={14} className="shrink-0" aria-hidden />
+            Hay que pedir el datáfono en el restaurante.
+          </div>
+        )}
+
         <p className="rounded-xl bg-sunken px-3 py-2 text-xs font-medium text-ink-2">
           Primero completa <strong className="text-ink">{currentCode}</strong> para llegar a esta parada.
         </p>
 
+        {error && (
+          <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger">
+            {error}
+          </p>
+        )}
+
         <button type="button" onClick={onBack} className="ease-ui h-10 w-full rounded-xl bg-clapi text-sm font-bold text-white active:scale-[0.98]">
           Volver a {currentCode}
         </button>
+
+        {decline && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setAsking(true)}
+            className="ease-ui mx-auto h-8 rounded-xl px-4 text-xs font-semibold text-ink-3 hover:bg-danger-soft hover:text-danger active:opacity-75 disabled:opacity-50"
+          >
+            {decline.label}
+          </button>
+        )}
       </Card>
+
+      {asking && decline && (
+        <ConfirmSheet
+          text={decline.confirm ?? decline.label}
+          confirmLabel="Sí, cancelarlo"
+          cancelLabel="No, lo hago"
+          danger
+          busy={busy}
+          onConfirm={() => void cancel()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
     </section>
   );
 }

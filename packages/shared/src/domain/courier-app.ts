@@ -106,6 +106,17 @@ export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): Ap
   return [];
 }
 
+/**
+ * Un pedido que todavía no le toca (viene más adelante en la ruta) solo se puede
+ * cancelar, y solo antes de recoger: a veces lo miran y dicen «a ese no puedo».
+ * No tiene más botones: lo demás espera a su turno. Cancelar no es un paso de la
+ * ruta, por eso el servidor lo acepta fuera de turno.
+ */
+export function appActionsOutOfTurn(phase: TripPhase, kind: "delivery" | "errand"): AppAction[] {
+  if (kind !== "delivery" || !isBeforePickup(phase)) return [];
+  return appActionsFor(phase, kind).filter((a) => a.id === "decline");
+}
+
 /** El servidor revisa cada toque contra la fase de ahora: un toque tardío (otro
  *  celular, la central ya lo marcó) no hace nada. */
 export function canDo(phase: TripPhase, kind: "delivery" | "errand", action: AppActionId): boolean {

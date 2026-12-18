@@ -106,7 +106,8 @@ describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integra
       await setPlan(w.courier.id, [{ tipo: "R", pedido: a.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: a.id }, { tipo: "C", pedido: b.id }]);
 
       const home = await courierAppHome(w.courier.id);
-      assert.deepEqual(home?.trips.map((t) => [t.code, t.current, t.actions.length > 0]), [["A-11", true, true], ["A-12", false, false]]);
+      // El segundo solo trae «Cancelar pedido»: no recoge ni entrega antes de su turno, pero lo puede soltar.
+      assert.deepEqual(home?.trips.map((t) => [t.code, t.current, t.actions.map((a) => a.id)]), [["A-11", true, ["picked", "decline"]], ["A-12", false, ["decline"]]]);
       assert.deepEqual(home?.steps.map((s) => s.key), [`R:${a.id}`, `R:${b.id}`, `C:${a.id}`, `C:${b.id}`]);
 
       for (const action of ["going", "picked", "picked_datafono", "picked_plata"] as const) {
@@ -171,7 +172,7 @@ describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integra
       assert.equal(reason(result), "out_of_turn");
       assert.equal((await getAssignment(hidden.id)).pickedUpAt, null);
       const home = await courierAppHome(w.courier.id);
-      assert.equal(home?.trips.find((t) => t.id === hidden.id)?.actions.length, 0);
+      assert.deepEqual(home?.trips.find((t) => t.id === hidden.id)?.actions.map((a) => a.id), ["decline"]);
       assert.equal(home?.trips.find((t) => t.id === a.id)?.current, true);
     });
 

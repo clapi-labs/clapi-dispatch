@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { agoShort, appActionsFor, canDo, debtFree, debtInTurn, deliveryPlace, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
+import { agoShort, appActionsFor, appActionsOutOfTurn, canDo, debtFree, debtInTurn, deliveryPlace, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
 
 describe("pasos del domiciliario en la app", () => {
   it("un pedido nuevo muestra «Ya recogí» y «Cancelar pedido», nada más: «en camino» lo marca el GPS", () => {
@@ -34,6 +34,16 @@ describe("pasos del domiciliario en la app", () => {
     assert.match(after.confirm!, /central/);
     assert.equal(appActionsFor("undelivered", "delivery").some((a) => a.id === "decline"), false);
     assert.equal(appActionsFor("unread", "errand").some((a) => a.id === "decline"), false);
+  });
+
+  it("un pedido que no le toca todavía solo se puede cancelar, y solo antes de recoger", () => {
+    for (const phase of ["unread", "read", "going", "at_pickup"] as const) {
+      assert.deepEqual(appActionsOutOfTurn(phase, "delivery").map((a) => a.id), ["decline"], phase);
+      assert.equal(canDo(phase, "delivery", "decline"), true, phase);
+    }
+    for (const phase of ["carrying", "at_delivery", "waiting_customer", "undelivered", "delivered"] as const) assert.deepEqual(appActionsOutOfTurn(phase, "delivery"), [], phase);
+    assert.deepEqual(appActionsOutOfTurn("unread", "errand"), []);
+    assert.equal(appActionsOutOfTurn("unread", "delivery")[0].primary, false);
   });
 
   it("de camino a la recogida, lo que sigue es «Ya recogí»", () => {
