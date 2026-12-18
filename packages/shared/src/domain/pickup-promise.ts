@@ -75,3 +75,25 @@ export function promiseGotWorse(shown: PickupPromise, now: PickupPromise): boole
   if (shown.kind === "full") return false;
   return now.minutes > shown.minutes;
 }
+
+// ---------------------------------------------------------------------------
+// La promesa como hora, y qué tan tarde va (docs/TIEMPOS-Y-RUTA.md)
+// ---------------------------------------------------------------------------
+
+/** Desde cuántos minutos entre «comida lista» y «llega la moto» se le dice al restaurante la hora real y por qué, antes de que confirme. */
+export const FRANK_GAP_MIN = 10;
+
+/** Cuánto se puede pasar de la hora prometida sin decir que va tarde. */
+export const LATE_GRACE_MIN = 5;
+
+/** Cuántos minutos se pasa `expectedAt` de la hora prometida, contando el margen: 0 mientras no pase de `LATE_GRACE_MIN`. */
+export function minutesPastPromise(promisedAt: Date, expectedAt: Date): number {
+  const over = Math.ceil((expectedAt.getTime() - promisedAt.getTime()) / 60_000);
+  return over > LATE_GRACE_MIN ? over : 0;
+}
+
+/** La hora, redondeada hacia arriba de a 5 minutos: «llega a las 19:45» y no «a las 19:43», que suena a cálculo. */
+export function ceilToFiveMin(at: Date): Date {
+  const step = 5 * 60_000;
+  return new Date(Math.ceil(at.getTime() / step) * step);
+}

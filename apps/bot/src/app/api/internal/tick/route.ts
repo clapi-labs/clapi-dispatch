@@ -2,7 +2,7 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
-import { disconnectOwingCouriers, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
+import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -91,6 +91,13 @@ export async function POST(request: Request) {
     reminded = await remindCouriers();
   } catch (error) {
     console.error("[tick] no se pudieron mandar los recordatorios:", error);
+  }
+
+  // Al restaurante cuya moto se va a pasar de la hora prometida, se le avisa una vez con la hora nueva.
+  try {
+    await noticeLateRestaurants();
+  } catch (error) {
+    console.error("[tick] no se pudo avisar la demora a los restaurantes:", error);
   }
 
   // La moto conectada que perdió el GPS: que revise Traccar (#36).

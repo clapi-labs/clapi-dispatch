@@ -651,6 +651,51 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
     });
   });
 
+  describe("noticeLateRestaurants(): la moto se va a pasar de la hora prometida", () => {
+    const NOW = new Date("2026-12-10T20:00:00Z"); // 15:00 en Cali
+    const setup = async (promisedInMin: number, courierLat: number) => {
+      const w = await world();
+      const { trip } = await assignedTrip(w, { promisedPickupAt: new Date(NOW.getTime() + promisedInMin * 60_000), pickupLocation: { lat: 3.45, lng: -76.53 } });
+      await db.update(schema.couriers).set({ lat: courierLat, lng: -76.53, locationUpdatedAt: new Date(NOW.getTime() - 20_000) }).where(eq(schema.couriers.id, w.courier.id));
+      return { w, trip };
+    };
+
+    it("le avisa al restaurante una sola vez, con la hora nueva y la disculpa", async () => {
+      const { w, trip } = await setup(5, 3.2); // a ~28 km: no llega en 5 min
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), [trip.id]);
+      const [msg] = toRestaurant(w);
+      assert.match(msg.text, new RegExp(`^⏱️ Pedido ${trip.code}: Pedro Gómez va un poco tarde\\. Llegará a las \\d{2}:\\d{2}, unos \\d+ min después de lo que te dijimos \\(15:05\\)\\. Disculpa la demora\\.$`));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), [], "no lo repite");
+      assert.equal(toRestaurant(w).length, 1);
+    });
+
+    it("a tiempo no avisa nada", async () => {
+      const { w } = await setup(25, 3.45);
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(w).length, 0);
+    });
+
+    it("sin GPS al día no se inventa una demora", async () => {
+      const { w } = await setup(5, 3.2);
+      await db.update(schema.couriers).set({ locationUpdatedAt: new Date(NOW.getTime() - 30 * 60_000) }).where(eq(schema.couriers.id, w.courier.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+    });
+
+    it("con la central al frente del chat, o con el pedido ya recogido, no se mete", async () => {
+      const paused = await setup(5, 3.2);
+      await db.update(schema.conversations).set({ botPaused: true }).where(eq(schema.conversations.id, paused.w.restaurantConversation.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(paused.w).length, 0);
+    });
+
+    it("un pedido ya recogido no se avisa", async () => {
+      const { w, trip } = await setup(5, 3.2);
+      await db.update(schema.assignments).set({ pickedUpAt: NOW }).where(eq(schema.assignments.tripId, trip.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(w).length, 0);
+    });
+  });
+
   describe("noticeLostGps(): la moto conectada que perdió el GPS (#36)", () => {
     // 15:00 en Cali: abierto con el horario por defecto.
     const AFTERNOON = new Date("2026-12-10T20:00:00Z");

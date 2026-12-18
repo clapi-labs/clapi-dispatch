@@ -306,7 +306,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en máximo 10 minutos/);
+      assert.match(c.last, /estaría ahí a más tardar a las \d{2}:\d{2} \(máximo 10 minutos\)/);
       assert.equal(c.lastButtons.length, 1, "con el botón de confirmar");
       await c.confirma();
       await runTick();
@@ -324,7 +324,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en 10 - 15 minutos/);
+      assert.match(c.last, /estaría ahí a más tardar a las \d{2}:\d{2} \(10 - 15 minutos\)/);
     }));
 
   it("flota ocupada, la mejor llega en unos 27 min: «unos 30 minutos» y mucha demanda", () =>
@@ -337,7 +337,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en unos 30 minutos\. Tenemos mucha demanda/);
+      assert.match(c.last, /llegaría a las \d{2}:\d{2}, en unos 30 minutos, porque tenemos alta demanda\. Si no te sirve, no confirmes/);
       await c.confirma();
       const [trip] = await tripsOf(r.id);
       assert.equal(trip.promisedPickupMin, 30, "lo que se le dijo queda como promesa");

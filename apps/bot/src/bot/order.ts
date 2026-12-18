@@ -108,7 +108,7 @@ import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
-import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, promiseText } from "@/bot/status";
+import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
@@ -570,7 +570,7 @@ async function pickupTiming(restaurant: Restaurant | null, pickup: { lat: number
   const simulated = await simulatePickup({ restaurantId: restaurant?.id ?? null, pickup, delivery: first.ubicacionEntrega ?? null, readyAt }, now);
   if (!simulated) return null;
   const readyInMin = (readyAt.getTime() - now.getTime()) / 60_000;
-  return { arrivalMin: simulated.arrivalMin, promise: pickupPromise({ arrivalMin: simulated.arrivalMin, free: simulated.free, readyInMin }) };
+  return { arrivalMin: simulated.arrivalMin, readyInMin, promise: pickupPromise({ arrivalMin: simulated.arrivalMin, free: simulated.free, readyInMin }) };
 }
 
 /** Ninguna moto llega en 40 min (#160): el pedido no se recibe. El borrador
@@ -1232,6 +1232,27 @@ async function respond(ctx: Context) {
       }
       if (before.entregas.length === 0 && (await routeTripUpdate(updateCtx, update, known))) return;
     }
+    // Con el resumen y el tiempo a la vista, «¿por qué tanto?» o «es mucho» no es un reclamo ni un pedido:
+    // se le explica cómo se calcula y que, si no le sirve, no confirme. El borrador queda igual. El extractor repite
+    // lo que ya está en el borrador (misma dirección, mismo «listo en»): solo cuenta como dato nuevo lo que cambia.
+    if (
+      before.etapa === "cotizado" &&
+      before.resumenMostrado &&
+      before.tiempoMostrado?.kind === "ok" &&
+      !pressedConfirm &&
+      !extraction.confirms &&
+      !images.length &&
+      !pins.length &&
+      !extraction.fields.entregas.some((e) => (e.listoEnMinutos != null && !before.entregas.some((k) => k.listoEnMinutos === e.listoEnMinutos)) || (e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega))) &&
+      looksLikeTimeObjection(text)
+    ) {
+      const several = before.entregas.filter((d) => d.cotizacion).length > 1;
+      await say(conversation.id, message.phone, timeExplanationText(before.tiempoMostrado, before.horaMostrada ? new Date(before.horaMostrada) : null), {
+        replyTo: message.waMessageId,
+        buttons: [{ id: CONFIRM_BUTTON_ID, title: several ? `Confirmar los ${before.entregas.filter((d) => d.cotizacion).length}` : "Confirmar servicio" }],
+      });
+      return;
+    }
     if (extraction.query === "estado" || complaint) {
       await answerStatus(conversation, message.phone, quoted, { complaint });
       return;
@@ -1796,7 +1817,9 @@ async function respond(ctx: Context) {
       }
       if (timing) {
         draft.tiempoMostrado = timing.promise;
-        reply = quoteMessage(draft, { ...quoteOpts, pickupLine: promiseText(timing.promise) });
+        const at = new Date(now.getTime() + timing.promise.minutes * 60_000);
+        draft.horaMostrada = at.toISOString();
+        reply = quoteMessage(draft, { ...quoteOpts, pickupLine: promiseText(timing.promise, { at, readyInMin: timing.readyInMin }) });
       }
     }
     // Un precio nuevo siempre se muestra, sin contar intentos.
@@ -1835,12 +1858,19 @@ async function respond(ctx: Context) {
       retell = true;
     } else if (timing && promiseGotWorse(shown, timing.promise)) {
       draft.tiempoMostrado = timing.promise;
+      const at = new Date(now.getTime() + timing.promise.minutes * 60_000);
+      draft.horaMostrada = at.toISOString();
       await save(ctx, draft);
-      const reply = quoteMessage(draft, { config, restaurant, intro: PROMISE_CHANGED_INTRO, pickupLine: promiseText(timing.promise) });
+      const reply = quoteMessage(draft, { config, restaurant, intro: PROMISE_CHANGED_INTRO, pickupLine: promiseText(timing.promise, { at, readyInMin: timing.readyInMin }) });
       await say(conversation.id, message.phone, reply.text, { replyTo, buttons: reply.buttons });
       return;
     }
   }
+
+  // La hora que queda prometida: la que ya se le dijo si confirma enseguida (no se corre por lo que
+  // tardó en tocar «Confirmar»); si el tiempo cambió o la hora ya pasó, la de ahora más los minutos.
+  const shownAt = shown && !retell && draft.horaMostrada ? new Date(draft.horaMostrada) : null;
+  const promisedAt = promised?.kind === "ok" ? (shownAt && shownAt.getTime() > now.getTime() ? shownAt : new Date(now.getTime() + promised.minutes * 60_000)) : null;
 
   // Un viaje por entrega, y cada uno se despacha.
   await save(ctx, null);
@@ -1865,7 +1895,7 @@ async function respond(ctx: Context) {
       d.cotizacion!.precio,
       restaurant ? null : { address: draft.origenRestaurante!, location: pickupLocation },
       restaurant,
-      promised?.kind === "ok" ? { minutes: promised.minutes, from: now, estimatedMin: timing?.arrivalMin ?? null } : null,
+      promised?.kind === "ok" && promisedAt ? { minutes: promised.minutes, from: new Date(promisedAt.getTime() - promised.minutes * 60_000), estimatedMin: timing?.arrivalMin ?? null } : null,
     );
     // El restaurante siempre queda confirmado y con un tiempo, haya moto
     // libre o no: la espera por eficiencia del despacho no es suya. Con moto
@@ -1873,14 +1903,14 @@ async function respond(ctx: Context) {
     // y quién va llega después (notifyAssigned).
     // Si el tiempo ya se le dijo antes de confirmar, no se repite: solo quién va.
     if (await dispatchTrip(trip.id)) {
-      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown && !retell, promised: promised?.kind === "ok" ? promised : null });
+      await notifyAssigned(trip.id, { atConfirmation: true, timeShown: !!shown && !retell, promised: promised?.kind === "ok" ? promised : null, promisedAt });
     } else {
       // Sin moto todavía: el engine espera a propósito (que la moto llegue
       // justo cuando la comida esté lista), o la asigna la central. No es una
       // demora por la que pedir disculpas, y no hay moto de la cual decir que
       // viene lejos.
       const estimate = shown && !retell ? null : estimatePickup({ readyAt: trip.readyAt, pickup: trip.pickupLocation ?? null, noCourierYet: true, now: message.timestamp });
-      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation, address: trip.deliveryAddress, promised: promised?.kind === "ok" ? promised : null }), {
+      await say(conversation.id, message.phone, confirmedText(trip.code, estimate, null, cop(trip.deliveryFee), { unlocated: !trip.deliveryLocation, address: trip.deliveryAddress, promised: promised?.kind === "ok" ? promised : null, promisedAt }), {
         replyTo: trip.sourceWaMessageId,
         tripId: trip.id,
       });

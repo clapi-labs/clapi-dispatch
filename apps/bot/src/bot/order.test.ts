@@ -552,24 +552,54 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       simulated = { arrivalMin: 4, free: true };
       const c = chat();
       await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
-      assert.match(c.reply, /estaría ahí en máximo 10 minutos/);
+      assert.match(c.reply, /estaría ahí a más tardar a las \d{2}:\d{2} \(máximo 10 minutos\)/);
       assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
       assert.deepEqual((await c.draft())?.tiempoMostrado, { kind: "ok", minutes: 10, food: false });
+      const shownHour = /a las (\d{2}:\d{2})/.exec(c.reply)?.[1];
+      const shownAt = (await c.draft())?.horaMostrada;
+      assert.ok(shownHour && shownAt, "el resumen dice la hora y queda guardada en el borrador");
 
       await c.press(order.CONFIRM_BUTTON_ID);
       assert.equal((await allTrips()).length, 1);
       assert.match(c.reply, /servicio confirmado/);
       // El mismo tiempo que se dijo, ya en firme, con la dirección y cómo preguntar en qué va (15/12).
       assert.match(c.reply, /📍 Calle 10 # 5-20/);
-      assert.match(c.reply, /El domiciliario estará ahí en máximo 10 minutos\./);
+      assert.match(c.reply, /El domiciliario estará ahí a más tardar a las \d{2}:\d{2} \(máximo 10 minutos\)\./);
+      // La misma hora que se le dijo antes de confirmar, no una corrida por lo que tardó en tocar el botón.
+      assert.ok(c.reply.includes(`a las ${shownHour} `), `la confirmación repite la hora ${shownHour}: ${c.reply}`);
       assert.match(c.reply, /Para saber cómo va, escríbeme «¿cómo va el [A-Z]-\d{2}\?»/);
       assert.doesNotMatch(c.reply, /Te aviso quién va/);
       // Queda la promesa en el viaje (#161): el engine no deja que un pedido nuevo la pase.
       const [trip] = await allTrips();
       assert.equal(trip.promisedPickupMin, 10);
-      assert.equal(trip.promisedPickupAt?.getTime(), clock + 10 * 60_000);
+      assert.equal(trip.promisedPickupAt?.getTime(), new Date(shownAt!).getTime());
       // Y lo que calculó el engine al confirmar, para compararlo con la llegada real (#163).
       assert.equal(trip.estimatedPickupMin, 4);
+    });
+
+    it("«¿por qué tanto?» ante el tiempo mostrado: se le explica y el pedido sigue igual, sin reclamo ni escalar", async () => {
+      await registered();
+      simulated = { arrivalMin: 27, free: false };
+      const c = chat();
+      await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+      const before = await c.draft();
+      for (const objection of ["¿por qué tanto?", "uy es mucho", "se demora mucho eso"]) {
+        await c.say(objection, understood([], { query: objection.includes("demora") ? "estado" : undefined }));
+        assert.match(c.reply, /alta demanda/, objection);
+        assert.match(c.reply, /El sistema calcula el tiempo/);
+        assert.match(c.reply, /llegaría a las \d{2}:\d{2}/);
+        assert.match(c.reply, /no confirmes: hacemos lo que está en nuestras manos/);
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID], "el botón sigue ahí");
+      }
+      // El extractor suele repetir el pedido que ya estaba en el borrador: no es un dato nuevo.
+      await c.say("¿por qué tanto?", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /no confirmes: hacemos lo que está en nuestras manos/);
+      assert.deepEqual((await c.draft())?.tiempoMostrado, before?.tiempoMostrado, "no cambia lo mostrado");
+      assert.equal((await allTrips()).length, 0, "no se pidió nada");
+      await assertNotEscalated(c);
+      // Y si después confirma, se pide con la misma hora.
+      await c.press(order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 1);
     });
 
     it("moto a 9 min: «10 - 15 minutos»", async () => {
@@ -577,7 +607,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       simulated = { arrivalMin: 9, free: true };
       const c = chat();
       await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
-      assert.match(c.reply, /estaría ahí en 10 - 15 minutos/);
+      assert.match(c.reply, /estaría ahí a más tardar a las \d{2}:\d{2} \(10 - 15 minutos\)/);
     });
 
     it("flota ocupada con la mejor a 27 min: «unos 30 minutos» y que hay mucha demanda, antes de confirmar", async () => {
@@ -585,7 +615,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       simulated = { arrivalMin: 27, free: false };
       const c = chat();
       await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
-      assert.match(c.reply, /estaría ahí en unos 30 minutos\. Tenemos mucha demanda/);
+      assert.match(c.reply, /llegaría a las \d{2}:\d{2}, en unos 30 minutos, porque tenemos alta demanda\. Si no te sirve, no confirmes/);
       assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
       assert.equal((await allTrips()).length, 0);
     });
@@ -2571,6 +2601,45 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("ya viene en camino ?", understood([], { query: "estado" }));
       assert.match(c.reply, new RegExp(`^🛵 ${trip.code}: Jhon va en camino a recogerlo\\. Estará ahí en unos \\d+ minutos\\.$`));
       await assertNotEscalated(c);
+    });
+
+    describe("con la hora que se le prometió (docs/TIEMPOS-Y-RUTA.md)", () => {
+      const hhmm = (d: Date) => d.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit", timeZone: "America/Bogota" });
+      /** La promesa del viaje y dónde recoge, para que el GPS de la moto se pueda medir. */
+      const promise = (tripId: number, inMin: number) =>
+        db.update(schema.trips).set({ promisedPickupAt: new Date(Date.now() + inMin * 60_000), pickupLocation: { lat: 3.45, lng: -76.53 } }).where(eq(schema.trips.id, tripId));
+      const gps = (lat: number) => db.update(schema.couriers).set({ lat, lng: -76.53, locationUpdatedAt: new Date() }).where(eq(schema.couriers.name, "Jhon"));
+
+      it("la moto va a tiempo: repite la hora prometida, sin calcular otro tiempo", async () => {
+        await registered();
+        const c = chat();
+        const trip = await onTheWay(c, { seenAt: new Date() });
+        await promise(trip.id, 20);
+        await gps(3.44);
+        await c.say("ya viene en camino ?", understood([], { query: "estado" }));
+        const at = hhmm(new Date(Date.now() + 20 * 60_000));
+        assert.match(c.reply, new RegExp(`^🛵 ${trip.code}: Jhon va en camino a recogerlo\\. Sigue en pie: estará ahí a más tardar a las ${at.slice(0, 4)}\\d\\.$`));
+        await assertNotEscalated(c);
+      });
+
+      it("la moto va a pasarse: dice la hora nueva, cuánto se pasa y pide disculpas", async () => {
+        await registered();
+        const c = chat();
+        const trip = await onTheWay(c, { seenAt: new Date() });
+        await promise(trip.id, 5);
+        await gps(3.2); // a unos 28 km: no llega en 5 minutos
+        await c.say("ya viene en camino ?", understood([], { query: "estado" }));
+        assert.match(c.reply, /Va un poco tarde: estará ahí a las \d{2}:\d{2}, unos \d+ min después de lo que te dijimos \(\d{2}:\d{2}\)\. Disculpa la demora\.$/);
+      });
+
+      it("sin moto todavía, recuerda la hora que se le dijo", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await promise(trip.id, 12);
+        await c.say("qué pasó con mi domicilio", understood([], { query: "estado" }));
+        assert.match(c.reply, new RegExp(`^✅ ${trip.code}: confirmado, ya estamos buscando el domiciliario 🛵 Te dijimos que estaría ahí a más tardar a las \\d{2}:\\d{2}\\.$`));
+      });
     });
 
     it("sin GPS reciente de la moto no se inventa un tiempo (A-03, 10/12)", async () => {
