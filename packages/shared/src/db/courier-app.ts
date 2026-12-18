@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from
 
 import { hashPassword } from "../auth/password";
 import { AGENCY_RATE } from "../domain/courier-day-report";
-import { appActionsFor, APP_PHASE, debtFree, needsCollection, revealsCustomer, tripInTurn, type AppAction, type AppTone, type TurnStop } from "../domain/courier-app";
+import { appActionsFor, APP_PHASE, debtFree, deliveryPlace, needsCollection, revealsCustomer, tripInTurn, type AppAction, type AppTone, type TurnStop } from "../domain/courier-app";
 import { isBeforePickup, phaseSince, tripPhase, type TripPhase } from "../domain/phase";
 import { TIMING, travelMinutes, type StepTiming } from "../domain/courier-timing";
 import { routeLineText } from "../domain/route";
@@ -256,6 +256,9 @@ export type AppTrip = {
   delivery: {
     /** El barrio o la zona: lo único que ve antes de recoger. */
     zone: string | null;
+    /** Solo el texto «dirección, barrio» para saber a dónde va el pedido: sin cliente, teléfono, notas ni punto.
+     *  Lo ve desde el principio; `address` y lo demás siguen saliendo solo al recoger. */
+    place: string | null;
     address: string | null;
     location: LatLng | null;
     customerName: string | null;
@@ -347,6 +350,7 @@ function tripView(
     },
     delivery: {
       zone: trip.deliveryZone,
+      place: kind === "delivery" ? deliveryPlace(trip.deliveryAddress, trip.deliveryZone) : null,
       address: customer ? trip.deliveryAddress : null,
       location: customer ? (trip.deliveryLocation ?? null) : null,
       customerName: customer ? trip.customerName : null,

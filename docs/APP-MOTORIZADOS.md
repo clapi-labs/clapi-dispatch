@@ -17,7 +17,7 @@ Cuatro pestañas abajo, en una barra oscura, y arriba un encabezado oscuro con s
 
 **Teléfonos:** el domiciliario **nunca recibe el número del restaurante** (ni en pantalla ni en los datos que baja la app): la agencia es la intermediaria, como al revés, y lo que necesite del restaurante se lo pasa la central. El del cliente lo ve solo desde que recoge, en el paso de entregar, y desaparece de todas las pantallas cuando el servicio se cierra (el Historial trae el nombre, no el teléfono). Una prueba lo vigila (`teléfonos` en `api/m/m.test.ts`).
 
-El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, el barrio de la entrega y el cobro; **desde que recoge** ve la dirección exacta, el cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
+El pedido sigue la regla del mensaje de WhatsApp: **antes de recoger** ve el restaurante, la hora de listo, a dónde va (la dirección con el barrio, solo como texto: «Entrega en») y el cobro; **desde que recoge** ve además el nombre del cliente, su teléfono, las indicaciones y, en el mapa, el punto de entrega. Un encargo muestra lo que pidió el restaurante y un solo botón.
 
 Botones (`appActionsFor` en `domain/courier-app.ts`), los menos posibles en cada momento:
 
@@ -81,7 +81,7 @@ Al marcar un paso sale arriba un aviso corto: «Pedido A-56 entregado», «Pedid
 
 El domiciliario **no escoge por dónde ir**: la app le dice qué sigue y solo tiene que marcar. Los tiempos prometidos a los restaurantes dependen de que cada quien haga la ruta que calculó el algoritmo (`courier_routes`, la misma que ven Flota y los mensajes de WhatsApp); si entrega antes de recoger lo que la ruta dice, se descuadran todos.
 
-- **Pedidos** muestra solo el paso de ahora, con su botón (la primera parada de la ruta). No muestra lo que sigue. Antes de recoger, la entrega dice solo el barrio.
+- **Pedidos** muestra solo el paso de ahora, con su botón (la primera parada de la ruta). Lo que sigue se ve en la barra de arriba, una parada por pastilla en el orden de la ruta («A-51 Recoger», «A-52 Recoger», «A-51 Entregar»…, se desliza hacia la derecha); tocar una abre una vista previa de solo lectura con un botón para volver al paso de ahora. Antes de recoger, la tarjeta dice a dónde va («Entrega en»); al entregar solo quedan las indicaciones.
 - **El servidor lo exige**, no solo la pantalla: el bot rechaza (`out_of_turn`, 409) cualquier paso sobre un pedido que no es el de la primera parada, y el mensaje dice cuál sigue («Todavía no te toca. Sigue la ruta: ahora recoge A-11 en…»). Un toque viejo o de otro celular sigue siendo «stale» si ya no aplica a la fase.
 - Si el algoritmo reordena la ruta, el turno cambia con ella en el siguiente toque o refresco.
 - Un pedido que todavía no se le avisó (espera su turno, `notified_at` nulo) no está en la ruta que conoce y no se puede tocar.
