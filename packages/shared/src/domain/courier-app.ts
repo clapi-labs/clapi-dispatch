@@ -44,10 +44,19 @@ export const APP_PHASE: Record<TripPhase, { label: string; tone: AppTone }> = {
   cancelled: { label: "Cancelado", tone: "danger" },
 };
 
-/** Los datos del cliente (dirección exacta, nombre, teléfono) solo desde que
- *  tiene el pedido en la mano, como el mensaje 2 de WhatsApp. Antes, solo el barrio. */
+/** Los datos del cliente (nombre, teléfono, indicaciones y el punto en el mapa) solo desde que
+ *  tiene el pedido en la mano, como el mensaje 2 de WhatsApp. Antes, solo a dónde va: la
+ *  dirección con el barrio, como texto (`delivery.place`). */
 export function revealsCustomer(phase: TripPhase): boolean {
   return phase === "carrying" || phase === "at_delivery" || phase === "waiting_customer" || phase === "undelivered";
+}
+
+/** «Calle 16 # 100-50 · Apto 402, Ciudad Jardín»: la dirección con el barrio, sin repetirlo si ya viene en ella. */
+export function deliveryPlace(address: string | null, zone: string | null): string | null {
+  const place = address?.trim();
+  if (!place) return null;
+  const area = zone?.trim();
+  return area && !place.toLowerCase().includes(area.toLowerCase()) ? `${place}, ${area}` : place;
 }
 
 /** Hay que cobrarle al cliente al entregar: en efectivo o con datáfono. */
@@ -95,6 +104,17 @@ export function appActionsFor(phase: TripPhase, kind: "delivery" | "errand"): Ap
   if (phase === "waiting_customer") return [...actions("delivered", ["gate"]), decline(true)];
   if (phase === "undelivered") return actions("returned", []);
   return [];
+}
+
+/**
+ * Un pedido que todavía no le toca (viene más adelante en la ruta) solo se puede
+ * cancelar, y solo antes de recoger: a veces lo miran y dicen «a ese no puedo».
+ * No tiene más botones: lo demás espera a su turno. Cancelar no es un paso de la
+ * ruta, por eso el servidor lo acepta fuera de turno.
+ */
+export function appActionsOutOfTurn(phase: TripPhase, kind: "delivery" | "errand"): AppAction[] {
+  if (kind !== "delivery" || !isBeforePickup(phase)) return [];
+  return appActionsFor(phase, kind).filter((a) => a.id === "decline");
 }
 
 /** El servidor revisa cada toque contra la fase de ahora: un toque tardío (otro

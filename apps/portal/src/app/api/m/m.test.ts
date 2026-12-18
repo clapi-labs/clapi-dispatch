@@ -174,8 +174,11 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(trip.id, mine.id);
       assert.equal(trip.pickup.restaurant, "La Esquina");
       assert.equal(trip.delivery.zone, "San Fernando");
-      // Antes de recoger: ni la dirección exacta ni el cliente.
+      // Antes de recoger sabe a dónde va (dirección con barrio, solo texto), pero no ve al cliente ni el punto.
+      assert.equal(trip.delivery.place, "Cra 9 # 4-4, San Fernando");
       assert.equal(trip.delivery.address, null);
+      assert.equal(trip.delivery.location, null);
+      assert.equal(trip.delivery.notes, null);
       assert.equal(trip.delivery.customerName, null);
       assert.equal(trip.delivery.customerPhone, null);
       assert.deepEqual(trip.actions.map((a: { id: string }) => a.id), ["picked", "decline"]);
@@ -191,7 +194,8 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       await signIn("3001112233");
 
       const data = await (await home.GET()).json();
-      assert.deepEqual(data.trips.map((t: { code: string; current: boolean; actions: unknown[] }) => [t.code, t.current, t.actions.length > 0]), [["A-31", true, true], ["A-32", false, false]]);
+      // El que no le toca solo trae «Cancelar pedido»: a veces miran el otro y dicen «a ese no puedo».
+      assert.deepEqual(data.trips.map((t: { code: string; current: boolean; actions: { id: string }[] }) => [t.code, t.current, t.actions.map((a) => a.id)]), [["A-31", true, ["picked", "decline"]], ["A-32", false, ["decline"]]]);
       assert.deepEqual(data.steps.map((s: { key: string }) => s.key), stops.map((s) => `${s.tipo}:${s.pedido}`));
       assert.match(data.steps[0].text, /^Recoge A-31/);
       assert.match(data.steps[3].text, /^Entrega A-32 \(Ciudad Jardín\)/);
