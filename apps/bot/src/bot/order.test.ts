@@ -591,6 +591,9 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.match(c.reply, /no confirmes: hacemos lo que está en nuestras manos/);
         assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID], "el botón sigue ahí");
       }
+      // El extractor suele repetir el pedido que ya estaba en el borrador: no es un dato nuevo.
+      await c.say("¿por qué tanto?", understood([complete({ listoEnMinutos: 0 })]));
+      assert.match(c.reply, /no confirmes: hacemos lo que está en nuestras manos/);
       assert.deepEqual((await c.draft())?.tiempoMostrado, before?.tiempoMostrado, "no cambia lo mostrado");
       assert.equal((await allTrips()).length, 0, "no se pidió nada");
       await assertNotEscalated(c);
