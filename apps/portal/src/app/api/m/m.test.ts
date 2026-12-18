@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { createCourierAppLink, createCourierAppLinkWithCode, db, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
-import { assignedTrip, bot, botCalls, browser, createCourier, forgetSessions, installMocks, params, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
+import { assignedTrip, bot, botCalls, browser, createCourier, createRestaurant, forgetSessions, installMocks, params, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
 import { COURIER_COOKIE } from "@/lib/courier-session";
 
 /**
@@ -133,6 +133,31 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
     return trip;
   }
 
+  describe("teléfonos", () => {
+    it("el del restaurante no le llega nunca al domiciliario; el del cliente, solo desde que recoge", async () => {
+      const courier = await withApp({ status: "busy" });
+      const restaurant = await createRestaurant({ name: "La Esquina", phone: "573204445566" });
+      await signIn("3001112233");
+      const trip = await knownTrip(courier.id, { code: "A-25", restaurantId: restaurant.id, originRestaurantName: restaurant.name, customerName: "Laura", customerPhone: "573110000000" });
+      const everything = async () => (await (await home.GET()).text()) + (await (await finance.GET()).text()) + (await (await history.GET()).text());
+
+      const before = await everything();
+      assert.ok(!before.includes("3204445566"), "ni el del restaurante");
+      assert.ok(!before.includes("3110000000"), "ni el del cliente antes de recoger");
+
+      await setAssignment(trip.id, { pickedUpAt: new Date() });
+      const carrying = await everything();
+      assert.ok(!carrying.includes("3204445566"), "recogido, sigue sin el del restaurante");
+      assert.ok(carrying.includes("3110000000"), "el del cliente, al entregar");
+
+      await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+      await setAssignment(trip.id, { deliveredAt: new Date(), deliveryPlace: "customer" });
+      const done = await everything();
+      assert.ok(!done.includes("3204445566"), "entregado, sin el del restaurante");
+      assert.ok(!done.includes("3110000000"), "entregado, el del cliente ya no está en ninguna pantalla");
+    });
+  });
+
   describe("GET /api/m/home", () => {
     it("trae solo lo suyo, en el orden de su ruta, y no muestra al cliente antes de recoger", async () => {
       const courier = await withApp({ status: "busy" });
@@ -245,7 +270,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(item.status, "cancelled");
       assert.equal(item.deliveryFee, 3000);
       assert.equal(item.customerName, null);
-      assert.equal(item.customerPhone, null);
+      assert.equal("customerPhone" in item, false, "el historial no trae teléfonos");
       assert.equal(item.deliveryAddress, "Sur", "solo la zona");
       assert.equal(item.notes, null);
     });
