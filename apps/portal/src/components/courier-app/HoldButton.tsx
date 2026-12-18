@@ -3,14 +3,6 @@
 import { Check } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-/**
- * Al completar un paso la pantalla cambia con el dedo todavía encima, y los
- * botones del paso siguiente quedan en otras posiciones: al soltar, el celular
- * manda un toque al botón que quedó debajo (al completar «Ya recogí» se abría
- * «¿El cliente no contesta?»). Desde que se completa se ignora todo hasta que
- * suelta, y también el toque que llega justo después, lo mantenga lo que lo
- * mantenga.
- */
 const RELEASES = new Set(["pointerup", "touchend", "mouseup", "keyup"]);
 const SWALLOWED = ["click", "pointerup", "touchend", "mouseup", "keyup"];
 
@@ -25,21 +17,30 @@ function swallowUntilRelease() {
     e.stopPropagation();
     if (!released && RELEASES.has(e.type)) {
       released = true;
-      // El toque que el celular manda al soltar llega en seguida: se espera un poco y se deja de ignorar.
       setTimeout(remove, 400);
     }
   }
   for (const type of SWALLOWED) window.addEventListener(type, stop, options);
-  // Por si nunca llega el soltar (se bloqueó el celular): nunca más que esto.
   setTimeout(remove, 8000);
 }
 
 /**
- * El botón del paso: no se confirma con un toque sino manteniéndolo presionado
- * un instante, mientras se va llenando. Así un roce en el bolsillo o un toque
- * apurado en la moto no marca «Entregado». Soltar antes lo cancela.
+ * Botón táctil compacto para motorizados: se confirma manteniendo presionado
+ * con barra y relleno de progreso de alto contraste.
  */
-export function HoldButton({ label, disabled, holdMs = 400, onComplete }: { label: string; disabled?: boolean; holdMs?: number; onComplete: () => void }) {
+export function HoldButton({
+  label,
+  disabled,
+  holdMs = 450,
+  variant = "primary",
+  onComplete,
+}: {
+  label: string;
+  disabled?: boolean;
+  holdMs?: number;
+  variant?: "primary" | "secondary";
+  onComplete: () => void;
+}) {
   const [holding, setHolding] = useState(false);
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -64,13 +65,14 @@ export function HoldButton({ label, disabled, holdMs = 400, onComplete }: { labe
     }, holdMs);
   }
 
-  // Si el paso no se pudo registrar, el botón vuelve a estar disponible.
   useEffect(() => {
     if (!disabled && done) {
       const id = setTimeout(() => setDone(false), 400);
       return () => clearTimeout(id);
     }
   }, [disabled, done]);
+
+  const primary = variant === "primary";
 
   return (
     <button
@@ -91,19 +93,38 @@ export function HoldButton({ label, disabled, holdMs = 400, onComplete }: { labe
       }}
       onKeyUp={stop}
       aria-label={`Mantén presionado para marcar: ${label}`}
-      className="relative h-11 w-full select-none overflow-hidden rounded-2xl bg-clapi text-white [-webkit-touch-callout:none] [touch-action:none] disabled:opacity-60"
+      className={`relative w-full select-none overflow-hidden rounded-2xl transition-transform [-webkit-touch-callout:none] [touch-action:none] disabled:opacity-60 ${
+        holding ? "scale-[0.985]" : ""
+      } ${
+        primary
+          ? "h-12 bg-clapi text-white shadow-[0_5px_14px_rgb(83_44_225/0.3)]"
+          : "h-10 border border-line bg-surface text-ink"
+      }`}
     >
       <span
         aria-hidden
-        className="absolute inset-0 origin-left bg-white/30"
-        style={{ transform: holding || done ? "scaleX(1)" : "scaleX(0)", transition: holding ? `transform ${holdMs}ms linear` : "transform 160ms ease-out" }}
+        className={`absolute inset-0 origin-left ${primary ? "bg-white/20" : "bg-clapi-soft"}`}
+        style={{
+          transform: holding || done ? "scaleX(1)" : "scaleX(0)",
+          transition: holding ? `transform ${holdMs}ms linear` : "transform 160ms ease-out",
+        }}
+      />
+      <span
+        aria-hidden
+        className={`absolute inset-x-0 bottom-0 h-1 origin-left ${primary ? "bg-gold" : "bg-clapi"}`}
+        style={{
+          transform: holding || done ? "scaleX(1)" : "scaleX(0)",
+          transition: holding ? `transform ${holdMs}ms linear` : "transform 160ms ease-out",
+        }}
       />
       <span className="relative flex flex-col items-center justify-center leading-tight">
-        <span className="flex items-center gap-2 text-[15px] font-extrabold">
-          {done && <Check size={20} aria-hidden />}
+        <span className={`flex items-center gap-1.5 font-extrabold tracking-[-0.01em] ${primary ? "text-[15px]" : "text-[13px]"}`}>
+          {done && <Check size={17} strokeWidth={2.75} aria-hidden />}
           {label}
         </span>
-        <span className="text-[10px] font-medium text-white/75">{done ? "Listo" : holding ? "Sigue presionando…" : "Mantén presionado"}</span>
+        <span className={`text-[10px] font-semibold ${primary ? "text-white/80" : "text-ink-3"}`}>
+          {done ? "Confirmado" : holding ? "Sigue presionando…" : "Mantén presionado"}
+        </span>
       </span>
     </button>
   );

@@ -8,9 +8,8 @@ import { canPromptInstall, captureInstallPrompt, isStandalone, onInstallChange, 
 const DISMISSED = "courier-install-dismissed";
 
 /**
- * Una franja para tener la app en la pantalla de inicio. En Android un toque la
- * instala; en iPhone no hay botón, así que dice dónde tocar. Instalada, o si la
- * descarta, no vuelve a salir. La sesión sirve igual sin instalar.
+ * Franja delgada encima del header para instalar la app como PWA.
+ * No tapa contenido y desaparece automáticamente cuando ya está instalada.
  */
 export function InstallHint() {
   const [mode, setMode] = useState<"android" | "ios" | null>(null);
@@ -21,8 +20,6 @@ export function InstallHint() {
       dismissed = localStorage.getItem(DISMISSED) === "1";
     } catch {}
     const stop = captureInstallPrompt();
-    // Chrome en Android solo ofrece instalar una página con service worker: el de la central, que solo
-    // recibe avisos y no guarda nada en caché. Sin esto, «Instala la app» podía no salir nunca.
     registerServiceWorker()?.catch(() => {});
     const refresh = () => {
       if (dismissed || isStandalone()) return setMode(null);
@@ -47,18 +44,27 @@ export function InstallHint() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md items-center gap-3 bg-clapi-soft px-4 py-2.5 text-sm text-clapi">
-      <Download size={18} className="shrink-0" aria-hidden />
-      {mode === "android" ? (
-        <button type="button" onClick={() => void promptInstall()} className="min-w-0 flex-1 text-left font-semibold">
-          Instala la app en tu celular
+    <div className="shrink-0 bg-clapi text-white">
+      <div className="mx-auto flex w-full max-w-md items-center gap-2 px-3 py-1.5 text-xs">
+        <Download size={14} className="shrink-0 text-gold" aria-hidden />
+        {mode === "android" ? (
+          <button type="button" onClick={() => void promptInstall()} className="min-w-0 flex-1 truncate text-left font-bold text-white">
+            Instala la app en tu celular
+          </button>
+        ) : (
+          <p className="min-w-0 flex-1 truncate font-medium text-white/95">
+            Instálala: <span className="font-bold text-white">Compartir → Añadir a inicio</span>
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label="Cerrar aviso"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white/75 hover:bg-white/15 hover:text-white"
+        >
+          <X size={13} />
         </button>
-      ) : (
-        <p className="min-w-0 flex-1 font-medium">Para tenerla como app: toca Compartir y «Añadir a pantalla de inicio». Si no sale, ábrela primero en Safari.</p>
-      )}
-      <button type="button" onClick={dismiss} aria-label="Cerrar" className="shrink-0 p-1">
-        <X size={16} />
-      </button>
+      </div>
     </div>
   );
 }

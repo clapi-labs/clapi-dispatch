@@ -21,6 +21,7 @@ let logout: typeof import("./logout/route");
 let home: typeof import("./home/route");
 let action: typeof import("./action/route");
 let finance: typeof import("./finanzas/route");
+let history: typeof import("./historial/route");
 let access: typeof import("../couriers/[id]/app/route");
 let enter: typeof import("./entrar/route");
 let askLink: typeof import("./enlace/route");
@@ -33,6 +34,7 @@ before(async () => {
   home = await import("./home/route");
   action = await import("./action/route");
   finance = await import("./finanzas/route");
+  history = await import("./historial/route");
   access = await import("../couriers/[id]/app/route");
   enter = await import("./entrar/route");
   askLink = await import("./enlace/route");
@@ -110,9 +112,10 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
   });
 
   describe("sin sesión", () => {
-    it("home, finanzas y action contestan 401", async () => {
+    it("home, finanzas, historial y action contestan 401", async () => {
       assert.equal((await home.GET()).status, 401);
       assert.equal((await finance.GET()).status, 401);
+      assert.equal((await history.GET()).status, 401);
       assert.equal((await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: 1 } }))).status, 401);
       assert.equal(botCalls.length, 0);
     });
@@ -179,6 +182,89 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       const res = await action.POST(request("POST", "/api/m/action", { body: { action: "picked", tripId: b.id } }));
       assert.equal(res.status, 409);
       assert.equal((await res.json()).error, "Todavía no te toca.");
+    });
+  });
+
+  describe("GET /api/m/historial", () => {
+    const HOUR = 3600_000;
+    const patchTrip = (id: number, patch: Partial<typeof schema.trips.$inferInsert>) => db.update(schema.trips).set(patch).where(eq(schema.trips.id, id));
+
+    /** Un servicio de este domiciliario, ya cerrado hace `ago` ms. */
+    async function closed(courierId: number, code: string, kind: "delivered" | "gate" | "cancelled" | "undelivered", ago = 0.5 * HOUR, extra: Partial<typeof schema.trips.$inferInsert> = {}, picked = true) {
+      const trip = await knownTrip(courierId, { code, customerName: "Laura Gómez", customerPhone: "3157894561", deliveryAddress: "Calle 16 # 100-50 · Apto 402", deliveryZone: "Sur", deliveryFee: 7000 });
+      const at = new Date(Date.now() - ago);
+      if (picked) await setAssignment(trip.id, { pickedUpAt: new Date(at.getTime() - 0.2 * HOUR) });
+      if (kind === "delivered" || kind === "gate") {
+        await patchTrip(trip.id, { status: "delivered", ...extra });
+        await setAssignment(trip.id, { deliveredAt: at, deliveryPlace: kind === "gate" ? "gate" : "customer" });
+      } else if (kind === "cancelled") {
+        await patchTrip(trip.id, { status: "cancelled", cancelledAt: at, ...extra });
+      } else {
+        await setAssignment(trip.id, { undeliveredAt: at });
+        if (Object.keys(extra).length) await patchTrip(trip.id, extra);
+      }
+      return trip;
+    }
+
+    it("trae lo que cerró hoy, lo más reciente primero, con el cobro y la ganancia de cada uno", async () => {
+      const courier = await withApp({ status: "busy" });
+      await signIn("3001112233");
+      await closed(courier.id, "A-41", "delivered", 3 * HOUR, { paymentMethod: "efectivo", valueToCollect: 42_000, notes: "Portón negro" });
+      await closed(courier.id, "A-42", "delivered", 2 * HOUR, { paymentMethod: "datafono", valueToCollect: 58_000, datafonoSurcharge: 1500 });
+      await closed(courier.id, "A-43", "gate", 1 * HOUR, { paymentMethod: "transferencia" });
+      await closed(courier.id, "A-44", "undelivered", 0.2 * HOUR, { paymentMethod: "efectivo", valueToCollect: 30_000 });
+
+      const items = await (await history.GET()).json();
+      assert.deepEqual(items.map((i: { code: string }) => i.code), ["A-44", "A-43", "A-42", "A-41"]);
+      const byCode = Object.fromEntries(items.map((i: { code: string }) => [i.code, i]));
+
+      assert.equal(byCode["A-41"].status, "delivered");
+      assert.equal(byCode["A-41"].deliveryFee, 7000);
+      assert.equal(byCode["A-41"].collectAmount, 42_000);
+      assert.equal(byCode["A-41"].paymentMethod, "efectivo");
+      assert.equal(byCode["A-41"].notes, "Portón negro");
+      assert.equal(byCode["A-41"].restaurant, "Resto");
+
+      assert.equal(byCode["A-42"].deliveryFee, 8500, "el recargo del datáfono es del domiciliario, como en Finanzas");
+      assert.equal(byCode["A-42"].paymentMethod, "datafono");
+
+      assert.equal(byCode["A-43"].status, "gate");
+      assert.equal(byCode["A-43"].collectAmount, null, "ya venía pagado");
+
+      assert.equal(byCode["A-44"].status, "undelivered");
+      assert.equal(byCode["A-44"].deliveryFee, 0, "devuelto sin entregar no gana");
+      assert.equal(byCode["A-44"].collectAmount, null, "no llegó a cobrar");
+      assert.equal(byCode["A-44"].customerName, "Laura Gómez", "ya lo había recogido: sabe quién es el cliente");
+    });
+
+    it("un cancelado antes de recoger muestra el cobro de cancelación, pero no al cliente ni su dirección", async () => {
+      const courier = await withApp({ status: "busy" });
+      await signIn("3001112233");
+      await closed(courier.id, "A-45", "cancelled", 0.5 * HOUR, { cancelFee: 3000 }, false);
+      const [item] = await (await history.GET()).json();
+      assert.equal(item.status, "cancelled");
+      assert.equal(item.deliveryFee, 3000);
+      assert.equal(item.customerName, null);
+      assert.equal(item.customerPhone, null);
+      assert.equal(item.deliveryAddress, "Sur", "solo la zona");
+      assert.equal(item.notes, null);
+    });
+
+    it("no cuenta lo de otro domiciliario, lo de ayer ni lo que todavía está abierto, y suma igual que Finanzas", async () => {
+      const courier = await withApp({ status: "busy" });
+      const other = await createCourier({ phone: "573009998877" });
+      await signIn("3001112233");
+      await closed(courier.id, "A-46", "delivered", 0.5 * HOUR);
+      await closed(other.id, "A-47", "delivered", 0.5 * HOUR);
+      await closed(courier.id, "A-48", "delivered", 30 * HOUR);
+      await knownTrip(courier.id, { code: "A-49" });
+
+      const items = await (await history.GET()).json();
+      assert.deepEqual(items.map((i: { code: string }) => i.code), ["A-46"]);
+
+      const fin = await (await finance.GET()).json();
+      assert.deepEqual(fin.today.lines.map((l: { code: string }) => l.code), ["A-46"]);
+      assert.equal(fin.today.total, items.reduce((n: number, i: { deliveryFee: number }) => n + i.deliveryFee, 0));
     });
   });
 
