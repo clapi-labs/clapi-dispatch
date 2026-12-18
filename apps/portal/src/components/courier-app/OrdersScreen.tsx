@@ -351,6 +351,7 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
         highlight: true,
       });
     }
+    if (!toPickup) extras.push({ label: "Restaurante", value: trip.pickup.restaurant });
     if (!toPickup && trip.delivery.notes) {
       extras.push({ label: "Indicaciones", value: trip.delivery.notes });
     }
