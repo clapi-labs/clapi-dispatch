@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { pickupPromise, promiseGotMuchWorse, promiseGotWorse } from "./pickup-promise";
+import { ceilToFiveMin, LATE_GRACE_MIN, minutesPastPromise, pickupPromise, promiseGotMuchWorse, promiseGotWorse } from "./pickup-promise";
 
 /** El tiempo que se le dice al restaurante antes de confirmar (#160). */
 describe("pickupPromise", () => {
@@ -77,5 +77,23 @@ describe("promiseGotMuchWorse (12/12)", () => {
     assert.equal(promiseGotMuchWorse(ok(15), ok(25)), true);
     assert.equal(promiseGotMuchWorse(ok(15), { kind: "full", retryMin: 10 }), true);
     assert.equal(promiseGotMuchWorse(ok(20), ok(15)), false);
+  });
+});
+
+describe("la hora prometida y qué tan tarde va", () => {
+  const promised = new Date("2026-12-18T12:15:00-05:00");
+  const after = (min: number) => new Date(promised.getTime() + min * 60_000);
+
+  it("se pasa solo si excede el margen: hasta 5 min de más no es tarde", () => {
+    assert.equal(minutesPastPromise(promised, after(-10)), 0);
+    assert.equal(minutesPastPromise(promised, after(0)), 0);
+    assert.equal(minutesPastPromise(promised, after(LATE_GRACE_MIN)), 0);
+    assert.equal(minutesPastPromise(promised, after(LATE_GRACE_MIN + 1)), LATE_GRACE_MIN + 1);
+    assert.equal(minutesPastPromise(promised, after(11)), 11);
+  });
+
+  it("la hora nueva se redondea hacia arriba de a 5 minutos", () => {
+    assert.equal(ceilToFiveMin(new Date("2026-12-18T12:31:00-05:00")).toISOString(), new Date("2026-12-18T12:35:00-05:00").toISOString());
+    assert.equal(ceilToFiveMin(new Date("2026-12-18T12:30:00-05:00")).toISOString(), new Date("2026-12-18T12:30:00-05:00").toISOString());
   });
 });

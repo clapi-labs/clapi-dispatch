@@ -195,6 +195,9 @@ export type OrderDraft = {
   /** El tiempo que se le mostró con el resumen (#160). Al confirmar se calcula
    *  otra vez: si empeoró, se le dice antes de crear el pedido. */
   tiempoMostrado?: PickupPromise | null;
+  /** La hora (ISO) que se le dijo con ese tiempo («a más tardar a las 19:42»). Si confirma enseguida, esa
+   *  misma hora queda como la prometida: no se corre por los minutos que tardó en confirmar. */
+  horaMostrada?: string | null;
   /** El restaurante solo preguntó el precio («¿cuánto a Pance?»): se le
    *  respondió sin pedirle que confirme. Pasa a pedido cuando decide
    *  mandarlo («dale», los datos del cliente, el tiempo). */
