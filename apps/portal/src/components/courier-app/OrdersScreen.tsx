@@ -263,10 +263,9 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
     onDone(doneText(action.id, trip.code));
   }
 
-  // Teléfono activo: cliente en entrega, restaurante en recogida (si existe)
-  const contactPhone = isPickupPlace ? trip.pickup.phone : trip.delivery.customerPhone;
-  const contactName = isPickupPlace ? null : trip.delivery.customerName;
-  const contactLabel = isPickupPlace ? "Restaurante" : "Cliente";
+  // Solo el teléfono del cliente, y solo al entregar. El del restaurante no se le da al domiciliario:
+  // lo que necesite del restaurante se lo pasa la central.
+  const contactPhone = isPickupPlace ? null : trip.delivery.customerPhone;
 
   const readyText = !readyAt ? null : readyAt.getTime() > now ? `Listo ${clock(readyAt) ?? ""}` : `Listo desde ${clock(readyAt) ?? ""}`;
 
@@ -333,7 +332,7 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
         </div>
 
         {/* BLOQUE FIJO 2: Teléfono (nombre opcional, cero espacio vacío si no viene) */}
-        {contactPhone && <ContactPhoneRow label={contactLabel} phone={contactPhone} name={contactName} />}
+        {contactPhone && <ContactPhoneRow label="Cliente" phone={contactPhone} name={trip.delivery.customerName} />}
 
         {/* BLOQUE FIJO 3: Valor del domicilio (Recoger) o Cobro en efectivo (Entregar) */}
         {!errand && !giveBack && (

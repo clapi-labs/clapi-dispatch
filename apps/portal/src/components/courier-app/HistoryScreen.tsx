@@ -1,12 +1,11 @@
 "use client";
 
 import type { AppHistoryItem, HistoryStatus } from "@dispatch/shared/db";
-import { clock, pesos, telHref } from "@dispatch/shared/domain/courier-app";
+import { clock, pesos } from "@dispatch/shared/domain/courier-app";
 import { Banknote, ChevronRight, CreditCard, MapPin, Search, Store, User, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 
-import { CopyPhone } from "./CopyPhone";
 import { Card, Pill } from "./ui";
 
 const STATUS_META: Record<HistoryStatus, { label: string; tone: "ok" | "info" | "warn" | "danger" }> = {
@@ -15,11 +14,6 @@ const STATUS_META: Record<HistoryStatus, { label: string; tone: "ok" | "info" | 
   undelivered: { label: "No entregado", tone: "warn" },
   cancelled: { label: "Cancelado", tone: "danger" },
 };
-
-function readablePhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "").replace(/^57(?=3\d{9}$)/, "");
-  return /^3\d{9}$/.test(digits) ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}` : phone;
-}
 
 /**
  * «Historial»: únicamente pedidos del día actual (entregados, en portería, no entregados y cancelados),
@@ -201,15 +195,11 @@ function HistoryDetailSheet({ item, onClose }: { item: AppHistoryItem; onClose: 
           </div>
         </div>
 
-        {/* Cliente */}
-        {(item.customerName || item.customerPhone) && (
+        {/* Cliente: solo el nombre. El teléfono es para entregar, no para después. */}
+        {item.customerName && (
           <div className="flex items-center gap-2 rounded-2xl bg-canvas px-3 py-2 ring-1 ring-line">
             <User size={15} className="shrink-0 text-ink-2" aria-hidden />
-            <div className="min-w-0 flex-1">
-              {item.customerName && <p className="truncate text-xs font-bold text-ink">{item.customerName}</p>}
-              {item.customerPhone && <p className="text-sm font-extrabold tabular-nums text-ink">{readablePhone(item.customerPhone)}</p>}
-            </div>
-            {item.customerPhone && <CopyPhone phone={item.customerPhone} call={telHref(item.customerPhone)} />}
+            <p className="min-w-0 flex-1 truncate text-xs font-bold text-ink">{item.customerName}</p>
           </div>
         )}
 

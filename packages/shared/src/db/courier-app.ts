@@ -251,8 +251,6 @@ export type AppTrip = {
     address: string | null;
     detail: string | null;
     location: LatLng | null;
-    /** wa_id del restaurante, para llamar. */
-    phone: string | null;
     readyAt: string | null;
   };
   delivery: {
@@ -320,7 +318,7 @@ export type AppHome = {
 };
 
 function tripView(
-  row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { phone: string | null; detail: string | null } | null },
+  row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { detail: string | null } | null },
   route: readonly TurnStop[],
   position: LatLng | null = null,
 ): AppTrip {
@@ -345,7 +343,6 @@ function tripView(
       address: trip.pickupAddress,
       detail: row.restaurant?.detail ?? null,
       location: trip.pickupLocation ?? null,
-      phone: row.restaurant?.phone ?? null,
       readyAt: trip.readyAt?.toISOString() ?? null,
     },
     delivery: {
@@ -408,7 +405,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
 export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[]): Promise<AppTrip[]> {
   const [rows, route, [me]] = await Promise.all([
     db
-      .select({ trip: trips, assignment: assignments, restaurantPhone: restaurants.phone, restaurantDetail: restaurants.pickupDetail })
+      .select({ trip: trips, assignment: assignments, restaurantDetail: restaurants.pickupDetail })
       .from(assignments)
       .innerJoin(trips, eq(trips.id, assignments.tripId))
       .leftJoin(restaurants, eq(restaurants.id, trips.restaurantId))
@@ -423,7 +420,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
   route.forEach((s, i) => {
     if (s.tipo !== "B" && !position.has(s.pedido)) position.set(s.pedido, i);
   });
-  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { phone: r.restaurantPhone, detail: r.restaurantDetail } }, route, here));
+  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { detail: r.restaurantDetail } }, route, here));
   // Lo que la ruta conoce, en su orden; lo demás (un encargo, un pedido que espera) al final, por asignación.
   return views
     .map((v, i) => ({ v, at: position.get(v.id) ?? Number.MAX_SAFE_INTEGER, i }))
@@ -530,7 +527,6 @@ export type AppHistoryItem = {
   code: string;
   restaurant: string;
   customerName: string | null;
-  customerPhone: string | null;
   deliveryAddress: string;
   /** Lo que ganó con este servicio: el domicilio (con el recargo del datáfono) si lo entregó, el cobro de cancelación si lo cancelaron con cobro, 0 si no. */
   deliveryFee: number;
@@ -579,7 +575,6 @@ export async function courierAppHistory(courierId: number, now = new Date()): Pr
       code: trip.code,
       restaurant: trip.originRestaurantName,
       customerName: seen ? trip.customerName : null,
-      customerPhone: seen ? trip.customerPhone : null,
       deliveryAddress: seen ? trip.deliveryAddress : (trip.deliveryZone ?? "Sin recoger"),
       deliveryFee: delivered ? trip.deliveryFee + trip.datafonoSurcharge : status === "cancelled" ? (trip.cancelFee ?? 0) : 0,
       collectAmount: collects ? (trip.valueToCollect ?? null) : null,
