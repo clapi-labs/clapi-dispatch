@@ -73,6 +73,47 @@ export function cancelReceivedText(codes: string[]): string {
   return `Recibido. Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
 }
 
+/** Los botones de «¿Confirmas que quieres cancelar?»: `cancelar:<viaje>` y
+ *  `mantener:<viaje>`. Llevan el viaje en el id, así la respuesta sabe de cuál
+ *  pedido habla sin guardar nada. */
+export const CANCEL_CONFIRM_PREFIX = "cancelar:";
+export const CANCEL_KEEP_PREFIX = "mantener:";
+
+/** Con qué empieza la pregunta: así se reconoce, como último mensaje del bot,
+ *  para leer un «sí» o un «no» escrito en vez de tocar el botón. */
+export const CANCEL_ASK_PREFIX = "¿Confirmas que quieres cancelar el";
+
+/** La pregunta antes de cancelar: una cancelación nunca es inmediata. Si la
+ *  moto ya lo recogió, se le dice que pasa a la central y no se cancela solo. */
+export function cancelAskText(code: string, pickedUp: boolean): string {
+  const tail = pickedUp ? "El domiciliario ya lo recogió: si confirmas, le paso a la central para coordinar la devolución." : "Si confirmas, se cancela y le aviso al domiciliario.";
+  return `${CANCEL_ASK_PREFIX} ${code}? ${tail}`;
+}
+
+/** Lo que se le responde al tocar «No, mantenerlo». */
+export function cancelKeptText(code: string): string {
+  return `Listo, el ${code} sigue en pie 👍`;
+}
+
+const plainReply = (raw: string) =>
+  norm(raw)
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const YES_CANCEL = /^(?:si+|sip|claro|dale|de una|confirmo|confirmado|afirmativo|cancela(?:lo|la)?|cancelar(?:lo|la)?|cancelen(?:lo|la)?|si cancel\w*|si lo cancel\w*)(?:\s+(?:porfa|por favor|gracias|seguro|el pedido|lo|la|cancelalo|cancelen))*$/;
+const NO_CANCEL = /^(?:(?:no+|nop|nel)(?:\s+(?:cancel\w*|lo|la|gracias|porfa|por favor|todavia|aun|siga|mantener|mantengas|se))*|mejor no|dejalo(?: asi)?|dejelo(?: asi)?|mantenlo|mantenerlo|que siga|sigue)$/;
+
+/** Respuesta escrita a «¿Confirmas que quieres cancelar?»: «sí», «cancélalo», «dale». */
+export function confirmsCancel(raw: string | null | undefined): boolean {
+  return !!raw?.trim() && YES_CANCEL.test(plainReply(raw));
+}
+
+/** «No», «no cancelar», «mejor no», «déjalo así». */
+export function keepsOrder(raw: string | null | undefined): boolean {
+  return !!raw?.trim() && NO_CANCEL.test(plainReply(raw));
+}
+
 /**
  * «ya no gracias», «olvídalo», «olvidar pedido», «mejor no», «cancélalo»: el restaurante
  * desiste de lo que se estaba armando o cotizando (todavía no hay viaje). Solo
