@@ -24,6 +24,17 @@
 	reverse_proxy portal:3002
 }
 
+# La app del domiciliario (`/m`) en su propio dominio: así la app instalada del portal
+# (alcance «/») no captura sus enlaces de WhatsApp y las dos conviven. Es el mismo portal; la
+# raíz lleva a /m. Sin APP_HOST en el .env queda un sitio inerte («http://app.invalid»).
+{$APP_HOST:http://app.invalid} {
+	import seguridad
+	header X-Frame-Options "DENY"
+	@comprimible not path /api/events
+	encode @comprimible zstd gzip
+	reverse_proxy portal:3002
+}
+
 # Bot de WhatsApp. Desde internet solo se ven el webhook (Meta), la salud y el
 # receptor de GPS, que descarta los identificadores que no conoce.
 # /api/internal/* queda sin exponer: lo usan el portal y el worker por la red

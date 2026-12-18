@@ -268,7 +268,9 @@ describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integra
       await act(w.courier.id, { action: "picked", tripId: t.id });
       outbox.length = 0;
       const results = await Promise.all([act(w.courier.id, { action: "delivered", tripId: t.id }), act(w.courier.id, { action: "delivered", tripId: t.id })]);
-      assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+      // Uno entrega; el otro, según quién llegue primero, ve «listo» o que ya no le toca. Nunca un error.
+      assert.ok(results.every((r) => r.ok || r.reason === "stale" || r.reason === "out_of_turn"), JSON.stringify(results));
+      assert.equal(results.filter((r) => r.ok).length >= 1, true, "al menos uno entregó");
       assert.equal((await getTrip(t.id)).status, "delivered");
       const delivered = sentTo(w.restaurantConversation.phone).filter((m) => /entregad/i.test(plain(m.text)));
       assert.equal(delivered.length, 1, "un solo «entregado» al restaurante");

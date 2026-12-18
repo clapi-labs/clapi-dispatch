@@ -88,6 +88,25 @@ describe("proxy.ts: protección de las rutas (Postgres)", { skip: integrationSki
     });
   });
 
+  describe("el dominio de la app del domiciliario", () => {
+    it("ahí solo sirve /m: lo demás (la raíz, el tablero) lleva a /m, aun sin sesión", async () => {
+      process.env.APP_HOST = "app.test";
+      try {
+        const at = (path: string) => mod.proxy(new NextRequest(`http://app.test${path}`, { headers: { host: "app.test" } }));
+        for (const path of ["/", "/viajes", "/flota"]) {
+          const res = await at(path);
+          assert.equal(res.status, 307, path);
+          assert.equal(new URL(res.headers.get("location")!).pathname, "/m", path);
+        }
+        // El dominio del portal sigue igual: sin sesión, al login.
+        const portal = await mod.proxy(new NextRequest("http://portal.test/viajes", { headers: { host: "portal.test" } }));
+        assert.equal(new URL(portal.headers.get("location")!).pathname, "/login");
+      } finally {
+        delete process.env.APP_HOST;
+      }
+    });
+  });
+
   describe("el matcher", () => {
     it("deja fuera solo el login, su API (/api/auth), la política de datos y lo que el celular pide sin cookie para instalar el portal", () => {
       for (const open of ["/login", "/api/auth/login", "/api/auth/logout", "/api/auth/session", "/api/auth/password-setup", "/clave/abc.def", "/tratamiento-de-datos", "/m", "/m/login", "/api/m/home", "/api/m/action", "/_next/static/chunk.js", "/_next/image", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"]) {

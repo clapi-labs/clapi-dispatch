@@ -86,6 +86,11 @@ export const env = {
   get botHost() {
     return optional("BOT_HOST").replace(/^https?:\/\//, "").replace(/\/+$/, "");
   },
+  /** El dominio propio de la app del domiciliario (`/m`). Aparte del portal, para que la app instalada del
+   *  portal (alcance «/») no capture sus enlaces de WhatsApp. Sin él, usa el del portal. */
+  get appHost() {
+    return optional("APP_HOST").replace(/^https?:\/\//, "").replace(/\/+$/, "") || this.portalHost;
+  },
   /** El dominio del portal: ahí vive la política de tratamiento de datos que se le enlaza al domiciliario. */
   get portalHost() {
     return optional("PORTAL_HOST").replace(/^https?:\/\//, "").replace(/\/+$/, "");

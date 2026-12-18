@@ -14,6 +14,9 @@ import { authDisabled, isSimulatorPath, SESSION_COOKIE } from "@/lib/session";
  */
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // El dominio de la app del domiciliario solo sirve `/m`: lo demás (la raíz, el tablero) lleva a su app.
+  const appHost = (process.env.APP_HOST ?? "").replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  if (appHost && request.headers.get("host") === appHost) return NextResponse.redirect(new URL("/m", request.url));
   // El simulador pide sesión aunque el login esté apagado (AUTH_DISABLED): desde
   // ahí se crean pedidos y se reinicia lo simulado.
   const loginOptional = authDisabled() && !isSimulatorPath(pathname);

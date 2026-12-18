@@ -157,7 +157,7 @@ export async function courierSay(courierId: number | null | undefined, phone: st
 }
 
 /** La app del domiciliario en el portal; sin el dominio, solo se le dice que la abra. */
-const appUrl = () => (env.portalHost ? `https://${env.portalHost}/m` : "");
+const appUrl = () => (env.appHost ? `https://${env.appHost}/m` : "");
 
 /**
  * «🧭 Tu ruta recomendada», en un mensaje aparte (docs/FLUJO-DOMICILIARIO.md,
