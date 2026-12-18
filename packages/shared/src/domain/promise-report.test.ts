@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { promiseReport, type PromiseRow } from "./promise-report";
+import { lateBucket, promiseReport, type PromiseRow } from "./promise-report";
 
 /** Lo prometido contra lo real (#163). */
 const T0 = Date.parse("2026-12-07T20:00:00Z");
@@ -21,6 +21,25 @@ const row = (over: Partial<PromiseRow>): PromiseRow => ({
 });
 
 describe("promiseReport", () => {
+  it("separa lo hecho con la app de lo hecho por WhatsApp y cuenta cuánto se pasó de la hora prometida", () => {
+    const r = promiseReport([
+      row({ promisedAt: at(10), arrivedAt: at(8), viaApp: true }),
+      row({ promisedAt: at(10), arrivedAt: at(12), viaApp: true }),
+      row({ promisedAt: at(10), arrivedAt: at(14), viaApp: true }),
+      row({ promisedAt: at(10), arrivedAt: at(25) }),
+      row({ promisedAt: at(10), arrivedAt: at(10) }),
+    ]);
+    assert.equal(r.byChannel.app.total, 3);
+    assert.deepEqual(r.byChannel.app.buckets, { early: 1, "0-3": 1, "3-5": 1, "5-10": 0, "10+": 0 });
+    assert.equal(r.byChannel.whatsapp.total, 2);
+    assert.deepEqual(r.byChannel.whatsapp.buckets, { early: 1, "0-3": 0, "3-5": 0, "5-10": 0, "10+": 1 });
+  });
+
+  it("los límites de cada tramo: 3 y 5 y 10 minutos tarde se quedan en el tramo de abajo", () => {
+    assert.deepEqual([0, 0.5, 3, 3.1, 5, 5.5, 10, 10.1].map(lateBucket), ["early", "0-3", "0-3", "3-5", "3-5", "5-10", "5-10", "10+"]);
+    assert.equal(lateBucket(-4), "early");
+  });
+
   it("cumplimiento por rango: llegó a la hora prometida o antes", () => {
     const r = promiseReport([
       row({ promisedMin: 10, promisedAt: at(10), arrivedAt: at(8) }),
@@ -64,6 +83,7 @@ describe("promiseReport", () => {
 
   it("sin datos, todo vacío", () => {
     const r = promiseReport([]);
-    assert.deepEqual(r, { measured: 0, byRange: [], estimateDiff: { count: 0, avg: null, avgAbs: null }, bag: { count: 0, avgMin: null, longest: [] } });
+    const none = { total: 0, buckets: { early: 0, "0-3": 0, "3-5": 0, "5-10": 0, "10+": 0 } };
+    assert.deepEqual(r, { measured: 0, byRange: [], byChannel: { app: none, whatsapp: none }, estimateDiff: { count: 0, avg: null, avgAbs: null }, bag: { count: 0, avgMin: null, longest: [] } });
   });
 });

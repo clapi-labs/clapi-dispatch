@@ -200,3 +200,69 @@
 @utility animate-assigned {
   animation: assigned-pulse 1.2s ease-out 2;
 }
+
+/* La app del domiciliario: el paso que termina sale hacia la izquierda y el que sigue entra desde la derecha. */
+@keyframes step-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes step-out {
+  to {
+    opacity: 0;
+    transform: translateX(-36px);
+  }
+}
+@utility animate-step-in {
+  animation: step-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility animate-step-out {
+  animation: step-out 200ms ease-in both;
+}
+/* El aviso de «Pedido A-56 entregado»: baja desde arriba. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-toast-in {
+  animation: toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* El reloj del domiciliario: solo el borde pulsa, despacio, para no estresar. */
+@keyframes border-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 35%, transparent);
+  }
+}
+@utility animate-border-pulse {
+  animation: border-pulse 2.4s ease-in-out infinite;
+}
+/* «Sin señal» titila hasta que el domiciliario lo arregle. */
+@keyframes gps-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+@utility animate-gps-blink {
+  animation: gps-blink 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-step-in,
+  .animate-step-out {
+    animation-duration: 1ms;
+  }
+}

@@ -55,3 +55,29 @@ export function notifyBot(change: { assigned?: number[]; delivered?: number[]; u
   if (!change.assigned?.length && !change.delivered?.length && !change.unassigned?.length) return Promise.resolve({ ok: true });
   return callBot("/api/internal/notify", change);
 }
+
+/**
+ * Un paso del domiciliario en su app (`/api/m/action`): el bot lo marca y avisa
+ * al restaurante y a la central como con el botón de WhatsApp. A diferencia de
+ * `callBot`, aquí el cambio de estado lo hace el bot (no el portal): si no
+ * responde, el paso no se hizo y el domiciliario tiene que saberlo.
+ */
+export async function courierAction(courierId: number, input: Record<string, unknown>): Promise<{ ok: boolean; status: number; message: string | null }> {
+  const url = process.env.BOT_URL;
+  const secret = process.env.INTERNAL_SECRET;
+  if (!url || !secret) return { ok: false, status: 503, message: "No pudimos hablar con la central. Intenta de nuevo." };
+
+  const base = (/^https?:\/\//.test(url) ? url : `https://${url}`).replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${base}/api/internal/courier-action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-internal-secret": secret },
+      body: JSON.stringify({ courierId, ...input }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string };
+    return { ok: res.ok && data.ok !== false, status: res.ok ? 200 : res.status === 401 ? 503 : res.status, message: data.message ?? (res.ok ? null : "No pudimos registrarlo. Intenta de nuevo.") };
+  } catch {
+    return { ok: false, status: 503, message: "No pudimos hablar con la central. Intenta de nuevo." };
+  }
+}

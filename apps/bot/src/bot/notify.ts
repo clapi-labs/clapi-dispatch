@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import {
   claimControl,
   courierRoute,
+  courierUsesApp,
   db,
   disconnectOwing,
   getBotConfig,
@@ -36,6 +37,7 @@ import {
 } from "@dispatch/shared/db";
 import {
   aboardBefore,
+  appPingText,
   isBusyDemand,
   returnsDemand,
   courierCancelledText,
@@ -136,11 +138,26 @@ const conversationOf = conversationForOutbound;
 
 type SayOptions = Parameters<typeof say>[3];
 
-/** Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`). */
-export async function courierSay(_courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions): Promise<SendResult> {
+/**
+ * Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`).
+ *
+ * `inApp` es lo que pasa si usa la app con «reemplaza a WhatsApp» (docs/APP-MOTORIZADOS.md):
+ * un texto, y en vez del mensaje sale esa línea (sin botones); `null`, y no sale
+ * nada porque la app ya se lo muestra; sin él, el mensaje sale igual (cancelaciones,
+ * avisos de la central, el cuadre…: lo que no puede perderse).
+ */
+export async function courierSay(courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions, inApp?: string | null): Promise<SendResult> {
+  if (inApp !== undefined && courierId && (await courierUsesApp(courierId))) {
+    if (inApp === null) return { ok: true, messageId: null };
+    const conversation = await conversationOf(phone);
+    return say(conversation.id, phone, inApp, { tripId: opts?.tripId });
+  }
   const conversation = await conversationOf(phone);
   return say(conversation.id, phone, text, opts);
 }
+
+/** La app del domiciliario en el portal; sin el dominio, solo se le dice que la abra. */
+const appUrl = () => (env.portalHost ? `https://${env.portalHost}/m` : "");
 
 /**
  * «🧭 Tu ruta recomendada», en un mensaje aparte (docs/FLUJO-DOMICILIARIO.md,
@@ -163,7 +180,7 @@ export async function sendCourierRoute(courierId: number): Promise<boolean> {
   const text = routeMessage(lines, { updated: !!sent && sent.some((k) => keys.includes(k)) });
   if (!text) return false;
   await db.update(schema.couriers).set({ routeSentStops: keys }).where(eq(schema.couriers.id, courierId));
-  await courierSay(courierId, courier.phone, text);
+  await courierSay(courierId, courier.phone, text, undefined, null);
   return true;
 }
 
@@ -422,11 +439,11 @@ export async function sendCourierTicket(
   assignment: Omit<PhaseInput, "status"> & { courierId?: number | null },
 ): Promise<SendResult> {
   const courierId = assignment.courierId ?? null;
-  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) });
+  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) }, appPingText(trip, "unread", appUrl()));
   const phase = tripPhase({ ...assignment, status: trip.status });
-  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
+  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] }, appPingText(trip, phase, appUrl()));
   // Un solo mensaje en cualquier fase: ya no hay «Recogí» ni segundo mensaje.
-  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) });
+  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) }, appPingText(trip, phase, appUrl()));
 }
 
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
@@ -452,7 +469,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
   const route = await courierRoute(row.courier.id);
   if (!control?.taken && shouldWait(route, row.trip)) {
     const codes = deliveriesBefore(route, row.trip.id).flatMap((s) => (s.line.tipo === "B" ? [] : [s.line.code]));
-    await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]));
+    await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]), undefined, null);
   } else {
     await sendTicketNow(row.courier, row.trip, row.assignment);
   }
@@ -606,7 +623,7 @@ export async function notifyGoing(tripId: number, opts: { old?: boolean } = {}) 
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
     buttons: pickupButtons(tripId),
-  });
+  }, null);
 }
 
 /**
@@ -641,7 +658,27 @@ export async function noticeLostGps(now = new Date()): Promise<number[]> {
     await say((await conversationOf(c.phone)).id, c.phone, lostGpsText(c.name, caliClock(c.lastReport), c.codes.length > 0));
     told.push(c.id);
   }
+  // Y si sigue sin arreglarlo, se le recuerda a los 15, 30 y 60 minutos, diciéndole cuánto lleva.
+  // Al que se le acaba de escribir por primera vez no se le repite en el mismo tick.
+  for (const minutes of GPS_LOST_REMINDER_MIN) {
+    const due = lost.filter((c) => now.getTime() - c.lastReport.getTime() >= minutes * 60_000);
+    const reminded = await newlyIn(`courier_gps_lost_${minutes}`, due.map((c) => c.id));
+    for (const c of due) {
+      if (!reminded.has(c.id) || entered.has(c.id)) continue;
+      await say((await conversationOf(c.phone)).id, c.phone, lostGpsReminderText(c.name, minutes));
+      told.push(c.id);
+    }
+  }
   return told;
+}
+
+/** A los cuántos minutos sin GPS se le vuelve a recordar. */
+export const GPS_LOST_REMINDER_MIN = [15, 30, 60];
+
+export function lostGpsReminderText(name: string, minutes: number) {
+  const first = name.trim().split(/\s+/)[0];
+  const lapse = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+  return `📍 ${first}, llevas más de ${lapse} sin ubicación: mientras tanto no te llegan pedidos nuevos. Abre Traccar Client y revisa que esté en *Start*. Si no lo puedes arreglar, escríbele a la central.`;
 }
 
 /** Lo que se le dice a la moto que perdió el GPS: qué pasa, qué hacer y por qué importa. */
@@ -667,7 +704,7 @@ export async function notifyCustomerNoAnswer(tripId: number) {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
     buttons: deliveryButtons(row.trip, { waiting: true }),
-  });
+  }, null);
 }
 
 /**
@@ -807,7 +844,7 @@ export async function notifyFinished(tripId: number, word: "terminado" | "devuel
   const replyTo = await lastBotMessageAbout(tripId, row.courier.phone);
   const done = `✅ ${row.trip.code} ${word}.`;
   if (!debts.length) {
-    await courierSay(row.courier.id, row.courier.phone, done, { replyTo, tripId });
+    await courierSay(row.courier.id, row.courier.phone, done, { replyTo, tripId }, null);
     return;
   }
   // Con demanda baja o normal y libre, la plata no se anota y ya: que aproveche y pase

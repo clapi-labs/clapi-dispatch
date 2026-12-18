@@ -12,6 +12,7 @@
     "bot:chat": "npm run chat --workspace=@dispatch/bot --",
     "bot:mensajes": "npm run mensajes --workspace=@dispatch/bot --",
     "bot:gps": "npm run gps:sim --workspace=@dispatch/bot --",
+    "bot:app:carga": "npm run app:carga --workspace=@dispatch/bot --",
     "bot:demanda-alta": "DEMANDA_ALTA=1 tsx --tsconfig apps/bot/tsconfig.json --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec apps/bot/src/escenarios/demanda-alta.test.ts",
     "bot:demanda-350": "DEMANDA_ALTA=1 DEMANDA_PERFIL=dia350 tsx --env-file-if-exists=.env.local --tsconfig apps/bot/tsconfig.json --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec apps/bot/src/escenarios/demanda-alta.test.ts",
     "bot:escenarios": "tsx --env-file-if-exists=.env.local --tsconfig apps/bot/tsconfig.json --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec apps/bot/src/escenarios/escenarios.test.ts",

@@ -62,6 +62,15 @@ describe("engine.ts: asignación automática (Postgres)", { skip: integrationSki
   });
 
   describe("runEngine()", () => {
+    it("la moto que pidió desconectarse (terminando lo que lleva) no recibe más: se queda con la otra", async () => {
+      const ending = await world({ courier: liveCourier({ name: "Terminando" }) });
+      const other = await createCourier(liveCourier({ name: "Otra" }));
+      await db.update(schema.couriers).set({ shiftEndingAt: new Date() }).where(eq(schema.couriers.id, ending.courier.id));
+      const trip = await pendingTrip(ending);
+      assert.deepEqual(await dispatch.runEngine(), [trip.id]);
+      assert.equal((await getAssignment(trip.id)).courierId, other.id);
+    });
+
     it("asigna el pendiente a la ganadora: viaje en ruta, moto ocupada, ruta guardada y la decisión anotada", async () => {
       const w = await world({ courier: liveCourier() });
       const trip = await pendingTrip(w);
