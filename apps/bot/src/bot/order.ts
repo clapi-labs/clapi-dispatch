@@ -1233,7 +1233,8 @@ async function respond(ctx: Context) {
       if (before.entregas.length === 0 && (await routeTripUpdate(updateCtx, update, known))) return;
     }
     // Con el resumen y el tiempo a la vista, «¿por qué tanto?» o «es mucho» no es un reclamo ni un pedido:
-    // se le explica cómo se calcula y que, si no le sirve, no confirme. El borrador queda igual.
+    // se le explica cómo se calcula y que, si no le sirve, no confirme. El borrador queda igual. El extractor repite
+    // lo que ya está en el borrador (misma dirección, mismo «listo en»): solo cuenta como dato nuevo lo que cambia.
     if (
       before.etapa === "cotizado" &&
       before.resumenMostrado &&
@@ -1242,7 +1243,7 @@ async function respond(ctx: Context) {
       !extraction.confirms &&
       !images.length &&
       !pins.length &&
-      !extraction.fields.entregas.some((e) => e.listoEnMinutos != null || (e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega))) &&
+      !extraction.fields.entregas.some((e) => (e.listoEnMinutos != null && !before.entregas.some((k) => k.listoEnMinutos === e.listoEnMinutos)) || (e.direccionEntrega && !before.entregas.some((k) => k.direccionEntrega === e.direccionEntrega))) &&
       looksLikeTimeObjection(text)
     ) {
       const several = before.entregas.filter((d) => d.cotizacion).length > 1;
