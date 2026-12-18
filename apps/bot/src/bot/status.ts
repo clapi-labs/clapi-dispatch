@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
-import { GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, estimateEtaMinutes, haversineKm, isBeforePickup, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
+import { FRANK_GAP_MIN, GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, ceilToFiveMin, estimateEtaMinutes, haversineKm, isBeforePickup, minutesPastPromise, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
@@ -187,12 +187,12 @@ export function confirmedText(
   estimate: PickupEstimate | null,
   courierName?: string | null,
   fee?: string,
-  { unlocated = false, address = null, promised = null }: { unlocated?: boolean; address?: string | null; promised?: Extract<PickupPromise, { kind: "ok" }> | null } = {},
+  { unlocated = false, address = null, promised = null, promisedAt = null }: { unlocated?: boolean; address?: string | null; promised?: Extract<PickupPromise, { kind: "ok" }> | null; promisedAt?: Date | null } = {},
 ): string {
   const price = fee ? ` · ${fee}` : "";
   const where = address ? `\n📍 ${address}` : "";
   // Sin estimado: el tiempo ya se le dijo antes de confirmar (#160); se repite el mismo, ya en firme.
-  const eta = estimate ? pickupEtaText(estimate) : promised ? promiseText(promised).replace(/^🕒 /, "").replace("estaría", "estará") : "";
+  const eta = estimate ? pickupEtaText(estimate) : promised ? promiseText(promised, { at: promisedAt ?? undefined, firm: true }).replace(/^🕒 /, "") : "";
   const who = courierName ? `Va ${courierName}.${eta ? " " : ""}` : eta ? "" : "El domiciliario va en camino a recogerlo.";
   const note = unlocated ? `\n\n${UNLOCATED_RESTAURANT_NOTE}` : "";
   return `Listo, servicio confirmado ✅\nPedido ${code}${price}${where}\n\n🛵 ${who}${eta}${note}\n\nPara saber cómo va, escríbeme «¿cómo va el ${code}?». ${COURIER_CONTACT_NOTE}`;
@@ -201,13 +201,35 @@ export function confirmedText(
 /** Desde aquí se le dice al restaurante que hay mucha demanda, junto con el tiempo. */
 const BUSY_PROMISE_MIN = 25;
 
-/** El tiempo antes de confirmar (#160): en condicional, todavía no hay servicio. */
-export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>): string {
-  if (p.food) return `🕒 El domiciliario estaría ahí para cuando la comida esté lista (en ${p.minutes} min).`;
-  if (p.minutes <= 10) return "🕒 El domiciliario estaría ahí en máximo 10 minutos.";
-  if (p.minutes <= STANDARD_MAX_MIN) return `🕒 El domiciliario estaría ahí en ${PICKUP_WINDOW}.`;
+export type PromiseTextOptions = {
+  /** La hora que se promete (la de ahora más los minutos). Sin ella, solo los minutos, como antes. */
+  at?: Date;
+  /** Minutos hasta que la comida esté lista: con alta demanda, cuánto se pasa la moto de eso. */
+  readyInMin?: number;
+  /** Ya confirmó: el tiempo se dice en firme, sin el «si no te sirve, no confirmes». */
+  firm?: boolean;
+};
+
+/**
+ * El tiempo antes de confirmar (#160): en condicional, todavía no hay servicio.
+ * Con la hora (`at`) dice «a más tardar a las 19:42»; con alta demanda y la moto
+ * llegando bastante después de que la comida esté lista, dice la hora real y por
+ * qué, para que el restaurante decida si confirma (docs/TIEMPOS-Y-RUTA.md, decisión 4).
+ */
+export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>, { at, readyInMin = 0, firm = false }: PromiseTextOptions = {}): string {
+  const verb = firm ? "estará" : "estaría";
+  const hour = at ? time(at) : null;
+  if (p.food) return hour ? `🕒 El domiciliario ${verb} ahí a las ${hour}, para cuando la comida esté lista (en ${p.minutes} min).` : `🕒 El domiciliario ${verb} ahí para cuando la comida esté lista (en ${p.minutes} min).`;
+  if (p.minutes <= 10) return hour ? `🕒 El domiciliario ${verb} ahí a más tardar a las ${hour} (máximo 10 minutos).` : `🕒 El domiciliario ${verb} ahí en máximo 10 minutos.`;
+  if (p.minutes <= STANDARD_MAX_MIN) return hour ? `🕒 El domiciliario ${verb} ahí a más tardar a las ${hour} (${PICKUP_WINDOW}).` : `🕒 El domiciliario ${verb} ahí en ${PICKUP_WINDOW}.`;
+  const ready = Math.max(0, Math.ceil(readyInMin));
+  const gap = p.minutes - ready;
+  if (hour && !firm && p.minutes >= BUSY_PROMISE_MIN && gap >= FRANK_GAP_MIN) {
+    const after = ready > 0 ? `unos ${gap} min después de que la comida esté lista` : `en unos ${p.minutes} minutos`;
+    return `🕒 El domiciliario llegaría a las ${hour}, ${after}, porque tenemos alta demanda. Si no te sirve, no confirmes.`;
+  }
   const busy = p.minutes >= BUSY_PROMISE_MIN ? " Tenemos mucha demanda en este momento." : "";
-  return `🕒 El domiciliario estaría ahí en unos ${p.minutes} minutos.${busy}`;
+  return hour ? `🕒 El domiciliario ${verb} ahí a más tardar a las ${hour} (unos ${p.minutes} minutos).${busy}` : `🕒 El domiciliario ${verb} ahí en unos ${p.minutes} minutos.${busy}`;
 }
 
 /** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
@@ -221,9 +243,17 @@ export const PROMISE_CHANGED_INTRO = "⚠️ El tiempo cambió mientras confirma
 /** La entrega no tiene punto en el mapa (la central aprobó la dirección escrita). */
 export const UNLOCATED_RESTAURANT_NOTE = "📍 Esa dirección no aparece en el mapa: el domiciliario va con la dirección tal cual la escribiste.";
 
-/** La moto se asignó después de confirmar: solo quién va. */
-export function courierAssignedText(code: string, courierName: string): string {
-  return `🛵 Pedido ${code}: va ${courierName}.`;
+/**
+ * La moto se asignó después de confirmar: quién va y si la hora que se le dijo sigue en pie.
+ * Con la hora prometida y la moto que tocó llegando después, lo dice ahí mismo con la hora nueva
+ * (docs/TIEMPOS-Y-RUTA.md, decisión 6). Sin hora prometida, solo quién va.
+ */
+export function courierAssignedText(code: string, courierName: string, arrival: { promisedAt: Date; expectedAt: Date | null } | null = null, now = new Date()): string {
+  const base = `🛵 Pedido ${code}: va ${courierName}.`;
+  if (!arrival || arrival.promisedAt.getTime() <= now.getTime()) return base;
+  const late = arrival.expectedAt ? minutesPastPromise(arrival.promisedAt, arrival.expectedAt) : 0;
+  if (!late || !arrival.expectedAt) return `${base} Llega a las ${time(arrival.promisedAt)}, como te dijimos.`;
+  return `${base} Llegará a las ${time(ceilToFiveMin(arrival.expectedAt))}, unos ${late} min después de lo que te dijimos (${time(arrival.promisedAt)}). Disculpa la demora.`;
 }
 
 /** La fase del viaje vista desde el restaurante (domain/phase.ts). */
@@ -237,6 +267,23 @@ function courierAt(row: Row, now: Date): Point | null {
   const c = row.courier;
   if (!c || c.lat == null || c.lng == null || !c.locationUpdatedAt || now.getTime() - c.locationUpdatedAt.getTime() >= FRESH_LOCATION_MS) return null;
   return { lat: c.lat, lng: c.lng };
+}
+
+/**
+ * Cuándo llegaría la moto al restaurante según su GPS, sin el margen de tráfico: se compara con la
+ * hora prometida, que ya lo lleva. Nunca antes de que la comida esté lista. Null sin posición al día.
+ */
+export function expectedPickupAt(opts: {
+  courier: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null | undefined;
+  pickup: Point | null | undefined;
+  readyAt: Date | null;
+  now?: Date;
+}): Date | null {
+  const now = opts.now ?? new Date();
+  const c = opts.courier;
+  if (!c || c.lat == null || c.lng == null || !c.locationUpdatedAt || now.getTime() - c.locationUpdatedAt.getTime() >= FRESH_LOCATION_MS || !opts.pickup) return null;
+  const arrives = new Date(now.getTime() + estimateEtaMinutes(haversineKm({ lat: c.lat, lng: c.lng }, opts.pickup) * ROAD_FACTOR) * 60_000);
+  return opts.readyAt && opts.readyAt.getTime() > arrives.getTime() ? opts.readyAt : arrives;
 }
 
 /** «unos 10 minutos» hasta un punto, desde la moto; null sin posición o sin destino. */
@@ -256,6 +303,18 @@ function onTheWayText(row: Row, where: string, courier: string, now = new Date()
   const phase = phaseOf(row);
   if (phase === "unread" || phase === "read" || phase === "going") {
     const lead = phase === "going" ? `${courier} va en camino a recogerlo` : `${courier} ya tiene el pedido y va para allá`;
+    const promisedAt = trip.promisedPickupAt ?? null;
+    const expected = expectedPickupAt({ courier: row.courier, pickup: trip.pickupLocation ?? null, readyAt: trip.readyAt, now });
+    // Con la hora que se le prometió, se parte de ella: si sigue en pie, se repite; si ya no, la hora nueva
+    // y la disculpa (docs/TIEMPOS-Y-RUTA.md). Lo mismo que avisa el tick cuando se va a pasar.
+    if (promisedAt) {
+      const late = expected ? minutesPastPromise(promisedAt, expected) : 0;
+      if (expected && late) return `🛵 ${trip.code}${where}: ${lead}. Va un poco tarde: estará ahí a las ${time(ceilToFiveMin(expected))}, unos ${late} min después de lo que te dijimos (${time(promisedAt)}). Disculpa la demora.`;
+      // Sin GPS no se sabe si va tarde, pero repetir lo prometido no es inventar un tiempo.
+      if (promisedAt.getTime() > now.getTime()) return `🛵 ${trip.code}${where}: ${lead}. Sigue en pie: estará ahí a más tardar a las ${time(promisedAt)}.`;
+      // La hora prometida ya pasó y la moto está por llegar (dentro del margen): la hora que se espera.
+      if (expected) return `🛵 ${trip.code}${where}: ${lead}. Estará ahí a las ${time(ceilToFiveMin(expected))}.`;
+    }
     // Sin una posición reciente no se sabe dónde está: un tiempo inventado
     // asusta o desmiente a la central (A-03, 10/12: «unos 20 minutos» con el
     // GPS apagado desde hacía 40, y la moto ya iba llegando).
@@ -293,6 +352,33 @@ export function looksLikeDelayComplaint(raw: string | null | undefined): boolean
   return DELAY_COMPLAINT.test(text.trim());
 }
 
+/**
+ * «¿Por qué tanto?», «es mucho», «se demora tanto»: el restaurante reacciona al tiempo que se le
+ * mostró antes de confirmar. No es un reclamo ni un pedido nuevo: se le explica cómo se calcula y
+ * que, si no le sirve, no confirme. Solo mensajes cortos: uno largo trae otra cosa.
+ */
+const TIME_OBJECTION =
+  /\b(?:por ?que (?:tanto|tan|se demora|tarda|demora)|(?:tanto|mucho|demasiado) (?:tiempo|rato|demora)|(?:se )?(?:demora|tarda|demoran|tardan) (?:tanto|mucho|demasiado)|es (?:mucho|demasiado)|muy (?:mucho|tarde|largo)|tan (?:tarde|largo|lejos)|esta (?:muy )?largo|no (?:hay )?(?:uno )?mas rapido|mas rapido)\b/;
+
+export function looksLikeTimeObjection(raw: string | null | undefined): boolean {
+  if (!raw?.trim()) return false;
+  const text = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.split(" ").length <= 12 && TIME_OBJECTION.test(text);
+}
+
+/** Lo que se le dice al restaurante que cuestiona el tiempo, antes de confirmar (docs/TIEMPOS-Y-RUTA.md, decisión 4). */
+export function timeExplanationText(p: Extract<PickupPromise, { kind: "ok" }>, at: Date | null): string {
+  const demand = p.minutes >= 20 ? "Estamos con alta demanda en este momento. " : "";
+  const when = at ? `: llegaría a las ${time(at)}` : "";
+  return `Entiendo 🙏 ${demand}El sistema calcula el tiempo con las motos disponibles y lo que cada una ya lleva, para darte uno aproximado antes de que confirmes${when}. Si no estás conforme con esa hora, no confirmes: hacemos lo que está en nuestras manos. Si te sirve, toca el botón y lo pedimos.`;
+}
+
 /** El motivo del chat que pasa a la central por un reclamo de demora. */
 export function delayComplaintReason(codes: string[]): string {
   return `Reclama demora: el domiciliario ${codes.length === 1 ? `del ${codes[0]}` : `de ${codes.join(", ")}`} no ha llegado. Llámalo y confírmale al restaurante.`;
@@ -321,8 +407,8 @@ function describe(row: Row, withAddress: boolean) {
   }
   switch (trip.status) {
     case "pending":
-      // Sin moto todavía: no se promete un tiempo que nadie va a cumplir.
-      return `✅ ${trip.code}${where}: confirmado, ya estamos buscando el domiciliario 🛵`;
+      // Sin moto todavía: no se promete un tiempo nuevo. Si la hora que se le dijo aún no pasa, se le recuerda.
+      return `✅ ${trip.code}${where}: confirmado, ya estamos buscando el domiciliario 🛵${trip.promisedPickupAt && trip.promisedPickupAt.getTime() > Date.now() ? ` Te dijimos que estaría ahí a más tardar a las ${time(trip.promisedPickupAt)}.` : ""}`;
     case "assigned":
     case "en_route":
       return onTheWayText(row, where, courier);

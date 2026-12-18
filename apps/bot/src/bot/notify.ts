@@ -59,6 +59,8 @@ import {
   haversineKm,
   idlePayText,
   isBeforePickup,
+  ceilToFiveMin,
+  minutesPastPromise,
   isOpen,
   joinCodes,
   matchRestaurant,
@@ -82,7 +84,7 @@ import {
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
-import { confirmedText, courierAssignedText, estimatePickup } from "@/bot/status";
+import { confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
 import { conversationForOutbound } from "@/db/queries/conversation";
 import { dispatchTrip } from "@/dispatch/engine";
 import { env } from "@/env";
@@ -452,7 +454,7 @@ export async function sendCourierTicket(
  *  se le dijo antes de confirmar, `timeShown`, #160); si se
  *  asignó después, el restaurante ya tiene su confirmación y solo se le
  *  dice quién va. */
-export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean; promised?: Extract<PickupPromise, { kind: "ok" }> | null } = {}) {
+export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean; promised?: Extract<PickupPromise, { kind: "ok" }> | null; promisedAt?: Date | null } = {}) {
   const row = await loadTrip(tripId);
   if (!row?.courier || !row.assignment) return;
   if (row.trip.kind === "errand") {
@@ -494,9 +496,15 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
           opts.timeShown ? null : estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
-          { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress, promised: opts.timeShown ? (opts.promised ?? null) : null },
+          { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress, promised: opts.timeShown ? (opts.promised ?? null) : null, promisedAt: opts.promisedAt ?? row.trip.promisedPickupAt ?? null },
         )
-      : courierAssignedText(row.trip.code, row.courier.name);
+      : courierAssignedText(
+          row.trip.code,
+          row.courier.name,
+          row.trip.promisedPickupAt
+            ? { promisedAt: row.trip.promisedPickupAt, expectedAt: expectedPickupAt({ courier: row.courier, pickup: row.trip.pickupLocation ?? null, readyAt: row.trip.readyAt }) }
+            : null,
+        );
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });
   }
 }
@@ -668,6 +676,43 @@ export async function noticeLostGps(now = new Date()): Promise<number[]> {
       await say((await conversationOf(c.phone)).id, c.phone, lostGpsReminderText(c.name, minutes));
       told.push(c.id);
     }
+  }
+  return told;
+}
+
+/** Lo que se le dice al restaurante cuando la moto se va a pasar de la hora que se le prometió. */
+export function lateRestaurantText(code: string, courierName: string, promisedAt: Date, expectedAt: Date): string {
+  const late = minutesPastPromise(promisedAt, expectedAt);
+  return `⏱️ Pedido ${code}: ${courierName} va un poco tarde. Llegará a las ${caliClock(ceilToFiveMin(expectedAt))}, unos ${late} min después de lo que te dijimos (${caliClock(promisedAt)}). Disculpa la demora.`;
+}
+
+/**
+ * Al restaurante cuyo pedido ya tiene moto y esta se va a pasar de la hora prometida, se le avisa una
+ * sola vez, con la hora nueva: la misma que le daría «¿cómo va?» (`expectedPickupAt`). Sin esperar a que
+ * pregunte (docs/TIEMPOS-Y-RUTA.md, decisión 6). Solo antes de que la moto llegue, y con el GPS al día.
+ * Con la central al frente del chat no se mete. Devuelve los pedidos avisados.
+ */
+export async function noticeLateRestaurants(now = new Date()): Promise<number[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
+    .from(schema.trips)
+    .innerJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
+    .where(and(inArray(schema.trips.status, ["assigned", "en_route"]), eq(schema.trips.kind, "delivery"), isNotNull(schema.trips.promisedPickupAt), isNotNull(schema.trips.conversationId), isNull(schema.assignments.pickedUpAt)));
+  const late = rows.flatMap((r) => {
+    if (!r.trip.promisedPickupAt || !isBeforePickup(tripPhase({ ...r.assignment, status: r.trip.status }))) return [];
+    const expectedAt = expectedPickupAt({ courier: r.courier, pickup: r.trip.pickupLocation ?? null, readyAt: r.trip.readyAt, now });
+    return expectedAt && minutesPastPromise(r.trip.promisedPickupAt, expectedAt) > 0 ? [{ ...r, promisedAt: r.trip.promisedPickupAt, expectedAt }] : [];
+  });
+  // Una sola vez por pedido mientras siga yendo tarde: si vuelve a la hora y se atrasa otra vez, se avisa de nuevo.
+  const entered = await newlyIn("restaurant_late_notice", late.map((r) => r.trip.id));
+  const told: number[] = [];
+  for (const r of late) {
+    if (!entered.has(r.trip.id)) continue;
+    const restaurant = await restaurantConversation(r.trip.conversationId);
+    if (!restaurant || restaurant.botPaused) continue;
+    await say(restaurant.id, restaurant.phone, lateRestaurantText(r.trip.code, r.courier.name, r.promisedAt, r.expectedAt), { replyTo: r.trip.sourceWaMessageId, tripId: r.trip.id });
+    told.push(r.trip.id);
   }
   return told;
 }
