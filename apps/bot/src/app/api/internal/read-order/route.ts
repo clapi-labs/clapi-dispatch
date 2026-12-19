@@ -5,6 +5,7 @@ import { db, schema } from "@dispatch/shared/db";
 import { mediaConfig, resolveMediaPath } from "@dispatch/shared/media";
 import { and, eq, inArray } from "drizzle-orm";
 
+import { imageForModel } from "@/services/media/compress";
 import { interpretMessage } from "@/services/openai/extract";
 import type { DownloadedImage } from "@/services/whatsapp/client";
 
@@ -43,7 +44,10 @@ export async function POST(request: Request) {
     if (images.length >= MAX_IMAGES || !row.mediaPath || !row.mediaMime?.startsWith("image/")) continue;
     const full = resolveMediaPath(dir, row.mediaPath);
     const bytes = full ? await fs.readFile(full).catch(() => null) : null;
-    if (bytes) images.push({ mimeType: row.mediaMime, base64: bytes.toString("base64") });
+    if (!bytes) continue;
+    // La foto guardada viene igual de chica que la que llegó: se amplía igual que en el chat.
+    const file = await imageForModel({ mimeType: row.mediaMime, bytes });
+    images.push({ mimeType: file.mimeType, base64: file.bytes.toString("base64") });
   }
   // «[Imagen] Listo»: lo que el chat muestra de una foto no es texto del pedido.
   const text = rows
