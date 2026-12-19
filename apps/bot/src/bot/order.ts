@@ -117,7 +117,7 @@ import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAuto
 import { pinAddress } from "@/bot/turns";
 import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
-import { updateConversation, type Conversation } from "@/db/queries/conversation";
+import { claimDraft, updateConversation, type Conversation } from "@/db/queries/conversation";
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, tripPickedUp, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
@@ -1960,8 +1960,14 @@ async function respond(ctx: Context) {
   const shownAt = shown && !retell && draft.horaMostrada ? new Date(draft.horaMostrada) : null;
   const promisedAt = promised?.kind === "ok" ? (shownAt && shownAt.getTime() > now.getTime() ? shownAt : new Date(now.getTime() + promised.minutes * 60_000)) : null;
 
-  // Un viaje por entrega, y cada uno se despacha.
-  await save(ctx, null);
+  // Un viaje por entrega, y cada uno se despacha. El borrador se reclama de una
+  // vez: si otro turno ya lo confirmó, este no crea nada (sin borrador guardado
+  // al empezar el turno no hay con qué comparar, y sigue como antes).
+  if (conversation.draft) {
+    if (!(await claimDraft(conversation.id))) return;
+  } else {
+    await save(ctx, null);
+  }
 
   // Un número nuevo: su recogida queda guardada con el primer pedido
   // confirmado. Desde el próximo, el bot lo reconoce por su número y ya no la

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
 import { FRANK_GAP_MIN, GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, ceilToFiveMin, estimateEtaMinutes, haversineKm, isBeforePickup, minutesPastPromise, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
@@ -29,6 +29,7 @@ type Row = {
   deliveryPlace: "customer" | "gate" | null;
   assignment: typeof schema.assignments.$inferSelect | null;
   courier: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null;
+  plannedDispatchAt?: Date | null;
 };
 
 async function load(conversationId: number, tripId: number | null): Promise<Row[]> {
@@ -41,9 +42,15 @@ async function load(conversationId: number, tripId: number | null): Promise<Row[
       deliveryPlace: schema.assignments.deliveryPlace,
       assignment: schema.assignments,
       courier: { lat: schema.couriers.lat, lng: schema.couriers.lng, locationUpdatedAt: schema.couriers.locationUpdatedAt },
+      // La hora a la que el engine planea despachar un pedido sin moto: mientras no llegue, no es un pedido olvidado.
+      plannedDispatchAt: schema.engineEvaluations.dispatchAt,
     })
     .from(schema.trips)
     .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .leftJoin(
+      schema.engineEvaluations,
+      and(eq(schema.engineEvaluations.tripId, schema.trips.id), eq(schema.engineEvaluations.status, "waiting"), isNotNull(schema.engineEvaluations.courierId)),
+    )
     .leftJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
     .where(
       and(
@@ -469,7 +476,7 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
   const now = Date.now();
   const overdue = opts.complaint
     ? []
-    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt(r.trip, unassignedAlertMinutes).getTime() <= now);
+    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt({ ...r.trip, dispatchAt: r.plannedDispatchAt }, unassignedAlertMinutes).getTime() <= now);
   const ack = late.length ? DELAY_COMPLAINT_ACK : overdue.length ? UNASSIGNED_ACK : null;
   if (late.length) {
     await updateConversation(conversation.id, { botPaused: true, escalationReason: delayComplaintReason(late.map((r) => r.trip.code)), failedAttempts: 0 });

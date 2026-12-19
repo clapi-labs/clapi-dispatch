@@ -25,13 +25,17 @@ const PATTERNS: RegExp[] = [
   /\bcancel(?:a|e|en|ar|as)(?:lo|la|los|las)\b/,
   // «cancela el pedido», «cancelen ese domi», «anula el A-57», «cancelar el servicio»
   /\b(?:cancel(?:a|as|e|en|ar|amos)|anul(?:a|as|e|en|ar))\s+(?:(?:el|ese|este|mi|la|esa|esta)\s+)?(?:pedido|servicio|domi|domicilio|moto|orden|envio|[a-z]-?\s?\d{1,4}\b)/,
+  // «j-29 cancele», «K-40 cancelen porfa»: el código antes del verbo
+  /\b[a-z]-?\d{1,4}\s+(?:(?:porfa|por favor)\s+)?(?:cancel(?:a|e|en|ar)|anul(?:a|e|en|ar))\b/,
   // «el cliente canceló», «el cliente ya lo canceló», «quedó cancelado»
   /\bel cliente\s+(?:ya\s+)?(?:lo\s+|la\s+)?cancelo\b|\b(?:queda|quedo|esta|fue)\s+cancelad[oa]\b/,
 ];
 
 /** «cancela en efectivo», «cancela con billete de 50», «ya canceló por Nequi»,
- *  «le cancela al domi»: pagar, no cancelar. */
-const PAYING = /cancel\w*\s+(?:\S+\s+){0,3}?(?:efectivo|tarjeta|transferencia|nequi|daviplata|bancolombia|billete|datafono|\$|\d)|cancel\w*\s+(?:al|el)\s+(?:domi|domiciliario|valor|total)\b|cancel\w*\s+(?:cuando|contra)\b/;
+ *  «le cancela al domi», «que lo venga a cancelar», «cancelar la cuenta»: pagar,
+ *  no cancelar. El domiciliario que «venga a cancelar» va a cobrar (Benditarepa,
+ *  18/12: «que lo venga a cancelar» canceló otro pedido). */
+const PAYING = /cancel\w*\s+(?:\S+\s+){0,3}?(?:efectivo|tarjeta|transferencia|nequi|daviplata|bancolombia|billete|datafono|\$|\d)|cancel\w*\s+(?:al|el)\s+(?:domi|domiciliario|valor|total)\b|cancel\w*\s+(?:cuando|contra)\b|\b(?:veni\w*|veng\w*|pas[ea]\w*|llegu\w*|arrim\w*)\s+(?:(?:a|para)\s+)?cancel\w*|cancel\w*\s+(?:la\s+)?cuenta\b/;
 
 /** «Cancelar sólo los artículos agotados» (nota de un ticket): no es el pedido. */
 const NOT_THE_ORDER = /cancel\w*\s+(?:(?:solo|solamente|unicamente)\s+)?(?:(?:los|las|el|la)\s+)?(?:articulos?|productos?|items?|platos?|agotad[oa]s?)\b/;

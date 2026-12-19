@@ -18,6 +18,9 @@ describe("looksLikeCancelRequest", () => {
       "el cliente canceló",
       "el cliente ya lo canceló, no lo manden",
       "nos la cancelan porfa",
+      "j-29 cancele",
+      "K-40 cancelen porfa",
+      "j29 cancelar",
     ]) {
       assert.equal(looksLikeCancelRequest(text), true, text);
     }
@@ -33,6 +36,10 @@ describe("looksLikeCancelRequest", () => {
       "cancela el domicilio en efectivo",
       "cancela contra entrega",
       "Calle 10 # 5-20, Marta 3001234567, cancela con tarjeta, lleve datáfono",
+      "Es que necesito que por favor lo venga a cancelar",
+      "me ayudas diciéndole al mensajero del J-51 que venga a cancelar el pedido",
+      "que pase a cancelar la cuenta porfa",
+      "I-60 cancela en efectivo",
     ]) {
       assert.equal(looksLikeCancelRequest(text), false, text);
     }

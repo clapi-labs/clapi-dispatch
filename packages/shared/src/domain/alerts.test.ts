@@ -252,4 +252,18 @@ describe("unassignedAlertAt: desde cuándo un pedido sin moto es un problema", (
   it("comida para dentro de una hora: no suena hasta 5 min antes", () => {
     assert.deepEqual(unassignedAlertAt({ createdAt: at("21:00"), readyAt: at("22:00") }, 5), at("21:55"));
   });
+  it("con plan del engine: no suena antes de su hora de despacho (K-05, 18/12: sonó a las 19:56 y asignó a las 20:00)", () => {
+    const k05 = { createdAt: at("19:46"), readyAt: at("20:01") };
+    assert.deepEqual(unassignedAlertAt(k05, 5), at("19:56"), "sin plan, como siempre");
+    // El engine despacha a las 19:57; con 3 min de margen, la alerta pasa a las 20:00.
+    assert.deepEqual(unassignedAlertAt({ ...k05, dispatchAt: at("19:57") }, 5), at("20:00"));
+  });
+  it("con plan, si la hora de despacho ya pasó hace 3 min y sigue sin moto, suena", () => {
+    const trip = { createdAt: at("21:16"), readyAt: at("21:31"), dispatchAt: at("21:27") };
+    assert.ok(unassignedAlertAt(trip, 5).getTime() <= at("21:30").getTime());
+    assert.ok(unassignedAlertAt(trip, 5).getTime() > at("21:29").getTime());
+  });
+  it("con plan, nunca antes de 5 min después de crearlo", () => {
+    assert.deepEqual(unassignedAlertAt({ createdAt: at("22:09"), readyAt: at("22:10"), dispatchAt: at("22:09") }, 5), at("22:14"));
+  });
 });

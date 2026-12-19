@@ -364,6 +364,18 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await assertNotEscalated(c);
     });
 
+    it("dos confirmaciones del mismo borrador a la vez crean un solo viaje (Mambas, 18/12: K-67 y K-68 con un solo toque)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Hola, tenemos domi: Marta, 3001234567, Calle 10 # 5-20. En 10", understood([complete()]));
+      assert.equal((await allTrips()).length, 0);
+
+      await Promise.all([c.press(order.CONFIRM_BUTTON_ID), c.press(order.CONFIRM_BUTTON_ID)]);
+      const trips = await allTrips();
+      assert.equal(trips.length, 1, "un borrador confirmado dos veces crea un solo viaje");
+      assert.deepEqual(dispatched, [trips[0].id], "y se despacha una sola vez");
+    });
+
     it("la confirmación escrita («sí») también pide la moto", async () => {
       await registered();
       const c = chat();
