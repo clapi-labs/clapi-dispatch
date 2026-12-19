@@ -11,6 +11,7 @@ describe("looksLikeErrand", () => {
   it("reconoce los encargos reales y los del mismo patrón", () => {
     for (const text of [
       "de ir al ara a comprar 3 paquetes de tortillas en el ara tamaño XL",
+      "Recoger en Segovia 404H\nY traer acá\n2 min",
       "Me traes 30 porfis",
       "necesito que me compren un queso tajado en la salsamentaria ciudadela",
       "Buenas, me hacen el favor de comprarme 2 bolsas de hielo en el D1 de la 100",
@@ -116,5 +117,13 @@ describe("textos del encargo", () => {
     assert.match(errandCreatedText("A-15"), /Tu encargo A-15 quedó registrado/);
     assert.equal(errandAssignedText("A-15", "Carlos Pérez"), "🛵 Va Carlos con tu encargo A-15.");
     assert.equal(errandAssignedText("A-15", null), "🛵 Va un domiciliario con tu encargo A-15.");
+  });
+});
+
+describe("encargo al revés: recoger en otro lado y traer aquí (Burguer licious, 17/12)", () => {
+  it("«recoger en X y traer acá» es un encargo; «recoger en 15 minutos» no", () => {
+    assert.equal(looksLikeErrand("Recoger en Segovia 404H\nY traer acá\n2 min"), true);
+    assert.equal(looksLikeErrand("recoger en la papelería y traerlo al restaurante"), true);
+    for (const text of ["Recoger en 15 minutos, Calle 45 # 98-20", "para recoger en el local en 10 min", "Marta 3001234567 Calle 10 # 5-20, pasar a recoger ya"]) assert.equal(looksLikeErrand(text), false, text);
   });
 });

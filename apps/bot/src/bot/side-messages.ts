@@ -128,3 +128,20 @@ export function courierMessageReason(text: string): string {
   const said = text.replace(/\s+/g, " ").trim();
   return `Pide hacerle llegar un recado al domiciliario: «${said.length > 140 ? `${said.slice(0, 139)}…` : said}». Llámalo o escríbele y confírmale al restaurante.`;
 }
+
+/**
+ * «Ya te confirmo», «dame un momento», «ya te aviso tiempo»: el restaurante pide que se espere. Con
+ * un pedido a medias solo se acusa recibo: antes escalaba a un asesor o insistía en lo que faltaba
+ * (Fritanga Buen Frito, Rollz y L'mangue, 17 y 18/12).
+ */
+const WAIT_A_MOMENT = new RegExp(
+  String.raw`^(?:(?:hola|buenas|ok|listo|vale|dale)\s+)*(?:(?:ya\s+)?(?:te|le|les)\s+(?:confirmo|aviso|digo|escribo)(?:\s+(?:tiempo|el tiempo|si sale|si va|ahorita|ya|en un momento|luego|despues|enseguida))*|dame\s+(?:un|1)\s+(?:momento|momentico|segundo|segundito|minuto|minutico)(?:\s+(?:te\s+)?(?:confirmo|aviso)(?:\s+si\s+(?:sale|va))?)?|(?:un|1)\s+(?:momento|momentico|segundito|minutico)|espera(?:me)?\s+(?:un|1)\s+(?:momento|segundo|minuto)|ahorita\s+(?:te\s+)?(?:confirmo|aviso))(?:\s+(?:por favor|porfa|gracias))*$`,
+);
+
+export function saysWaitAMoment(raw: string | null | undefined): boolean {
+  if (!raw?.trim()) return false;
+  const t = plain(raw);
+  return t.split(" ").length <= 10 && !/\d/.test(t) && WAIT_A_MOMENT.test(t);
+}
+
+export const WAIT_A_MOMENT_TEXT = "Listo, quedo pendiente 👍";

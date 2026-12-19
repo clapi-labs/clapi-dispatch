@@ -84,7 +84,7 @@ import {
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
-import { confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
+import { ARRIVING_MIN, confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
 import { conversationForOutbound } from "@/db/queries/conversation";
 import { dispatchTrip } from "@/dispatch/engine";
 import { env } from "@/env";
@@ -719,8 +719,12 @@ export async function noticeLateRestaurants(now = new Date()): Promise<number[]>
     .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
     .where(and(inArray(schema.trips.status, ["assigned", "en_route"]), eq(schema.trips.kind, "delivery"), isNotNull(schema.trips.promisedPickupAt), isNotNull(schema.trips.conversationId), isNull(schema.assignments.pickedUpAt)));
   const late = rows.flatMap((r) => {
-    if (!r.trip.promisedPickupAt || !isBeforePickup(tripPhase({ ...r.assignment, status: r.trip.status }))) return [];
+    const phase = tripPhase({ ...r.assignment, status: r.trip.status });
+    // Con la moto ya en el restaurante (esperando la comida) o a 2 min o menos, «va un poco tarde» no dice nada
+    // (Insane, 18/12: el aviso salió con la moto en la puerta).
+    if (!r.trip.promisedPickupAt || !isBeforePickup(phase) || phase === "at_pickup") return [];
     const expectedAt = expectedPickupAt({ courier: r.courier, pickup: r.trip.pickupLocation ?? null, readyAt: r.trip.readyAt, now });
+    if (expectedAt && expectedAt.getTime() - now.getTime() <= ARRIVING_MIN * 60_000) return [];
     return expectedAt && minutesPastPromise(r.trip.promisedPickupAt, expectedAt) > 0 ? [{ ...r, promisedAt: r.trip.promisedPickupAt, expectedAt }] : [];
   });
   // Una sola vez por pedido mientras siga yendo tarde: si vuelve a la hora y se atrasa otra vez, se avisa de nuevo.

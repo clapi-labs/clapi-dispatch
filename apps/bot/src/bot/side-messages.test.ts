@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { asksCourierMessage, asksCourierPhone, asksForHelp, looksLikeAutoReply } from "./side-messages";
+import { asksCourierMessage, asksCourierPhone, asksForHelp, looksLikeAutoReply, saysWaitAMoment } from "./side-messages";
 
 describe("asksCourierPhone: pide el número del domiciliario", () => {
   it("como lo piden", () => {
@@ -57,6 +57,19 @@ describe("asksCourierMessage: un recado para el domiciliario (Benditarepa, 17 y 
   it("preguntar por un pedido o pedir que le avisen a él no es un recado", () => {
     for (const t of ["¿ya llegó el domi?", "avísame cuando llegue el domiciliario", "el domiciliario no ha llegado", "J-12 como va", "Calle 10 # 5-20, Marta 3001234567", "gracias por avisar al domi", "", null]) {
       assert.equal(asksCourierMessage(t), false, String(t));
+    }
+  });
+});
+
+describe("saysWaitAMoment: «ya te confirmo» (Fritanga Buen Frito, Rollz y L'mangue)", () => {
+  it("frases de espera", () => {
+    for (const t of ["ya te confirmo", "Dame un momento te confirmo si sale, gracias", "un momento", "Ya te aviso tiempo", "dame un segundo", "ahorita te confirmo", "ok ya te confirmo"]) {
+      assert.equal(saysWaitAMoment(t), true, t);
+    }
+  });
+  it("un pedido o un dato no es una espera", () => {
+    for (const t of ["Calle 10 # 5-20, Marta, en 10", "ya te confirmo en 10 minutos", "un momento, es la torre 4 apto 303", "ya llegó el domi", "", null]) {
+      assert.equal(saysWaitAMoment(t), false, String(t));
     }
   });
 });
