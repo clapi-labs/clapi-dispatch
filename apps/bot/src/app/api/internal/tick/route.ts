@@ -3,7 +3,7 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
 import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
-import { offerFreedCapacity } from "@/bot/order";
+import { offerFreedCapacity, remindUnconfirmed } from "@/bot/order";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -22,7 +22,10 @@ const DUES_SWEEP_EVERY_MS = 60_000;
 let lastDuesSweep = 0;
 /** Cada cuánto se busca moto para los pedidos que no se recibieron por demanda. */
 const FREED_OFFER_EVERY_MS = 60_000;
+/** Cada cuánto se buscan resúmenes que el restaurante dejó sin confirmar. */
+const UNCONFIRMED_EVERY_MS = 15_000;
 let lastFreedOffer = 0;
+let lastUnconfirmed = 0;
 
 /** Cada cuánto se limpian las fotos de los chats (por días y por espacio): es barato, pero no hace falta en cada tick. */
 const MEDIA_PURGE_EVERY_MS = 60 * 60_000;
@@ -90,6 +93,17 @@ export async function POST(request: Request) {
       if (offered.length) console.log(`[tick] pedidos ofrecidos otra vez por cupo libre: ${offered.join(", ")}`);
     } catch (error) {
       console.error("[tick] no se pudo ofrecer el cupo libre:", error);
+    }
+  }
+
+  // El resumen que el restaurante dejó sin confirmar: un recordatorio con el botón.
+  if (Date.now() - lastUnconfirmed >= UNCONFIRMED_EVERY_MS) {
+    lastUnconfirmed = Date.now();
+    try {
+      const reminded = await remindUnconfirmed();
+      if (reminded.length) console.log(`[tick] recordatorio de confirmar a ${reminded.length} chat(s)`);
+    } catch (error) {
+      console.error("[tick] no se pudo recordar el resumen sin confirmar:", error);
     }
   }
 
