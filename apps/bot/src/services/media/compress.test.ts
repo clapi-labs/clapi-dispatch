@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import sharp from "sharp";
 
-import { compressImage, ImageRejected, MAX_INPUT_BYTES, MAX_INPUT_PIXELS, MAX_SIDE_PX } from "./compress";
+import { compressImage, imageForModel, ImageRejected, MAX_INPUT_BYTES, MAX_INPUT_PIXELS, MAX_SIDE_PX, MODEL_MIN_SIDE_PX } from "./compress";
 
 /** Una foto «real»: ruido, que no comprime tanto como un color liso. */
 async function photo(width: number, height: number, format: "jpeg" | "png" | "webp" = "jpeg") {
@@ -114,5 +114,27 @@ describe("compressImage — lo que rechaza", () => {
 
   it("el lado máximo configurado es 1.200", () => {
     assert.equal(MAX_SIDE_PX, 1200);
+  });
+});
+
+describe("imageForModel", () => {
+  it("una captura chica se amplía para que el modelo lea bien los números", async () => {
+    const small = await photo(481, 317, "webp");
+    const out = await imageForModel({ mimeType: "image/webp", bytes: small });
+    const meta = await sharp(out.bytes).metadata();
+    assert.equal(out.mimeType, "image/png");
+    assert.ok((meta.width ?? 0) >= MODEL_MIN_SIDE_PX, `quedó de ${meta.width}px`);
+    assert.ok((meta.width ?? 0) <= 481 * 3);
+  });
+
+  it("una foto que ya es grande pasa tal cual", async () => {
+    const big = await photo(1600, 1200);
+    const file = { mimeType: "image/jpeg", bytes: big };
+    assert.equal(await imageForModel(file), file);
+  });
+
+  it("si no es una imagen, la deja como vino", async () => {
+    const file = { mimeType: "image/jpeg", bytes: Buffer.from("no soy una foto") };
+    assert.equal(await imageForModel(file), file);
   });
 });

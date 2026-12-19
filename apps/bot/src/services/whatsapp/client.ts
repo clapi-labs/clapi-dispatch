@@ -1,5 +1,6 @@
 import { env } from "@/env";
 import { SIMULATED_ID_PREFIX, forTestNumber, rememberSent, routeRecipient } from "@/simulator/outbound";
+import { imageForModel } from "@/services/media/compress";
 
 /**
  * Único camino de salida hacia WhatsApp — igual que CLAPI (RN-05 de su
@@ -297,6 +298,8 @@ export async function fetchMedia(mediaId: string, maxBytes = MAX_IMAGE_BYTES): P
 
 /** La foto lista para el modelo: en base64. `null` si no se pudo: el turno sigue con el texto. */
 export async function downloadImage(mediaId: string): Promise<DownloadedImage | null> {
-  const file = await fetchMedia(mediaId);
-  return file ? { mimeType: file.mimeType, base64: file.bytes.toString("base64") } : null;
+  const fetched = await fetchMedia(mediaId);
+  if (!fetched) return null;
+  const file = await imageForModel(fetched);
+  return { mimeType: file.mimeType, base64: file.bytes.toString("base64") };
 }
