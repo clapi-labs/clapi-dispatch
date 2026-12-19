@@ -218,6 +218,10 @@ export type OrderDraft = {
   /** Ya se le recordó que debe confirmarlo antes de la hora límite: sale una
    *  sola vez por pedido. */
   recordatorioCierre?: boolean;
+  /** Cuándo (ISO) no se recibió por falta de motos (#160). Mientras siga, el tick lo
+   *  vuelve a calcular y, apenas alcance una moto, se lo ofrece con el botón de
+   *  confirmar (`offerFreedCapacity` en el bot). */
+  rechazoDemanda?: string | null;
   /** Última vez que este borrador recibió datos del restaurante o de la central. */
   actualizadoEn?: string | null;
   /** Con qué clave se mide lo que cuesta este pedido, desde su primer mensaje

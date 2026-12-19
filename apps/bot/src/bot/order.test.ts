@@ -640,13 +640,14 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.match(c.reply, /para cuando la comida esté lista \(en 25 min\)/);
     });
 
-    it("con la mejor a 52 min no se recibe: sin botón, «en unos 15 minutos», y queda para la central", async () => {
+    it("con la mejor a 52 min no se recibe: sin botón ni minutos, y queda para la central", async () => {
       const restaurant = await registered();
       simulated = { arrivalMin: 52, free: false };
       const c = chat();
       await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
       assert.match(c.reply, /mucha demanda/);
-      assert.match(c.reply, /Debería bajar en unos 15 minutos/);
+      assert.match(c.reply, /Apenas se libere uno te escribo por aquí/);
+      assert.doesNotMatch(c.reply, /\d+ minutos/, "sin los 40 ni el «vuelve en X»");
       assert.deepEqual(c.replyButtons, []);
       const draft = await c.draft();
       assert.equal(draft?.resumenMostrado, null, "sin resumen: confirmar no vale");
@@ -701,7 +702,74 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       simulated = { arrivalMin: 45, free: false };
       await c.press(order.CONFIRM_BUTTON_ID);
       assert.equal((await allTrips()).length, 0);
-      assert.match(c.reply, /Debería bajar en unos 10 minutos/);
+      assert.match(c.reply, /no tenemos domiciliarios suficientes/);
+    });
+
+    describe("cuando se libera una moto, se le ofrece el pedido que no se recibió", () => {
+      /** Un minuto después del rechazo: las pruebas corren con la hora fija de sus mensajes. */
+      async function afterRejection(c: ReturnType<typeof chat>) {
+        const at = (await c.draft())?.rechazoDemanda;
+        assert.ok(at, "quedó marcado como no recibido");
+        return new Date(Date.parse(at) + 60_000);
+      }
+
+      it("apenas alcanza una moto, le llega el resumen con el botón, y al confirmar se crea", async () => {
+        await registered();
+        simulated = { arrivalMin: 52, free: false };
+        const c = chat();
+        await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+        const soon = await afterRejection(c);
+        assert.deepEqual(await order.offerFreedCapacity(soon), [], "todavía no alcanza");
+
+        simulated = { arrivalMin: 12, free: false };
+        const [conversation] = await db.select().from(schema.conversations);
+        assert.deepEqual(await order.offerFreedCapacity(soon), [conversation.id]);
+        assert.match(c.reply, /^✅ Ya tenemos domiciliario disponible para tu pedido/);
+        assert.match(c.reply, /10 - 15 minutos/);
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+        assert.deepEqual(await order.offerFreedCapacity(soon), [], "una sola vez");
+
+        await c.press(order.CONFIRM_BUTTON_ID);
+        assert.equal((await allTrips()).length, 1);
+      });
+
+      it("uno por vuelta, del más viejo al más nuevo", async () => {
+        await registered();
+        await registered({ name: "La Brasa", phone: "573009998877" });
+        simulated = { arrivalMin: 52, free: false };
+        const first = chat();
+        await first.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+        const second = chat("573009998877");
+        await second.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+
+        simulated = { arrivalMin: 12, free: false };
+        const soon = await afterRejection(second);
+        assert.deepEqual(await order.offerFreedCapacity(soon), [(await first.conversation()).id]);
+        assert.deepEqual(await order.offerFreedCapacity(soon), [(await second.conversation()).id]);
+      });
+
+      it("si vuelve a escribir, se cotiza como siempre y ya no se le ofrece aparte", async () => {
+        await registered();
+        simulated = { arrivalMin: 52, free: false };
+        const c = chat();
+        await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+        simulated = { arrivalMin: 12, free: false };
+        const soon = await afterRejection(c);
+        await c.press(order.CONFIRM_BUTTON_ID);
+        assert.match(c.reply, /10 - 15 minutos/);
+        assert.deepEqual(await order.offerFreedCapacity(soon), []);
+      });
+
+      it("pasada la espera sin moto, se le dice una vez que escriba si todavía lo necesita", async () => {
+        await registered();
+        simulated = { arrivalMin: 52, free: false };
+        const c = chat();
+        await c.say("pedido", understood([complete({ listoEnMinutos: 0 })]));
+        const later = new Date(Date.parse((await c.draft())!.rechazoDemanda!) + order.FREED_OFFER_WINDOW_MS + 60_000);
+        assert.equal((await order.offerFreedCapacity(later)).length, 1);
+        assert.match(c.reply, /^Seguimos sin domiciliarios disponibles para tu pedido a .+ Si todavía lo necesitas, escríbeme de nuevo/);
+        assert.deepEqual(await order.offerFreedCapacity(later), [], "una sola vez");
+      });
     });
 
     it("sin poder calcularlo, se recibe como siempre y el tiempo va al confirmar", async () => {

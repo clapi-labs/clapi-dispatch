@@ -239,9 +239,16 @@ export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>, { at, rea
   return hour ? `🕒 El domiciliario ${verb} ahí a más tardar a las ${hour} (unos ${p.minutes} minutos).${busy}` : `🕒 El domiciliario ${verb} ahí en unos ${p.minutes} minutos.${busy}`;
 }
 
-/** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
-export function fullText(retryMin: number): string {
-  return `En este momento tenemos mucha demanda. Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
+/** Ninguna moto alcanza (#160): el pedido no se recibe. Sin minutos ni límites: se le avisa cuando se libere una. */
+export const FULL_TEXT =
+  "En este momento tenemos mucha demanda y no tenemos domiciliarios suficientes para recibir este pedido 🙏 Apenas se libere uno te escribo por aquí para que lo confirmes.";
+
+/** Ya alcanza una moto para el pedido que no se recibió: va encima del resumen con el botón. */
+export const FREED_OFFER_INTRO = "✅ Ya tenemos domiciliario disponible para tu pedido.";
+
+/** Pasó el tiempo de espera y ninguna moto alcanzó: se le dice una vez. */
+export function freedExpiredText(label: string): string {
+  return `Seguimos sin domiciliarios disponibles para tu pedido a ${label} 🙏 Si todavía lo necesitas, escríbeme de nuevo y lo reviso.`;
 }
 
 /** El tiempo empeoró entre la cotización y el «sí»: se le muestra antes de confirmar. */
