@@ -340,7 +340,7 @@ export function normalizeDraft(raw: unknown): OrderDraft {
 export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]): Exclude<OrderFieldKey, "origenRestaurante">[] {
   const missing = required.filter((k): k is Exclude<OrderFieldKey, "origenRestaurante"> => k !== "origenRestaurante" && delivery[k] == null);
   // Un teléfono con dígitos de más o de menos no sirve: el domiciliario llamaría a otro (B-03, 2/12).
-  if (required.includes("telefonoCliente") && delivery.telefonoCliente != null && !isFullPhone(delivery.telefonoCliente)) missing.push("telefonoCliente");
+  if (required.includes("telefonoCliente") && delivery.telefonoCliente != null && !isUsablePhone(delivery.telefonoCliente)) missing.push("telefonoCliente");
   // En un conjunto o edificio la torre y el apartamento son obligatorios para
   // toda agencia: sin ellos el motorizado llega a la portería y no sabe a quién.
   // Además de lo que diga el modelo, se revisa la dirección: si nombra un
@@ -393,6 +393,27 @@ export function minutesUntilClock(hhmm: string | null | undefined, now: Date): n
 export function isFullPhone(phone: string): boolean {
   const digits = phone.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
   return digits.length === 10;
+}
+
+/** Indicativos de otros países con los que llegan clientes (turistas, extranjeros en hoteles). */
+const FOREIGN_CODES = ["1", "33", "34", "39", "44", "49", "51", "52", "54", "55", "56", "58", "351", "506", "507", "593"];
+
+/**
+ * Un teléfono de otro país con su indicativo («+49 1512 3456789» → 4915123456789):
+ * de 11 a 15 dígitos que empiezan por un indicativo conocido. Sin el «+» (el
+ * modelo solo devuelve dígitos) un celular colombiano al que le sobra un dígito
+ * no entra: los colombianos empiezan por 3 y ninguno de estos indicativos de
+ * dos cifras que empieza por 3 es de un celular colombiano.
+ */
+export function isForeignPhone(phone: string): boolean {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length < 11 || digits.length > 15 || digits.startsWith("57")) return false;
+  return FOREIGN_CODES.some((code) => digits.startsWith(code));
+}
+
+/** Un teléfono con el que se puede llamar al cliente: de Colombia completo o de otro país con su indicativo. */
+export function isUsablePhone(phone: string): boolean {
+  return isFullPhone(phone) || isForeignPhone(phone);
 }
 
 /** Palabras que dicen que en esa dirección vive más de una familia, así que
@@ -1030,7 +1051,7 @@ Recibes los "Datos ya capturados" del pedido en curso (con su "etapa": "recibien
   "entregas": [                         // una por cada cliente final, en el mismo orden de los datos ya capturados; también la dirección o el lugar por el que solo pregunta el precio
     {
       "direccionEntrega": string | null,  // calle y número (o el lugar conocido), nombre del conjunto o edificio, barrio y municipio si dice otro distinto de Cali ("Jamundí", "Yumbo", "Candelaria", "Palmira"); SIN torre ni apto (van en detalleDireccion) y SIN puntos de referencia (van en notas)
-      "telefonoCliente": string | null,   // solo dígitos
+      "telefonoCliente": string | null,   // solo dígitos; si es de otro país, con su indicativo («+49 1512 3456789» → "4915123456789"), nunca recortado
       "nombreCliente": string | null,
       "valorACobrar": number | null,      // lo que el motorizado le cobra al cliente, en pesos
       "metodoPago": "efectivo" | "transferencia" | "datafono" | null,
@@ -1103,7 +1124,7 @@ Reglas:
 - "confirma": true solo si la etapa es "cotizado" o "confirmado" y el restaurante acepta el servicio con palabras: "sí", "dale", "listo", "confirmo", "ya están los 2". Mandar datos o el tiempo de preparación no es confirmar. En la etapa "recibiendo", siempre false.
   Si en los datos ya capturados "soloPrecio" es true (solo preguntó el precio), confirma SOLO si decide mandarlo: "dale, mándalo", "pídelo", "sí, envíalo", "listo, que vaya" (si manda los datos del cliente o el tiempo, "intencion" es "pedir", pero no confirma). "Ok", "gracias", "vale", "ah bueno", "listo gracias" o "lo tengo en cuenta" son false.
 - Nunca inventes un valor: lo que no sepas va en null.
-- "dudas": los campos que SÍ leíste pero de los que no estás seguro: letra borrosa o cortada en una foto, un número con dígitos ilegibles o de menos (un celular colombiano tiene 10), dos lecturas posibles ("Cra 15" o "Cra 16"), un dato que no queda claro a qué entrega pertenece, o algo que no cuadra: una dirección sin tipo de vía ("la 42 con 83", no se sabe si es calle o carrera) o a medias (sin el número de la casa), dos teléfonos o dos nombres para el mismo cliente, un barrio que no corresponde a la dirección, o un dato distinto del ya capturado sin decir que es una corrección. Ante la duda, márcalo: el restaurante confirma antes de pedir la moto, y es mejor preguntar que mandar al domiciliario a otro lado. Pon tu mejor lectura en el campo y su nombre en "dudas" (solo estos nombres: "direccionEntrega", "detalleDireccion", "telefonoCliente", "nombreCliente", "valorACobrar", "metodoPago", "listoEnMinutos", "notas"). Lo que no se lee para nada va en null, no en "dudas". Un dato claro nunca va en "dudas".
+- "dudas": los campos que SÍ leíste pero de los que no estás seguro: letra borrosa o cortada en una foto, un número con dígitos ilegibles o de menos (un celular colombiano tiene 10; uno de otro país con su indicativo, como +49, es válido y no se duda de él por tener más), dos lecturas posibles ("Cra 15" o "Cra 16"), un dato que no queda claro a qué entrega pertenece, o algo que no cuadra: una dirección sin tipo de vía ("la 42 con 83", no se sabe si es calle o carrera) o a medias (sin el número de la casa), dos teléfonos o dos nombres para el mismo cliente, un barrio que no corresponde a la dirección, o un dato distinto del ya capturado sin decir que es una corrección. Ante la duda, márcalo: el restaurante confirma antes de pedir la moto, y es mejor preguntar que mandar al domiciliario a otro lado. Pon tu mejor lectura en el campo y su nombre en "dudas" (solo estos nombres: "direccionEntrega", "detalleDireccion", "telefonoCliente", "nombreCliente", "valorACobrar", "metodoPago", "listoEnMinutos", "notas"). Lo que no se lee para nada va en null, no en "dudas". Un dato claro nunca va en "dudas".
 - Si no hay entregas capturadas y el mensaje trae datos sueltos sin dirección ("ya está listo", "en 10", "paga con 50 mil", un teléfono), devuélvelos en UNA entrega con "direccionEntrega": null. "entregas" va vacío solo si el mensaje no trae ningún dato (un saludo, por ejemplo).
 - "consulta": "estado" si pregunta por un pedido ya pedido ("¿ya llegó?", "¿ya va la moto?", "¿quién va?", "¿dónde va el domicilio?", "¿ya lo recogieron?", "¿cuál es el número del domiciliario?", "pásame el contacto del motorizado", "¿en cuánto tiempo lo envías?", "¿a qué hora pasan?", "¿cuánto se demora la moto?"). Si además cambia algo de ese pedido ("el A-88 sale en 5 minutos", "ya está listo, ¿quién va?"), igual pon el dato en "entregas". "cobertura" si pregunta si llegan a algún lugar ("¿domis acá?", "¿llegan a Jamundí?", "¿tienen servicio hasta Palmira?", "¿cubren Pance?"); ese lugar también va en "entregas". En otro caso, null. Preguntar el PRECIO a una dirección no es consulta: es una cotización normal.
 - "reclamo": cuando el restaurante reclama que un domiciliario le devuelva su datáfono o le traiga la plata de pedidos anteriores, o avisa que ya va a cerrar ("¿a qué hora me traen la plata?", "necesito el datáfono", "ya vamos a cerrar, necesito la plata", "no me han devuelto el datáfono", "ya vamos a cerrar"). "motivo": "plata" si pide su plata/efectivo, "datafono" si pide su datáfono, o null si dice que va a cerrar o pide cuadrar sin especificar cuál. "cierra": true si dice que ya va a cerrar o está cerrando. NO es reclamo que un pedido nuevo diga "llevar datáfono" o "paga en efectivo" (eso es el metodoPago del cliente). Si en el mismo mensaje pide un domicilio y además hace un reclamo, llena TANTO "entregas"/"intencion" como "reclamo". Si no reclama nada ni avisa que cierra, null.

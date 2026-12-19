@@ -22,6 +22,21 @@ describe("parseDelivery: el valor a cobrar", () => {
   });
 });
 
+describe("parseDelivery: el teléfono del cliente", () => {
+  it("un número de otro país con su indicativo es válido y no se duda de él", () => {
+    for (const phone of ["+49 1512 3456789", "4915123456789", "+1 305 555 0101", "+58 414 1234567"]) {
+      const d = parseDelivery({ telefonoCliente: phone });
+      assert.equal(d.telefonoCliente, phone.replace(/\D/g, ""), phone);
+      assert.equal(d.dudas, null, phone);
+    }
+  });
+
+  it("un celular colombiano con un dígito de más o de menos sigue dudoso", () => {
+    for (const phone of ["30012345671", "300123456"]) assert.deepEqual(parseDelivery({ telefonoCliente: phone }).dudas, ["telefonoCliente"], phone);
+    assert.equal(parseDelivery({ telefonoCliente: "+57 300 1234567" }).dudas, null);
+  });
+});
+
 describe("parseDelivery: una hora la convierte el código, no el modelo", () => {
   // Lunes 14/12, 14:37 en Cali (19:37 UTC).
   const at = (hhmm: string) => new Date(`2026-12-14T${hhmm}:00-05:00`);
