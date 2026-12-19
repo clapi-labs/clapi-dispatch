@@ -10,6 +10,7 @@ import {
   emptyDelivery,
   foldPieces,
   missingFields,
+  isUsablePhone,
   DEFAULT_REQUIRED_FIELDS,
   emptyDraft,
   fixPaymentMethod,
@@ -347,5 +348,20 @@ describe("foldPieces: un pedido de texto partido en dos (12/12)", () => {
       2,
     );
     assert.equal(foldPieces([fields({ direccionEntrega: "Calle 5 # 10-20", barrio: "San Fernando" }), fields({ direccionEntrega: "Pance" })]).length, 2);
+  });
+});
+
+describe("isUsablePhone", () => {
+  it("acepta un celular de Colombia completo y uno de otro país con su indicativo", () => {
+    for (const phone of ["3001234567", "573001234567", "4915123456789", "+49 1512 3456789", "13055550101"]) assert.equal(isUsablePhone(phone), true, phone);
+  });
+
+  it("rechaza lo que le falta o le sobra un dígito", () => {
+    for (const phone of ["300123456", "30012345671", "123", "57300123"]) assert.equal(isUsablePhone(phone), false, phone);
+  });
+
+  it("un pedido con teléfono extranjero ya no pide el teléfono completo", () => {
+    const d = { ...emptyDelivery(), direccionEntrega: "Calle 13b # 85c-9", telefonoCliente: "4915123456789", listoEnMinutos: 20 };
+    assert.deepEqual(missingFields(d, ["direccionEntrega", "telefonoCliente", "listoEnMinutos"]), []);
   });
 });

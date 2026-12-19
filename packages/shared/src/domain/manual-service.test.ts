@@ -90,6 +90,10 @@ describe("customerPhoneDigits", () => {
   it("lo que no es un teléfono completo no pasa", () => {
     for (const phone of ["", "300123", "30012345671", "hola"]) assert.equal(customerPhoneDigits(phone), null, phone);
   });
+
+  it("un número de otro país con su indicativo se guarda completo", () => {
+    assert.equal(customerPhoneDigits("+49 1512 3456789"), "4915123456789");
+  });
 });
 
 describe("parseOrderText", () => {
