@@ -4,6 +4,7 @@ import {
   deliveryLabel,
   DOUBTFUL_FIELDS,
   fixPaymentMethod,
+  isForeignPhone,
   looksLikeCancelRequest,
   looksLikeErrand,
   MAX_CLOCK_MIN,
@@ -89,6 +90,7 @@ function knownForModel(known: OrderDraft) {
 /**
  * El teléfono del cliente en la forma que se guarda: los 10 dígitos de un
  * celular colombiano, sin el indicativo («+57 300 5550101» → «3005550101»).
+ * Uno de otro país con su indicativo («+49 1512 3456789») se guarda completo.
  * `doubtful` si no da 10 dígitos (le falta o le sobra uno, o es un fijo
  * viejo): se guarda igual, pero el restaurante lo confirma.
  */
@@ -96,7 +98,7 @@ export function customerPhone(raw: unknown): { phone: string | null; doubtful: b
   let digits = typeof raw === "string" || typeof raw === "number" ? String(raw).replace(/\D/g, "") : "";
   if (digits.length === 12 && digits.startsWith("57")) digits = digits.slice(2);
   if (digits.length < 7) return { phone: null, doubtful: false };
-  return { phone: digits, doubtful: digits.length !== 10 };
+  return { phone: digits, doubtful: digits.length !== 10 && !isForeignPhone(digits) };
 }
 
 /** Una entrega tal como la devolvió el modelo, validada campo por campo. */

@@ -4,7 +4,7 @@ import { Check, MapPin, PackagePlus, Pencil, Plus, Sparkles, Undo2, X } from "lu
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { parseOrderText, type ParsedOrderText } from "@dispatch/shared/domain/manual-service";
+import { customerPhoneDigits, parseOrderText, type ParsedOrderText } from "@dispatch/shared/domain/manual-service";
 
 import type { ServiceQuote } from "@/lib/service-quote";
 
@@ -171,7 +171,8 @@ export function ManualServiceDialog({
   }, [onClose]);
 
   const phoneDigits = tenDigits(phone);
-  const phoneOk = phoneDigits.length === 10;
+  // 10 dígitos, o completo con indicativo si es de otro país (+49…).
+  const phoneOk = customerPhoneDigits(phoneDigits) !== null;
   const amount = Number(digitsOf(price));
   const missing = [address.trim() ? null : "la dirección", phoneOk ? null : "el teléfono", ready === null ? "en cuánto está lista la comida" : null, amount > 0 ? null : "el valor"].filter(Boolean);
   const canCreate = missing.length === 0 && !busy;
@@ -362,7 +363,7 @@ export function ManualServiceDialog({
               aria-invalid={phone !== "" && !phoneOk}
               className={`${FIELD} ${phone !== "" && !phoneOk ? "ring-2 ring-danger/50" : ""}`}
             />
-            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos.</p>}
+            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos, o completo con el indicativo si es de otro país.</p>}
           </Line>
 
           {open("name") && (
