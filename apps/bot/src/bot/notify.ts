@@ -197,15 +197,34 @@ function deliveriesBefore(route: CourierRouteStop[], tripId: number): CourierRou
   return route.slice(0, k).filter((s) => (s.tipo === "C" || s.tipo === "W") && s.pedido !== tripId);
 }
 
+/** Hasta dónde dos recogidas con el mismo nombre son el mismo local (no otra sede). */
+const SAME_PICKUP_KM = 0.15;
+
+/** La ruta ya lo lleva a ese restaurante antes de esta recogida (recoge otro ahí). */
+function pickupThereBefore(route: CourierRouteStop[], trip: Trip): boolean {
+  const k = route.findIndex((s) => s.tipo === "R" && s.pedido === trip.id);
+  const here = { restaurantId: null, restaurantName: trip.originRestaurantName };
+  return route.slice(0, Math.max(k, 0)).some(
+    (s) =>
+      s.tipo === "R" &&
+      s.line.tipo === "R" &&
+      sameRestaurant({ restaurantId: null, restaurantName: s.line.restaurant }, here) &&
+      (!s.point || !trip.pickupLocation || haversineKm(s.point, trip.pickupLocation) <= SAME_PICKUP_KM),
+  );
+}
+
 /**
  * Si el pedido se le avisa ya o espera (docs/FLUJO-DOMICILIARIO.md, «El pedido
  * en el momento justo»): espera mientras la ruta lo ponga a entregar otro antes
  * de recogerlo, salvo que ya le toque salir para llegar cuando la comida esté
- * lista (5 min de margen, contando el viaje desde la parada anterior).
+ * lista (5 min de margen, contando el viaje desde la parada anterior). Nunca
+ * espera si ya está en ese restaurante o va a recoger otro ahí: escondido en la
+ * app, se iba sin saber que también tenía ese.
  */
-function shouldWait(route: CourierRouteStop[], trip: Trip, now = Date.now()): boolean {
+function shouldWait(route: CourierRouteStop[], trip: Trip, assignment: { atPickupAt: Date | null } | null, now = Date.now()): boolean {
   if (!deliveriesBefore(route, trip.id).length) return false;
   if (!trip.readyAt) return false;
+  if (assignment?.atPickupAt || pickupThereBefore(route, trip)) return false;
   const k = route.findIndex((s) => s.tipo === "R" && s.pedido === trip.id);
   const from = route[k - 1]?.point;
   const to = trip.pickupLocation;
@@ -469,7 +488,7 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
   for (const r of await returnsAt(row.courier.id, row.trip)) if (!r.inRoute) await routeReturnDebts(r.debtIds);
   // En serie (entrega otro antes de recogerlo): se le avisa en el momento justo.
   const route = await courierRoute(row.courier.id);
-  if (!control?.taken && shouldWait(route, row.trip)) {
+  if (!control?.taken && shouldWait(route, row.trip, row.assignment)) {
     const codes = deliveriesBefore(route, row.trip.id).flatMap((s) => (s.line.tipo === "B" ? [] : [s.line.code]));
     await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]), undefined, null);
   } else {
@@ -543,7 +562,7 @@ export async function sendDeferredTickets(now = new Date()): Promise<number[]> {
   const sent: number[] = [];
   for (const row of rows) {
     const route = await courierRoute(row.courier.id);
-    if (shouldWait(route, row.trip, now.getTime())) continue;
+    if (shouldWait(route, row.trip, row.assignment, now.getTime())) continue;
     if (!(await claimNotice(row.trip.id, row.courier.id, now))) continue;
     await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment);
     await sendCourierRoute(row.courier.id);
