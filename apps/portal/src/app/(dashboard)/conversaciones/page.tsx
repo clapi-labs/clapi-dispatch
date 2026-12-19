@@ -213,7 +213,9 @@ const Bubble = memo(function Bubble({
   /** Presionar la burbuja abre el menú: el toque que sigue no debe abrir también la foto. */
   const held = useRef(false);
   const caption = message.media ? captionOf(message.text) : message.text;
-  const selectable = picking && !mine && caption.trim() !== "";
+  // Una foto sin pie también se señala: el bot la lee al armar el resumen.
+  const photo = message.media?.status === "stored" && mediaKind(message.media) === "image";
+  const selectable = picking && !mine && (caption.trim() !== "" || photo);
 
   function cancelHold() {
     if (hold.current) clearTimeout(hold.current);
