@@ -271,14 +271,28 @@ export function tripBlockage(t: TripBlockageInput, c: TripBlockageConfig): TripB
   return { kind: "pickup_late", at: new Date(base + minutes(c.pickupLateMinutes)) };
 }
 
+/** Cuánto después de la hora que el engine planeó para despachar un pedido sin
+ *  moto deja de ser «espera a propósito» y pasa a ser un problema. */
+export const PLANNED_DISPATCH_GRACE_MIN = 3;
+
 /**
  * Desde cuándo un pedido confirmado sin moto es un problema. El engine asigna
  * cerca de la hora de listo (espera a propósito), así que un pedido para dentro
  * de 40 minutos sin moto es normal: cuenta `minutes` antes de que la comida
  * esté lista, y nunca antes de `minutes` después de crearlo.
+ *
+ * Con un plan del engine (`dispatchAt`: moto elegida y hora a la que la
+ * despacha) no hay problema mientras esa hora no llegue: la alerta cuenta
+ * desde ahí, con un margen (`PLANNED_DISPATCH_GRACE_MIN`). El engine despacha
+ * justo antes de `listo − minutes`, así que sin esto la alerta sonaba siempre
+ * un minuto antes de que asignara (18/12: las 8 «Sin domiciliario» del día
+ * fueron falsas). Sin plan (no hay moto, el engine cayó o está en manual) vale
+ * la regla de siempre.
  */
-export function unassignedAlertAt(trip: { createdAt: Stamp; readyAt?: Stamp }, minutesBefore: number): Date {
+export function unassignedAlertAt(trip: { createdAt: Stamp; readyAt?: Stamp; dispatchAt?: Stamp }, minutesBefore: number): Date {
   const created = time(trip.createdAt) ?? 0;
+  const planned = time(trip.dispatchAt);
+  if (planned !== null) return new Date(Math.max(created + minutes(minutesBefore), planned + minutes(PLANNED_DISPATCH_GRACE_MIN)));
   const ready = time(trip.readyAt) ?? created;
   return new Date(Math.max(created + minutes(minutesBefore), ready - minutes(minutesBefore)));
 }

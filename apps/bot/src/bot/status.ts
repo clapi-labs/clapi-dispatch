@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
 import { FRANK_GAP_MIN, GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, ceilToFiveMin, estimateEtaMinutes, haversineKm, isBeforePickup, minutesPastPromise, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
@@ -29,6 +29,7 @@ type Row = {
   deliveryPlace: "customer" | "gate" | null;
   assignment: typeof schema.assignments.$inferSelect | null;
   courier: { lat: number | null; lng: number | null; locationUpdatedAt: Date | null } | null;
+  plannedDispatchAt?: Date | null;
 };
 
 async function load(conversationId: number, tripId: number | null): Promise<Row[]> {
@@ -41,9 +42,15 @@ async function load(conversationId: number, tripId: number | null): Promise<Row[
       deliveryPlace: schema.assignments.deliveryPlace,
       assignment: schema.assignments,
       courier: { lat: schema.couriers.lat, lng: schema.couriers.lng, locationUpdatedAt: schema.couriers.locationUpdatedAt },
+      // La hora a la que el engine planea despachar un pedido sin moto: mientras no llegue, no es un pedido olvidado.
+      plannedDispatchAt: schema.engineEvaluations.dispatchAt,
     })
     .from(schema.trips)
     .leftJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .leftJoin(
+      schema.engineEvaluations,
+      and(eq(schema.engineEvaluations.tripId, schema.trips.id), eq(schema.engineEvaluations.status, "waiting"), isNotNull(schema.engineEvaluations.courierId)),
+    )
     .leftJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
     .where(
       and(
@@ -232,9 +239,16 @@ export function promiseText(p: Extract<PickupPromise, { kind: "ok" }>, { at, rea
   return hour ? `🕒 El domiciliario ${verb} ahí a más tardar a las ${hour} (unos ${p.minutes} minutos).${busy}` : `🕒 El domiciliario ${verb} ahí en unos ${p.minutes} minutos.${busy}`;
 }
 
-/** Ninguna moto llega en 40 min: el pedido no se recibe (#160). Es un estimado, no una promesa. */
-export function fullText(retryMin: number): string {
-  return `En este momento tenemos mucha demanda. Ningún domiciliario alcanza a llegar en menos de ${MAX_PICKUP_MIN} minutos, así que no puedo tomar este pedido todavía. Debería bajar en unos ${retryMin} minutos: escríbeme de nuevo y te lo cotizo.`;
+/** Ninguna moto alcanza (#160): el pedido no se recibe. Sin minutos ni límites: se le avisa cuando se libere una. */
+export const FULL_TEXT =
+  "En este momento tenemos mucha demanda y no tenemos domiciliarios suficientes para recibir este pedido 🙏 Apenas se libere uno te escribo por aquí para que lo confirmes.";
+
+/** Ya alcanza una moto para el pedido que no se recibió: va encima del resumen con el botón. */
+export const FREED_OFFER_INTRO = "✅ Ya tenemos domiciliario disponible para tu pedido.";
+
+/** Pasó el tiempo de espera y ninguna moto alcanzó: se le dice una vez. */
+export function freedExpiredText(label: string): string {
+  return `Seguimos sin domiciliarios disponibles para tu pedido a ${label} 🙏 Si todavía lo necesitas, escríbeme de nuevo y lo reviso.`;
 }
 
 /** El tiempo empeoró entre la cotización y el «sí»: se le muestra antes de confirmar. */
@@ -469,7 +483,7 @@ export async function answerStatus(conversation: Conversation, phone: string, qu
   const now = Date.now();
   const overdue = opts.complaint
     ? []
-    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt(r.trip, unassignedAlertMinutes).getTime() <= now);
+    : rows.filter((r) => r.trip.kind !== "errand" && r.trip.status === "pending" && unassignedAlertAt({ ...r.trip, dispatchAt: r.plannedDispatchAt }, unassignedAlertMinutes).getTime() <= now);
   const ack = late.length ? DELAY_COMPLAINT_ACK : overdue.length ? UNASSIGNED_ACK : null;
   if (late.length) {
     await updateConversation(conversation.id, { botPaused: true, escalationReason: delayComplaintReason(late.map((r) => r.trip.code)), failedAttempts: 0 });

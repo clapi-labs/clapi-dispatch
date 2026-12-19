@@ -6,8 +6,15 @@ import {
   OTHER_DAY_QUOTE_NOTE,
   mentionsAnotherDay,
   otherDayReason,
+  CANCEL_ASK_PREFIX,
+  CANCEL_CONFIRM_PREFIX,
+  CANCEL_KEEP_PREFIX,
+  cancelAskText,
+  cancelKeptText,
   cancelReason,
   cancelReceivedText,
+  confirmsCancel,
+  keepsOrder,
   ERRAND_RECEIVED_MESSAGE,
   ESCALATION_MESSAGE,
   MAX_CLARIFICATION_ATTEMPTS,
@@ -64,7 +71,9 @@ import {
   cancelTrip,
   db,
   detachTurn,
+  findRestaurantByPhone,
   getBotConfig,
+  getBusinessState,
   getServiceHours,
   hoursFor,
   linkRestaurantPhone,
@@ -83,7 +92,7 @@ import {
   type ServiceZone,
 } from "@dispatch/shared/db";
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText, unitZoneAt } from "@/bot/coverage";
 import {
@@ -108,10 +117,10 @@ import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
-import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
+import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
-import { updateConversation, type Conversation } from "@/db/queries/conversation";
-import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
+import { claimDraft, updateConversation, type Conversation } from "@/db/queries/conversation";
+import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, tripPickedUp, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage, parseDelivery } from "@/services/openai/extract";
@@ -330,12 +339,13 @@ async function closedForOrders(ctx: Context, opensAt: string, now: Date) {
 }
 
 /**
- * Pide cancelar un pedido ya creado. Si la moto todavía no lo recogió, el bot lo
- * cancela de una vez (sin cobro, la regla de la agencia), le avisa a la moto que
- * no vaya y se lo confirma al restaurante. Si ya lo recogió, hay que coordinar
- * la devolución y el cobro: el chat pasa a la central con el pedido en el
- * motivo. Sin decir cuál y con varios abiertos, también la central, que ve todos
- * en el motivo. El borrador que hubiera se conserva.
+ * Pide cancelar un pedido ya creado. Nunca se cancela de inmediato: con un solo
+ * pedido de por medio se le pregunta con dos botones («Sí, cancelar» y «No,
+ * mantenerlo»), igual que se le pide confirmar los datos antes de pedir la moto
+ * (un «el cliente quiere cancelar» o un «no cancelar» seguido no debe dejar el
+ * pedido cancelado). Al confirmar corre `cancelConfirmed`. Sin decir cuál y con
+ * varios abiertos, pasa a la central, que ve todos en el motivo. El borrador que
+ * hubiera se conserva.
  */
 async function cancelRequested(ctx: Context, quoted: Trip | null) {
   const { conversation, message } = ctx;
@@ -352,16 +362,78 @@ async function cancelRequested(ctx: Context, quoted: Trip | null) {
     return;
   }
   if (trips.length === 1) {
-    const cancelled = await cancelTrip(trips[0].id, { reason: CANCEL_REASONS[0], charge: false, onlyBeforePickup: true });
-    if (cancelled) {
-      await notifyCancelled(trips[0].id, cancelled.courierId);
-      return;
-    }
+    const [trip] = trips;
+    await say(conversation.id, message.phone, cancelAskText(trip.code, await tripPickedUp(trip.id)), {
+      replyTo: trip.sourceWaMessageId,
+      tripId: trip.id,
+      buttons: [
+        { id: `${CANCEL_CONFIRM_PREFIX}${trip.id}`, title: "Sí, cancelar" },
+        { id: `${CANCEL_KEEP_PREFIX}${trip.id}`, title: "No, mantenerlo" },
+      ],
+    });
+    return;
   }
+  await escalateCancel(ctx, trips);
+}
+
+/** El chat pasa a la central con los pedidos que pidió cancelar en el motivo. */
+async function escalateCancel(ctx: Context, trips: Trip[]) {
+  const { conversation, message } = ctx;
   noteTrips(trips.map((t) => t.id));
   const codes = trips.map((t) => t.code);
   await updateConversation(conversation.id, { botPaused: true, escalationReason: cancelReason(codes), failedAttempts: 0 });
   await say(conversation.id, message.phone, cancelReceivedText(codes), trips.length === 1 ? { replyTo: trips[0].sourceWaMessageId, tripId: trips[0].id } : undefined);
+}
+
+/**
+ * Confirmó la cancelación. Si la moto todavía no lo recogió, el bot lo cancela
+ * (sin cobro, la regla de la agencia), le avisa a la moto que no vaya y se lo
+ * confirma al restaurante. Si ya lo recogió, hay que coordinar la devolución y
+ * el cobro: el chat pasa a la central.
+ */
+async function cancelConfirmed(ctx: Context, trip: Trip) {
+  const cancelled = await cancelTrip(trip.id, { reason: CANCEL_REASONS[0], charge: false, onlyBeforePickup: true });
+  if (cancelled) {
+    await notifyCancelled(trip.id, cancelled.courierId);
+    return;
+  }
+  await escalateCancel(ctx, [trip]);
+}
+
+/**
+ * Respondió la pregunta de cancelar, con el botón (`cancelar:<viaje>` o
+ * `mantener:<viaje>`) o escribiendo «sí» / «no». Si el pedido ya no está abierto
+ * (se entregó o se canceló mientras tanto), se le dice cómo quedó.
+ */
+async function answerCancel(ctx: Context, trip: Trip | null, confirms: boolean) {
+  const { conversation, message } = ctx;
+  if (!trip || trip.conversationId !== conversation.id) {
+    await say(conversation.id, message.phone, "No encuentro ese pedido 🤔 ¿Me dices el código?");
+    return;
+  }
+  const options = { replyTo: trip.sourceWaMessageId, tripId: trip.id };
+  if (trip.status === "delivered" || trip.status === "cancelled") {
+    await say(conversation.id, message.phone, `El pedido ${trip.code} ya estaba ${trip.status === "delivered" ? "entregado" : "cancelado"} ✅`, options);
+    return;
+  }
+  if (!confirms) {
+    await say(conversation.id, message.phone, cancelKeptText(trip.code), options);
+    return;
+  }
+  await cancelConfirmed(ctx, trip);
+}
+
+/** El pedido por el que el bot acaba de preguntar si cancelar, si esa pregunta
+ *  fue lo último que dijo (para leer un «sí» o un «no» escrito). */
+async function pendingCancelTrip(conversationId: number): Promise<Trip | null> {
+  const [last] = await db
+    .select({ text: schema.messages.text, tripId: schema.messages.tripId })
+    .from(schema.messages)
+    .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.role, "bot")))
+    .orderBy(desc(schema.messages.createdAt), desc(schema.messages.id))
+    .limit(1);
+  if (!last?.tripId || !last.text?.startsWith(CANCEL_ASK_PREFIX)) return null;
+  return getTrip(last.tripId);
 }
 
 /** El último mensaje del bot en el chat fue este texto. */
@@ -575,13 +647,89 @@ async function pickupTiming(restaurant: Restaurant | null, pickup: { lat: number
 }
 
 /** Ninguna moto llega en 40 min (#160): el pedido no se recibe. El borrador
- *  se queda, sin resumen: cuando vuelva a escribir se cotiza otra vez. */
+ *  se queda, sin resumen y marcado: el tick se lo ofrece apenas alcance una
+ *  moto (`offerFreedCapacity`), o lo cotiza otra vez si vuelve a escribir. */
 async function rejectForDemand(ctx: Context, draft: OrderDraft, restaurant: Restaurant | null, arrivalMin: number, retryMin: number) {
   draft.resumenMostrado = null;
   draft.tiempoMostrado = null;
+  draft.rechazoDemanda = ctx.message.timestamp.toISOString();
   await save(ctx, draft);
   await recordDemandRejection({ conversationId: ctx.conversation.id, restaurantId: restaurant?.id ?? null, arrivalMin, retryMin });
-  await say(ctx.conversation.id, ctx.message.phone, fullText(retryMin), { replyTo: originQuote(ctx, draft) });
+  await say(ctx.conversation.id, ctx.message.phone, FULL_TEXT, { replyTo: originQuote(ctx, draft) });
+}
+
+/** Cuánto se le sigue buscando moto a un pedido que no se recibió por demanda. */
+export const FREED_OFFER_WINDOW_MS = 30 * 60_000;
+
+/**
+ * Lo corre el tick cada minuto: a los pedidos que no se recibieron por falta
+ * de motos (`rechazoDemanda`), del más viejo al más nuevo, se les calcula otra
+ * vez el tiempo. Al primero que ya alcanza una moto se le ofrece con el
+ * resumen y el botón de confirmar; uno por vuelta, para no ofrecerle la misma
+ * moto a varios (al confirmar se calcula otra vez, igual que siempre). Pasada
+ * la ventana sin moto, se le dice una vez que siga escribiendo si lo necesita.
+ * Cada aviso se reclama con un UPDATE condicional. Devuelve los chats a los
+ * que se les escribió.
+ */
+export async function offerFreedCapacity(now = new Date()): Promise<number[]> {
+  if ((await getBusinessState()).paused) return [];
+  const rows = await db
+    .select()
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.botPaused, false), isNotNull(sql`${schema.conversations.draft}->>'rechazoDemanda'`)));
+  const waiting = rows
+    .map((c) => ({ conversation: c, draft: c.draft as OrderDraft, at: Date.parse((c.draft as OrderDraft).rechazoDemanda ?? "") }))
+    .filter((r) => Number.isFinite(r.at) && !r.draft.resumenMostrado)
+    .sort((a, b) => a.at - b.at);
+
+  /** Deja el borrador como `next` solo si nadie lo tocó desde que se leyó. */
+  const claim = async (id: number, from: OrderDraft, next: OrderDraft) => {
+    const [row] = await db
+      .update(schema.conversations)
+      .set({ draft: next })
+      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.botPaused, false), sql`${schema.conversations.draft}->>'rechazoDemanda' = ${from.rechazoDemanda}`))
+      .returning({ id: schema.conversations.id });
+    return !!row;
+  };
+
+  const told: number[] = [];
+  let offered = false;
+  for (const { conversation, draft, at } of waiting) {
+    const quoted = draft.entregas.filter((d) => d.cotizacion);
+    if (now.getTime() - at > FREED_OFFER_WINDOW_MS || !quoted.length) {
+      if (!(await claim(conversation.id, draft, { ...draft, rechazoDemanda: null }))) continue;
+      if (quoted.length) {
+        await say(conversation.id, conversation.phone, freedExpiredText(deliveryLabel(quoted[0])), { replyTo: draft.mensajeOrigen ?? null });
+        told.push(conversation.id);
+      }
+      continue;
+    }
+    if (offered) continue;
+    const restaurant = await findRestaurantByPhone(conversation.phone);
+    const pickup = restaurant?.knownPickupLocation ?? draft.ubicacionRecogida ?? null;
+    if (!pickup) continue;
+    const config = await getBotConfig();
+    const timing = await pickupTiming(restaurant, pickup, quoted, now);
+    if (!timing || timing.promise.kind === "full") continue;
+    const shownAt = new Date(now.getTime() + timing.promise.minutes * 60_000);
+    const pickupLine = promiseText(timing.promise, { at: shownAt, readyInMin: timing.readyInMin });
+    const reply = quoteMessage(draft, { config, restaurant, intro: FREED_OFFER_INTRO, pickupLine });
+    if (!reply.summary) continue;
+    const next: OrderDraft = {
+      ...draft,
+      rechazoDemanda: null,
+      etapa: "cotizado",
+      resumenMostrado: reply.summary,
+      tiempoMostrado: timing.promise,
+      horaMostrada: shownAt.toISOString(),
+      actualizadoEn: now.toISOString(),
+    };
+    if (!(await claim(conversation.id, draft, next))) continue;
+    offered = true;
+    await say(conversation.id, conversation.phone, reply.text, { replyTo: draft.mensajeOrigen ?? null, buttons: reply.buttons });
+    told.push(conversation.id);
+  }
+  return told;
 }
 
 export function quoteMessage(
@@ -850,6 +998,23 @@ async function respond(ctx: Context) {
     if (trip && trip.conversationId === conversation.id) await answerStatus(conversation, message.phone, trip);
     else await say(conversation.id, message.phone, "No encuentro ese pedido 🤔 ¿Me dices el código?");
     return;
+  }
+
+  // Respondió «¿Confirmas que quieres cancelar el J-02?»: con el botón, o
+  // escribiendo «sí» / «no» si esa pregunta fue lo último que dijo el bot.
+  const cancelButton = buttons.find((id) => id.startsWith(CANCEL_CONFIRM_PREFIX) || id.startsWith(CANCEL_KEEP_PREFIX));
+  if (cancelButton) {
+    const confirmsIt = cancelButton.startsWith(CANCEL_CONFIRM_PREFIX);
+    const trip = await getTrip(Number(cancelButton.slice((confirmsIt ? CANCEL_CONFIRM_PREFIX : CANCEL_KEEP_PREFIX).length)));
+    await answerCancel(ctx, trip, confirmsIt);
+    return;
+  }
+  if (!!text.trim() && !imageIds.length && !pins.length && !buttons.length && (confirmsCancel(text) || keepsOrder(text))) {
+    const pending = await pendingCancelTrip(conversation.id);
+    if (pending) {
+      await answerCancel(ctx, pending, confirmsCancel(text));
+      return;
+    }
   }
 
   // Un saludo suelto («hola», «buenas tardes»): no pide nada, así que no pasa
@@ -1806,6 +1971,8 @@ async function respond(ctx: Context) {
     }
     const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: priceChanged, again: !priceChanged && !progressed, intro: placeNote ?? undefined };
     let reply = quoteMessage(draft, quoteOpts);
+    // Escribió otra vez: se cotiza ahora; si sigue sin motos, `rejectForDemand` lo marca de nuevo.
+    draft.rechazoDemanda = null;
     draft.etapa = "cotizado";
     draft.resumenMostrado = reply.summary ?? null;
     draft.tiempoMostrado = null;
@@ -1873,8 +2040,14 @@ async function respond(ctx: Context) {
   const shownAt = shown && !retell && draft.horaMostrada ? new Date(draft.horaMostrada) : null;
   const promisedAt = promised?.kind === "ok" ? (shownAt && shownAt.getTime() > now.getTime() ? shownAt : new Date(now.getTime() + promised.minutes * 60_000)) : null;
 
-  // Un viaje por entrega, y cada uno se despacha.
-  await save(ctx, null);
+  // Un viaje por entrega, y cada uno se despacha. El borrador se reclama de una
+  // vez: si otro turno ya lo confirmó, este no crea nada (sin borrador guardado
+  // al empezar el turno no hay con qué comparar, y sigue como antes).
+  if (conversation.draft) {
+    if (!(await claimDraft(conversation.id))) return;
+  } else {
+    await save(ctx, null);
+  }
 
   // Un número nuevo: su recogida queda guardada con el primer pedido
   // confirmado. Desde el próximo, el bot lo reconoce por su número y ya no la
