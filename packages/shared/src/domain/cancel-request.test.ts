@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { cancelReason, cancelReceivedText, looksLikeCancelRequest, looksLikeDropDraft, mentionsCancelNotAsOrder } from "./cancel-request";
+import { CANCEL_ASK_PREFIX, cancelAskText, cancelKeptText, cancelReason, cancelReceivedText, confirmsCancel, keepsOrder, looksLikeCancelRequest, looksLikeDropDraft, mentionsCancelNotAsOrder } from "./cancel-request";
 
 describe("looksLikeCancelRequest", () => {
   it("reconoce que pide cancelar un pedido ya creado", () => {
@@ -97,5 +97,30 @@ describe("looksLikeDropDraft", () => {
     ]) {
       assert.equal(looksLikeDropDraft(text), false, String(text));
     }
+  });
+});
+
+describe("confirmar la cancelación", () => {
+  it("la pregunta empieza con el prefijo que el bot reconoce", () => {
+    assert.ok(cancelAskText("J-02", false).startsWith(CANCEL_ASK_PREFIX));
+    assert.match(cancelAskText("J-02", false), /se cancela y le aviso al domiciliario/);
+    assert.match(cancelAskText("J-02", true), /ya lo recogió.*central/);
+    assert.equal(cancelKeptText("J-02"), "Listo, el J-02 sigue en pie 👍");
+  });
+
+  it("«sí» escrito confirma", () => {
+    for (const text of ["Sí", "si", "siii", "sí, cancélalo", "Si cancelar", "dale", "cancélalo", "confirmo", "sí porfa"]) assert.equal(confirmsCancel(text), true, text);
+  });
+
+  it("lo que no es un «sí» claro no confirma (un «ok» o un «gracias» no cancelan)", () => {
+    for (const text of ["ok", "gracias", "no", "no cancelar", "sí pero que llegue rápido", "cancela en efectivo", "", null]) assert.equal(confirmsCancel(text), false, String(text));
+  });
+
+  it("«no» escrito mantiene el pedido", () => {
+    for (const text of ["No", "No cancelar", "no, gracias", "nooo", "mejor no", "Déjalo así", "no lo cancelen", "mantenlo", "que siga"]) assert.equal(keepsOrder(text), true, text);
+  });
+
+  it("una frase con más contenido no es un «no»", () => {
+    for (const text of ["no tengo el teléfono del cliente", "sí", "cancélalo", "No cancelar, cambió la dirección a la calle 5", ""]) assert.equal(keepsOrder(text), false, text);
   });
 });

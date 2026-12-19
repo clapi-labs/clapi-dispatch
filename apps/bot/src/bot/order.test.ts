@@ -2213,11 +2213,29 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
     describe("cancelar un pedido ya creado", () => {
       const cancel = { byModel: true, byText: true };
 
-      it("«me lo cancelas?» y la moto no lo ha recogido: el bot lo cancela, sin cobro y sin pasar a la central", async () => {
+      /** Lo que el bot pregunta antes de cancelar: dos botones, ninguno cancela por sí solo. */
+      function assertAsked(c: ReturnType<typeof chat>, code: string) {
+        assert.match(c.reply, new RegExp(`^¿Confirmas que quieres cancelar el ${code}\\?`));
+        assert.deepEqual(c.replyButtons.map((b) => b.title), ["Sí, cancelar", "No, mantenerlo"]);
+      }
+
+      it("«me lo cancelas?» no cancela: pregunta con botones y el pedido sigue abierto", async () => {
         await registered();
         const c = chat();
         const trip = await placeOrder(c);
         await c.say("ahn no se demora mucho me lo cancelas ?", understood([], { cancel }));
+        await assertNotEscalated(c);
+        assertAsked(c, trip.code);
+        assert.match(c.reply, /Si confirmas, se cancela y le aviso al domiciliario/);
+        assert.notEqual((await allTrips())[0].status, "cancelled");
+      });
+
+      it("«Sí, cancelar» y la moto no lo ha recogido: se cancela, sin cobro y sin pasar a la central", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("me lo cancelas ?", understood([], { cancel }));
+        await c.press(c.replyButtons[0].id);
         await assertNotEscalated(c);
         assert.equal(c.reply, `❌ Tu pedido ${trip.code} quedó cancelado.`);
         const [after] = await allTrips();
@@ -2226,7 +2244,60 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal(after.cancelFee, null);
       });
 
-      it("con moto asignada que va a recogerlo: se cancela igual y a la moto le llega que no vaya", async () => {
+      it("«No, mantenerlo»: el pedido sigue en pie", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("el cliente quiere cancelar por demora", understood([], { cancel }));
+        await c.press(c.replyButtons[1].id);
+        assert.equal(c.reply, `Listo, el ${trip.code} sigue en pie 👍`);
+        await assertNotEscalated(c);
+        assert.notEqual((await allTrips())[0].status, "cancelled");
+      });
+
+      it("el caso de Fruty Lovers: pide cancelar y después escribe «No cancelar»: nada se cancela", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("El cliente quiere cancelar por demora an pasado 20 minutos", understood([], { cancel }));
+        assertAsked(c, trip.code);
+        await c.raw((head) => ({ ...head, kind: "text", text: "No cancelar" }));
+        assert.equal(c.reply, `Listo, el ${trip.code} sigue en pie 👍`);
+        assert.notEqual((await allTrips())[0].status, "cancelled");
+      });
+
+      it("responde la pregunta escribiendo «sí»: se cancela", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("cancélalo", understood([], { cancel }), { replyTo: trip.sourceWaMessageId });
+        await c.raw((head) => ({ ...head, kind: "text", text: "Sí, cancélalo" }));
+        assert.equal(c.reply, `❌ Tu pedido ${trip.code} quedó cancelado.`);
+        assert.equal((await allTrips())[0].status, "cancelled");
+      });
+
+      it("un «sí» o un «no» sin pregunta de cancelar pendiente no toca ningún pedido", async () => {
+        await registered();
+        const c = chat();
+        await placeOrder(c);
+        await c.say("no", understood([]));
+        assert.equal((await allTrips())[0].status === "cancelled", false);
+        await c.say("sí", understood([]));
+        assert.equal((await allTrips())[0].status === "cancelled", false);
+      });
+
+      it("«Sí, cancelar» con un pedido que ya se entregó: se lo dice y no cancela", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("me lo cancelas ?", understood([], { cancel }));
+        await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+        await c.press(c.replyButtons[0].id);
+        assert.equal(c.reply, `El pedido ${trip.code} ya estaba entregado ✅`);
+        assert.equal((await allTrips())[0].status, "delivered");
+      });
+
+      it("con moto asignada que va a recogerlo: al confirmar se cancela y a la moto le llega que no vaya", async () => {
         await registered();
         const c = chat();
         const trip = await placeOrder(c);
@@ -2235,12 +2306,15 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         // Ya se le mandó el pedido.
         await db.update(schema.assignments).set({ notifiedAt: new Date() }).where(eq(schema.assignments.tripId, trip.id));
         await c.say("me lo cancelas porfa", understood([], { cancel }));
+        assert.equal((await allTrips())[0].status === "cancelled", false, "antes de confirmar no se cancela");
+        assert.ok(!outbox.some((m) => m.phone === courier.phone && /no vayas a recogerlo/.test(m.text)), "a la moto no se le avisa todavía");
+        await c.press(c.replyButtons[0].id);
         await assertNotEscalated(c);
         assert.equal((await allTrips())[0].status, "cancelled");
         assert.ok(outbox.some((m) => m.phone === courier.phone && /no vayas a recogerlo/.test(m.text)), "avisa a la moto");
       });
 
-      it("si la moto ya lo recogió: pasa a la central para coordinar la devolución, y el viaje no se toca", async () => {
+      it("si la moto ya lo recogió: la pregunta lo advierte y, al confirmar, pasa a la central; el viaje no se toca", async () => {
         await registered();
         const c = chat();
         const trip = await placeOrder(c);
@@ -2248,17 +2322,23 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.ok(await assignTripTo(trip.id, courier.id));
         await db.update(schema.assignments).set({ pickedUpAt: new Date() }).where(eq(schema.assignments.tripId, trip.id));
         await c.say("me lo cancelas ?", understood([], { cancel }));
+        assertAsked(c, trip.code);
+        assert.match(c.reply, /ya lo recogió/);
+        await assertNotEscalated(c);
+        await c.press(c.replyButtons[0].id);
         await assertEscalated(c, `Pidió cancelar el pedido ${trip.code}.`, "cleared");
         assert.match(c.reply, new RegExp(`El domiciliario ya recogió el ${trip.code}: le paso a la central para coordinar la devolución`));
         assert.notEqual((await allTrips())[0].status, "cancelled");
       });
 
-      it("nombrándolo por su código, aunque tenga otro abierto: cancela ese y el otro sigue", async () => {
+      it("nombrándolo por su código, aunque tenga otro abierto: al confirmar cancela ese y el otro sigue", async () => {
         await registered();
         const c = chat();
         const first = await placeOrder(c);
         const second = await placeOrder(c, { direccionEntrega: "Carrera 8 # 9-10" });
         await c.say(`cancelame el ${first.code}`, understood([], { cancel: { byModel: false, byText: true } }));
+        assertAsked(c, first.code);
+        await c.press(c.replyButtons[0].id);
         await assertNotEscalated(c);
         const byId = new Map((await allTrips()).map((t) => [t.id, t.status]));
         assert.equal(byId.get(first.id), "cancelled");
