@@ -458,10 +458,13 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   });
 
   describe("el pedido en el momento justo", () => {
-    /** Ya lleva uno; el segundo va después de entregarlo (ruta en serie) y su comida está en `readyIn` min. */
-    async function inSeries(w: World, readyIn: number) {
+    /** Ya lleva uno; el segundo, de otro restaurante, va después de entregarlo (ruta en serie) y su comida está en `readyIn` min. */
+    async function inSeries(w: World, readyIn: number, opts: { sameRestaurant?: boolean } = {}) {
       const first = await ticketed(w);
-      const second = await assignedTrip(w, { readyAt: new Date(Date.now() + readyIn * 60_000) });
+      const elsewhere = opts.sameRestaurant
+        ? {}
+        : { restaurantId: (await createRestaurant({ name: "La Brasa", knownPickupAddress: "Cra 1 # 2-3", knownPickupLocation: { lat: 3.44, lng: -76.52 } })).id, originRestaurantName: "La Brasa", pickupAddress: "Cra 1 # 2-3", pickupLocation: { lat: 3.44, lng: -76.52 } };
+      const second = await assignedTrip(w, { readyAt: new Date(Date.now() + readyIn * 60_000), ...elsewhere });
       await saveCourierRoute(w.courier.id, [
         { tipo: "R", pedido: first.trip.id },
         { tipo: "C", pedido: first.trip.id },
@@ -499,6 +502,22 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const { second } = await inSeries(w, 3);
       assert.match(toCourier(w)[0].text, new RegExp(`tienes un nuevo pedido ${second.trip.code}`));
       assert.ok((await getAssignment(second.trip.id))?.notifiedAt);
+    });
+
+    it("si antes recoge otro en el mismo restaurante, se le manda ya aunque la ruta entregue en medio", async () => {
+      const w = await world();
+      const { second } = await inSeries(w, 40, { sameRestaurant: true });
+      assert.match(toCourier(w)[0].text, new RegExp(`tienes un nuevo pedido ${second.trip.code}`));
+      assert.ok((await getAssignment(second.trip.id))?.notifiedAt);
+    });
+
+    it("si ya llegó a ese restaurante, el tick se lo manda aunque le falte entregar otro", async () => {
+      const w = await world();
+      const { second } = await inSeries(w, 40);
+      assert.deepEqual(await notify.sendDeferredTickets(), []);
+      await setAssignment(second.trip.id, { atPickupAt: new Date() });
+      assert.deepEqual(await notify.sendDeferredTickets(), [second.trip.id]);
+      assert.deepEqual(await notify.sendDeferredTickets(), [], "una sola vez");
     });
 
     it("recoger los dos y luego entregar los dos: se le mandan de una vez, con la ruta", async () => {
