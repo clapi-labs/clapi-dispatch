@@ -76,3 +76,31 @@ function classify(error: unknown): ImageRejected {
   if (/pixel limit|exceeds pixel/i.test(message)) return new ImageRejected("too_many_pixels", message);
   return new ImageRejected("not_an_image", message);
 }
+
+/** Por debajo de esto (lado mayor) la foto se amplía antes de leerla. */
+export const MODEL_MIN_SIDE_PX = 1000;
+const MODEL_TARGET_SIDE_PX = 1400;
+const MODEL_MAX_SCALE = 3;
+
+/**
+ * La foto como la lee el modelo. Una captura chica (la de Corner llega de
+ * 481×317) se lee mal: el modelo se comía un dígito del teléfono que se repite
+ * («318 6776176» → «318677167»). Ampliada al doble lo lee bien siempre. Las
+ * grandes pasan tal cual; si algo falla, también.
+ */
+export async function imageForModel(file: { mimeType: string; bytes: Buffer }): Promise<{ mimeType: string; bytes: Buffer }> {
+  try {
+    const meta = await sharp(file.bytes, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
+    const side = Math.max(meta.width ?? 0, meta.height ?? 0);
+    if (!side || side >= MODEL_MIN_SIDE_PX) return file;
+    const scale = Math.min(MODEL_MAX_SCALE, MODEL_TARGET_SIDE_PX / side);
+    const bytes = await sharp(file.bytes, { limitInputPixels: MAX_INPUT_PIXELS })
+      .rotate()
+      .resize({ width: Math.round((meta.width ?? side) * scale), kernel: "lanczos3" })
+      .png()
+      .toBuffer();
+    return { mimeType: "image/png", bytes };
+  } catch {
+    return file;
+  }
+}

@@ -407,7 +407,8 @@ async function countAttempt(ctx: Context, draft: OrderDraft, progressed: boolean
   // Se le va a preguntar lo mismo, o pasa a la central. Corregir un dato no
   // suma datos, pero sí cambia lo que se le responde.
   if (!progressed && !corrected) await recordSignal("repeat_question");
-  const attempts = progressed ? 0 : ctx.conversation.failedAttempts + 1;
+  // Corregir un dato (el teléfono que se leyó mal de la foto) es avanzar: no acerca a la central.
+  const attempts = progressed || corrected ? 0 : ctx.conversation.failedAttempts + 1;
   if (attempts >= MAX_CLARIFICATION_ATTEMPTS) {
     await escalate(ctx, reason);
     return false;

@@ -1843,6 +1843,19 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await assertEscalated(c, "2 mensajes seguidos sin confirmar el servicio.", "cleared");
         assert.equal((await allTrips()).length, 0);
       });
+
+      it("corregir el teléfono que se leyó mal de la foto no cuenta como intento: no pasa a la central", async () => {
+        await registered();
+        const c = chat();
+        // Corner, 18/12: de la foto salió «318677167» (9 dígitos); el restaurante dice «no» y luego lo escribe.
+        await c.say("foto", understood([complete({ telefonoCliente: "318677167" })]));
+        assert.match(c.reply, /9 dígitos/);
+        await c.say("no", understood([complete({ telefonoCliente: "318677167" })]));
+        await c.say("318 6776176", understood([complete({ telefonoCliente: "3186776176" })]));
+        await assertNotEscalated(c);
+        assert.match(c.reply, /📞 318 677 6176/);
+        assert.deepEqual(c.replyButtons.map((b) => b.id), [order.CONFIRM_BUTTON_ID]);
+      });
     });
 
     describe("consulta a un asesor (askAdvisor)", () => {
