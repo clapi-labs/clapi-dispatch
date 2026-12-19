@@ -1,5 +1,6 @@
 {
   "jdavid": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBXew1mUWrccSlwjj8ptwJurMwF6LIRnqcm+mBGfVesj",
   "andres": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN9EPY3xY4S8SxTx1OKsjo4iuDCCU4HWcKTM9SsoYA5d andres@clapi",
-  "felipe": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIInnOnGdDEtKzwE/9Z+Cny1fFllf0JCUcOhXU8uY6Hgh felipe@clapi"
+  "felipe": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIInnOnGdDEtKzwE/9Z+Cny1fFllf0JCUcOhXU8uY6Hgh felipe@clapi",
+  "viejopipe": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIVHTDY/8yeIX3aZd1D9LMuA7S55iJbnoH1vBSLXg50+ ViejoPipe@clapi"
 }
