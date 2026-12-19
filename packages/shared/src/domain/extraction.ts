@@ -222,6 +222,9 @@ export type OrderDraft = {
    *  vuelve a calcular y, apenas alcance una moto, se lo ofrece con el botón de
    *  confirmar (`offerFreedCapacity` en el bot). */
   rechazoDemanda?: string | null;
+  /** Cuándo (ISO) se le recordó que le falta confirmar el resumen. Sale una sola vez
+   *  por resumen (`remindUnconfirmed` en el bot). */
+  recordatorioConfirmar?: string | null;
   /** Última vez que este borrador recibió datos del restaurante o de la central. */
   actualizadoEn?: string | null;
   /** Con qué clave se mide lo que cuesta este pedido, desde su primer mensaje
@@ -244,19 +247,35 @@ export function isStaleDraft(draft: OrderDraft, now: Date): boolean {
   return now.getTime() - Math.max(...stamps) > DRAFT_TTL_MS;
 }
 
-/** Un resumen ya mostrado que lleva tanto sin confirmarse se da por abandonado cuando llega otro pedido. */
-export const SUMMARY_ABANDONED_MS = 10 * 60_000;
+/** Cuánto después de mostrar el resumen, sin confirmar, se le recuerda al restaurante; pasado ese
+ *  rato, otro pedido que llegue reemplaza al que quedó sin confirmar. */
+export const SUMMARY_REMINDER_MS = 3 * 60_000;
 
 /**
- * El resumen del pedido se mostró y nadie lo confirmó en `SUMMARY_ABANDONED_MS`.
- * Si ahora llega otro pedido completo (una foto), no se junta con el anterior
- * como «*1.* … *2.* …»: Corner, 18/12, dejó D-10 sin confirmar a las 21:43 y a las
- * 22:23 la foto de D-11 se mezcló con él; los dos se perdieron.
+ * El resumen del pedido se mostró y nadie lo confirmó en `SUMMARY_REMINDER_MS`.
+ * Si ahora llega otro pedido completo, no se junta con el anterior como
+ * «*1.* … *2.* …»: Corner, 18/12, dejó D-10 sin confirmar a las 21:43 y a las 22:23 la foto
+ * de D-11 se mezcló con él; los dos se perdieron. Antes de ese rato sí se juntan: así
+ * el restaurante manda varios seguidos y los confirma de una vez.
  */
 export function isAbandonedSummary(draft: OrderDraft, now: Date): boolean {
   if (draft.etapa !== "cotizado" || !draft.resumenMostrado || draft.consultaAsesor || draft.preguntaIdentidad) return false;
   const stamp = draft.actualizadoEn ? Date.parse(draft.actualizadoEn) : NaN;
-  return Number.isFinite(stamp) && now.getTime() - stamp > SUMMARY_ABANDONED_MS;
+  return Number.isFinite(stamp) && now.getTime() - stamp > SUMMARY_REMINDER_MS;
+}
+
+const ADDRESS_WITH_NUMBER = /(?<![\p{L}\p{N}])(?:calle|cll?|carrera|cra|cr|kra?|kr|avenida|av|diagonal|dg|diag|transversal|tv|transv)\.?\s*[\p{L}\p{N}]*\s*#?\s*\d/iu;
+
+/**
+ * El texto trae una dirección de entrega que no es la de ninguna entrega del borrador: es otro
+ * pedido, no una corrección del que se estaba confirmando.
+ */
+export function looksLikeNewOrderText(text: string | null | undefined, draft: OrderDraft): boolean {
+  if (!text || !ADDRESS_WITH_NUMBER.test(text)) return false;
+  const digits = (t: string) => (t.match(/\d+/g) ?? []).join("-");
+  const said = digits(text);
+  const known = draft.entregas.map((d) => digits(d.direccionEntrega ?? "")).filter((d) => d.length >= 3);
+  return !known.some((k) => said.includes(k));
 }
 
 const GREETING_ONLY_RE = /^\s*(?:hola|buen(?:os|as)(?:\s+(?:d[ií]as|tardes|noches))?|saludos)\b[\s.!?,]*$/iu;

@@ -41,6 +41,8 @@ import {
   saysNotAUnit,
   zoneClosedText,
   isAbandonedSummary,
+  SUMMARY_REMINDER_MS,
+  looksLikeNewOrderText,
   isStaleDraft,
   looksLikeDropDraft,
   mergeTripFields,
@@ -116,7 +118,7 @@ import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
-import { COURIER_MESSAGE_TEXT, COURIER_PHONE_TEXT, HELP_REQUEST_TEXT, asksCourierMessage, asksCourierPhone, asksForHelp, courierMessageReason, courierPhoneReason, helpRequestReason, looksLikeAutoReply } from "@/bot/side-messages";
+import { COURIER_MESSAGE_TEXT, COURIER_PHONE_TEXT, HELP_REQUEST_TEXT, WAIT_A_MOMENT_TEXT, asksCourierMessage, asksCourierPhone, asksForHelp, courierMessageReason, courierPhoneReason, helpRequestReason, looksLikeAutoReply, saysWaitAMoment } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
 import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeReadyNow, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
@@ -663,6 +665,60 @@ async function rejectForDemand(ctx: Context, draft: OrderDraft, restaurant: Rest
 export const FREED_OFFER_WINDOW_MS = 30 * 60_000;
 
 /**
+ * El restaurante dejó el resumen a la vista y no lo confirmó: pasados
+ * `SUMMARY_REMINDER_MS`, un recordatorio con el botón de confirmar, una sola vez por resumen
+ * (Corner, 18/12: dos pedidos quedaron sin confirmar y se perdieron). Si en vez de confirmar
+ * manda otro pedido, el anterior se descarta y se le dice (`respond`). Cada aviso se reclama con
+ * un UPDATE condicional sobre el mismo borrador. Devuelve los chats a los que se les escribió.
+ */
+export async function remindUnconfirmed(now = new Date()): Promise<number[]> {
+  if ((await getBusinessState()).paused) return [];
+  const rows = await db
+    .select()
+    .from(schema.conversations)
+    .where(
+      and(
+        eq(schema.conversations.botPaused, false),
+        sql`${schema.conversations.draft}->>'etapa' = 'cotizado'`,
+        isNotNull(sql`${schema.conversations.draft}->>'resumenMostrado'`),
+        sql`${schema.conversations.draft}->>'recordatorioConfirmar' is null`,
+        sql`${schema.conversations.draft}->>'actualizadoEn' is not null`,
+        sql`(${schema.conversations.draft}->>'actualizadoEn')::timestamptz < ${new Date(now.getTime() - SUMMARY_REMINDER_MS)}`,
+        // Pasada la media hora ya no tiene sentido: el borrador vence a la hora.
+        sql`(${schema.conversations.draft}->>'actualizadoEn')::timestamptz > ${new Date(now.getTime() - 30 * 60_000)}`,
+      ),
+    );
+  const told: number[] = [];
+  for (const conversation of rows) {
+    const draft = conversation.draft as OrderDraft;
+    if (draft.consultaAsesor || draft.preguntaIdentidad || draft.rechazoDemanda || draft.actualizacionPendiente) continue;
+    const quoted = draft.entregas.filter((d) => d.cotizacion);
+    if (!quoted.length) continue;
+    const [claimed] = await db
+      .update(schema.conversations)
+      .set({ draft: { ...draft, recordatorioConfirmar: now.toISOString() } })
+      .where(
+        and(
+          eq(schema.conversations.id, conversation.id),
+          eq(schema.conversations.botPaused, false),
+          sql`${schema.conversations.draft}->>'recordatorioConfirmar' is null`,
+          sql`${schema.conversations.draft}->>'actualizadoEn' = ${draft.actualizadoEn}`,
+        ),
+      )
+      .returning({ id: schema.conversations.id });
+    if (!claimed) continue;
+    const several = quoted.length > 1;
+    const what = several ? `los ${quoted.length} pedidos` : `el pedido a ${deliveryLabel(quoted[0])}`;
+    await say(conversation.id, conversation.phone, `⏳ Te falta confirmar ${what}. Toca el botón para pedir la moto; si ya no va, no pasa nada: no lo pido.`, {
+      replyTo: draft.mensajeOrigen ?? null,
+      buttons: [{ id: CONFIRM_BUTTON_ID, title: several ? `Confirmar los ${quoted.length}` : "Confirmar servicio" }],
+    });
+    told.push(conversation.id);
+  }
+  return told;
+}
+
+/**
  * Lo corre el tick cada minuto: a los pedidos que no se recibieron por falta
  * de motos (`rechazoDemanda`), del más viejo al más nuevo, se les calcula otra
  * vez el tiempo. Al primero que ya alcanza una moto se le ofrece con el
@@ -924,7 +980,11 @@ async function respond(ctx: Context) {
   const { message } = ctx;
   const rawKnown = normalizeDraft(ctx.conversation.draft);
   // Un borrador viejo, o un resumen que nadie confirmó y ahora llega otra foto de pedido, no se junta con lo nuevo.
-  const abandoned = !isStaleDraft(rawKnown, message.timestamp) && message.kind === "text" && !!message.images?.length && isAbandonedSummary(rawKnown, message.timestamp);
+  const abandoned =
+    !isStaleDraft(rawKnown, message.timestamp) &&
+    message.kind === "text" &&
+    (!!message.images?.length || looksLikeNewOrderText(message.text, rawKnown)) &&
+    isAbandonedSummary(rawKnown, message.timestamp);
   const stale = isStaleDraft(rawKnown, message.timestamp) || abandoned;
   const conversation = stale ? { ...ctx.conversation, draft: null, failedAttempts: 0 } : ctx.conversation;
   if (stale) ctx = { ...ctx, conversation };
@@ -941,7 +1001,7 @@ async function respond(ctx: Context) {
     await say(
       conversation.id,
       message.phone,
-      `El pedido${left ? ` a ${deliveryLabel(left)}` : " anterior"} quedó sin confirmar y lo dejé aparte. Si todavía va, mándamelo de nuevo. Ahora sigo con esta foto 👇`,
+      `El pedido${left ? ` a ${deliveryLabel(left)}` : " anterior"} no se confirmó, así que no lo pedí. Si todavía va, mándamelo de nuevo. Sigo con este 👇`,
     );
   }
   if (restaurant) known.origenRestaurante = restaurant.name;
@@ -1049,6 +1109,11 @@ async function respond(ctx: Context) {
   if (onlyText && asksCourierMessage(text) && !(saysReadyNow(text) && !known.entregas.some((d) => d.direccionEntrega) && (await openTrips(conversation.id)).length)) {
     await updateConversation(conversation.id, { botPaused: true, escalationReason: courierMessageReason(text), draft, failedAttempts: 0 });
     await say(conversation.id, message.phone, COURIER_MESSAGE_TEXT);
+    return;
+  }
+  // «Ya te confirmo», «dame un momento» con un pedido a medias: se acusa recibo y se espera; no escala ni insiste.
+  if (onlyText && known.entregas.length > 0 && saysWaitAMoment(text)) {
+    await say(conversation.id, message.phone, WAIT_A_MOMENT_TEXT);
     return;
   }
   // Pide ayuda o un asesor: a la central, con lo que armaba guardado. Nunca
@@ -1452,7 +1517,7 @@ async function respond(ctx: Context) {
       return;
     }
     if (extraction.query === "estado" || complaint) {
-      await answerStatus(conversation, message.phone, quoted, { complaint });
+      await answerStatus(conversation, message.phone, quoted, { complaint, text });
       return;
     }
     const asksAddress =
