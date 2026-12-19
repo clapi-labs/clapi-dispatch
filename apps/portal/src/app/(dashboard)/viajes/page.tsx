@@ -1,10 +1,10 @@
 "use client";
 
 import { isTripOpen } from "@dispatch/shared/domain/phase";
-import { Inbox, Map as MapIcon } from "lucide-react";
+import { Inbox, Map as MapIcon, Search } from "lucide-react";
 import { AnimatePresence, LayoutGroup } from "motion/react";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { DemandBar } from "@/components/DemandBar";
 import { TripCard } from "@/components/TripCard";
@@ -39,6 +39,26 @@ function bucket(trips: Trip[], key: ColumnKey) {
 function columnOf(trip: Trip): ColumnKey {
   if (trip.status === "pending") return "pending";
   return isTripOpen(trip) ? "route" : "done";
+}
+
+/** «j39», «J-49», «j 50», «J - 59»: letras y número, sin importar espacios, guion ni mayúsculas. */
+function parseCode(text: string) {
+  const m = text.trim().match(/^([a-zA-ZñÑ]*)[\s\-_.]*(\d{1,5})$/);
+  return m ? { letters: m[1].toUpperCase(), number: Number(m[2]) } : null;
+}
+
+/** El viaje que se busca por código; si hay varios (sin letra, o repetido en otro día) el más reciente. */
+function findByCode(trips: Trip[], text: string) {
+  const want = parseCode(text);
+  if (!want) return null;
+  return (
+    trips
+      .filter((t) => {
+        const have = parseCode(t.code);
+        return have && have.number === want.number && (want.letters === "" || have.letters === want.letters);
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+  );
 }
 
 /** El viaje que pide la dirección (#pedido=123): así abre el portal una alerta del celular. */
@@ -108,6 +128,19 @@ export default function ViajesPage() {
     return () => timers.forEach(clearTimeout);
   }, [focused]);
 
+  // Buscador por código: lleva al viaje (columna y tarjeta marcada) sin tocar los demás, y se limpia.
+  const [query, setQuery] = useState("");
+  const [missing, setMissing] = useState(false);
+  const search = (e: FormEvent) => {
+    e.preventDefault();
+    if (!query.trim()) return;
+    const trip = findByCode(trips, query);
+    setMissing(!trip);
+    if (!trip) return;
+    setQuery("");
+    setWanted(trip.id);
+  };
+
   const groups = Object.fromEntries(COLUMNS.map((c) => [c.key, bucket(trips, c.key)])) as Record<ColumnKey, Trip[]>;
 
   return (
@@ -143,6 +176,33 @@ export default function ViajesPage() {
       {/* Con el mapa abierto, el tablero se oculta sin desmontarse: vuelve en la
           misma columna y el carrusel sigue escuchando el dedo. */}
       <div className={mapOpen ? "hidden" : "contents"}>
+        <form onSubmit={search} role="search" className="flex flex-col gap-1">
+          <div className="card flex h-11 items-center gap-2 px-3 focus-within:ring-2 focus-within:ring-clapi/40">
+            <Search size={17} className="shrink-0 text-ink-3" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setMissing(false);
+              }}
+              // 16 px: en iPhone menos que eso hace zoom al tocar el campo.
+              className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-ink-3"
+              placeholder="Buscar viaje por código (J-49)"
+              aria-label="Buscar viaje por código"
+              enterKeyHint="search"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="ease-ui h-8 shrink-0 rounded-lg bg-clapi px-3 text-sm font-semibold text-white active:scale-95">
+              Ir
+            </button>
+          </div>
+          {missing && <p className="px-1 text-xs text-warn">No hay un viaje con ese código hoy.</p>}
+        </form>
+
         {/* Celular: control segmentado. Escritorio: no hace falta, se ven las tres.
             Cada pestaña toma el ancho de su texto, no un tercio fijo. En celulares angostos
             se va el punto y baja la letra: así caben las tres sin partirse ni salirse. */}
