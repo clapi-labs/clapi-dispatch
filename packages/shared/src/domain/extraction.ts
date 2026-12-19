@@ -244,6 +244,21 @@ export function isStaleDraft(draft: OrderDraft, now: Date): boolean {
   return now.getTime() - Math.max(...stamps) > DRAFT_TTL_MS;
 }
 
+/** Un resumen ya mostrado que lleva tanto sin confirmarse se da por abandonado cuando llega otro pedido. */
+export const SUMMARY_ABANDONED_MS = 10 * 60_000;
+
+/**
+ * El resumen del pedido se mostró y nadie lo confirmó en `SUMMARY_ABANDONED_MS`.
+ * Si ahora llega otro pedido completo (una foto), no se junta con el anterior
+ * como «*1.* … *2.* …»: Corner, 18/12, dejó D-10 sin confirmar a las 21:43 y a las
+ * 22:23 la foto de D-11 se mezcló con él; los dos se perdieron.
+ */
+export function isAbandonedSummary(draft: OrderDraft, now: Date): boolean {
+  if (draft.etapa !== "cotizado" || !draft.resumenMostrado || draft.consultaAsesor || draft.preguntaIdentidad) return false;
+  const stamp = draft.actualizadoEn ? Date.parse(draft.actualizadoEn) : NaN;
+  return Number.isFinite(stamp) && now.getTime() - stamp > SUMMARY_ABANDONED_MS;
+}
+
 const GREETING_ONLY_RE = /^\s*(?:hola|buen(?:os|as)(?:\s+(?:d[ií]as|tardes|noches))?|saludos)\b[\s.!?,]*$/iu;
 
 /**
@@ -486,7 +501,76 @@ const DOOR_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])(${DOOR_WORD})(?!\p{L})\.
 /** Los que cuentan como conjunto o edificio: con ellos, la dirección es de varias familias. */
 const MULTI_UNIT_DOOR = /^(torre|bloque|bl|interior|int|apartamento|apto|apt|ap)$/iu;
 
+/**
+ * Lo que el modelo leyó como dirección de entrega y no lo es: solo la puerta
+ * («Portería», «Recepción», «Casa») o una recogida en el local («Recoger en el
+ * punto», «para llevar»). Buscarlo en el mapa daba un lugar cualquiera
+ * (Panadería la Fortaleza, 17/12: «Es para portería» → «Portería»; Delicias de
+ * Isa: la foto «Recoger en el Punto»). `door` es la puerta, si era eso.
+ */
+export function notADeliveryAddress(address: string | null | undefined): { not: boolean; door: string | null } {
+  const t = (address ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return { not: false, door: null };
+  const door = /^(?:es\s+)?(?:para\s+)?(?:la\s+)?(porteria|recepcion|casa|local|entrada)$/.exec(t);
+  if (door) return { not: true, door: door[1] === "porteria" ? "Portería" : door[1] === "recepcion" ? "Recepción" : door[1] === "casa" ? "Casa" : door[1] === "local" ? "Local" : "Entrada" };
+  if (/^(?:es\s+)?(?:para\s+)?(?:recoger|recogen|recoge|retiran|retira|retiro)\s+en\s+(?:el\s+|la\s+)?(?:punto|tienda|local|restaurante|sitio)(?:\s+\w+)?$|^para\s+llevar$/.test(t)) return { not: true, door: null };
+  return { not: false, door: null };
+}
+
+/** Palabras que el modelo toma por un nombre y no lo son: «Esta en 10 minutos» → «Esta»
+ *  (Bambú Burguer, 18/12), «Ayuda» (Corner). Si el nombre es solo de estas, no hay nombre. */
+const NOT_A_NAME = new Set([
+  "esta", "listo", "lista", "ya", "ayuda", "ayudame", "ayudenme", "hola", "ok", "okey", "gracias", "buenas", "porfa", "favor", "urgente",
+  "efectivo", "transferencia", "nequi", "daviplata", "datafono", "pago", "pagado", "pagada", "cliente", "pedido", "domicilio", "domi",
+]);
+
+/** El nombre del cliente, o `null` si lo que se leyó es una palabra suelta que no es un nombre. */
+export function cleanCustomerName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  const words = trimmed
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .split(/[^a-z0-9ñ]+/)
+    .filter(Boolean);
+  return words.length && words.every((w) => NOT_A_NAME.has(w)) ? null : trimmed;
+}
+
 const squashText = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Lo que va antes de un número que es de la calle y no un apartamento: «Cra 85 torre 2» es la carrera 85. */
+const ROAD_BEFORE_NUMBER = /(?:\b(?:calle|cll?|carrera|cra|cr|kra?|kr|avenida|av|diagonal|dg|diag|transversal|tv|trans|transv|autopista|via|vía|km)\.?|#|n[°º]\.?|no\.?|#\s*\d{1,3}[a-z]?\s*[-–])\s*$/iu;
+
+/**
+ * La puerta dicha en otro orden se escribe en el de siempre antes de separarla:
+ * «304 torre A», «torre c ,202» y «Apto B 504» quedan «Torre A Apto 304»,
+ * «Torre C Apto 202» y «Torre B Apto 504». Sin esto el apartamento se quedaba
+ * pegado a la dirección y la puerta quedaba solo como «Torre A» (17/12: cuatro
+ * pedidos perdieron el apartamento).
+ */
+function normalizeDoorOrder(text: string): string {
+  const tower = String.raw`(?:torre|bloque|bl|interior|int)`;
+  return (
+    text
+      // «304 torre A», «202, torre c», «106 torre 1»: el apto antes de la torre.
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}#\-])(\d{2,4})\s*[,.\-–]?\s*(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N}{1,2})(?![\p{L}\p{N}])`, "giu"), (whole, apto: string, word: string, id: string, offset: number) =>
+        ROAD_BEFORE_NUMBER.test(text.slice(0, offset)) ? whole : `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()} ${id.toUpperCase()} Apto ${apto}`,
+      )
+      // «torre c ,202», «Torre A 304»: la torre y el número suelto del apartamento.
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}])(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N})\s*[,.\-–]?\s*(\d{3,4})(?![\p{L}\p{N}\-#])`, "giu"), (_w, word: string, id: string, apto: string) =>
+        `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()} ${id.toUpperCase()} Apto ${apto}`,
+      )
+      // «Apto B 504»: la letra es la torre, como en «D 503».
+      .replace(/(?<![\p{L}\p{N}])(?:apartamento|apto|apt|ap)\s*\.?\s*([a-hA-H])\s*[,.\-–]?\s*(\d{3,4})(?![\p{L}\p{N}\-#])/giu, (_w, letter: string, apto: string) => `Torre ${letter.toUpperCase()} Apto ${apto}`)
+  );
+}
 
 const TRIM_EDGES = /^[\s,;.\-–]+|[\s,;.\-–]+$/g;
 
@@ -502,14 +586,17 @@ const TRIM_EDGES = /^[\s,;.\-–]+|[\s,;.\-–]+$/g;
  * entrega se deja como llegó. Si no queda dirección, no separa nada.
  */
 export function splitDoor(address: string | null | undefined, { all = false } = {}): { direccion: string; detalle: string | null; multiUnit: boolean } {
-  const text = (address ?? "").replace(/\s+/g, " ").trim();
-  const none = { direccion: text, detalle: null, multiUnit: false };
-  if (!text) return none;
+  const original = (address ?? "").replace(/\s+/g, " ").trim();
+  const none = { direccion: original, detalle: null, multiUnit: false };
+  if (!original) return none;
+  const text = normalizeDoorOrder(original);
 
   const found = [...text.matchAll(DOOR_RE)].filter((m) => {
     const id = m[2] ?? "";
-    // Una sola letra solo si va en mayúscula («Torre A»): «casa a la esquina» no es una puerta.
-    return !(id.length === 1 && /\p{L}/u.test(id) && id !== id.toUpperCase());
+    if (!(id.length === 1 && /\p{L}/u.test(id) && id !== id.toUpperCase())) return true;
+    // Una sola letra en minúscula solo con una palabra de torre y sin una palabra detrás
+    // («torre c», «torre c, 202»): «casa a la esquina» o «torre a la entrada» no son una puerta.
+    return MULTI_UNIT_DOOR.test(m[1]) && /^\s*(?:[,.;]|$|\d)/.test(text.slice(m.index! + m[0].length));
   });
   if (!found.length) return none;
 

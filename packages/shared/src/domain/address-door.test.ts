@@ -22,7 +22,7 @@ import {
  * casos reales de Cali, como los escriben los restaurantes por WhatsApp.
  */
 
-type Row = [input: string, direccion: string, detalle: string];
+type Row = [input: string, direccion: string, detalle: string | null];
 
 describe("splitDoor: la puerta sale de la dirección y se queda completa", () => {
   const rows: Row[] = [
@@ -57,6 +57,15 @@ describe("splitDoor: la puerta sale de la dirección y se queda completa", () =>
     ["Cl 3 # 4-5 Apto N° 502", "Cl 3 # 4-5", "Apto N° 502"],
     ["Cl 3 # 4-5 apartamento 12B", "Cl 3 # 4-5", "Apartamento 12B"],
     ["Cl 3 # 4-5 bl 2 ap 301", "Cl 3 # 4-5", "Bl 2 ap 301"],
+    // 17/12: el apartamento dicho en otro orden se perdía (cuatro pedidos).
+    ["Calle 53B #83e-53, Cali - 304 torre A", "Calle 53B #83e-53, Cali", "Torre A Apto 304"],
+    ["edificio papiros torre c ,202", "edificio papiros", "Torre C Apto 202"],
+    ["Jacaranda cachipay 204 torre g", "Jacaranda cachipay", "Torre G Apto 204"],
+    ["Carrera 85 # 26-39, Unidad residencial Ciudadela Comfandi 1 Apto B 504", "Carrera 85 # 26-39, Unidad residencial Ciudadela Comfandi 1", "Torre B Apto 504"],
+    // Un número de la calle no es un apartamento.
+    ["Cra 85 torre 2 apto 301", "Cra 85", "Torre 2 apto 301"],
+    ["cra 95a # 42 - 141 torre 1", "cra 95a # 42 - 141", "Torre 1"],
+    ["Calle 10 # 5-20 torre a la entrada", "Calle 10 # 5-20 torre a la entrada", null],
   ];
 
   for (const [input, direccion, detalle] of rows) {

@@ -367,7 +367,7 @@ describe("medición de costos por servicio (#154)", { skip: integrationSkip }, (
   it("un cambio sin decir de qué pedido se carga al que se elige después", async () => {
     const [first] = await placeOrder(delivery());
     const [second] = await placeOrder(delivery({ direccionEntrega: "Calle 20 # 8-30", nombreCliente: "Cliente Dos" }));
-    await says("ya está listo", { entregas: [{ listoEnMinutos: 0 }] });
+    await says("el cliente paga en efectivo", { entregas: [{ metodoPago: "efectivo" }] });
     await presses(`pedido:${second.id}`);
     const list = await services();
     assert.equal(list.find((s) => s.tripId === first.id)!.service.openaiCalls, 1);
