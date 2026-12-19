@@ -127,7 +127,9 @@ export function offlineProblems(c: AddressCase): string[] {
   // puerta que sale del texto es la esperada. (Las indicaciones, como «frente al parque», las separa el modelo.)
   if (splitDoor(address, { all: true }).detalle) problems.push(`la dirección que va al mapa todavía trae la puerta: «${address}»`);
   const found = splitDoor(c.texto).detalle;
-  if (found && squash(found) !== squash(c.detalle ?? "")) problems.push(`del texto se separa la puerta «${found}» y el caso espera «${c.detalle ?? ""}»`);
+  // La misma puerta dicha en otro orden es la misma («apto 1203 torre 3» y «Torre 3 Apto 1203»).
+  const words = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(" ");
+  if (found && words(found) !== words(c.detalle ?? "")) problems.push(`del texto se separa la puerta «${found}» y el caso espera «${c.detalle ?? ""}»`);
   return problems;
 }
 

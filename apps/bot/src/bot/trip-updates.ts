@@ -3,6 +3,7 @@ import { CANT_DO_MESSAGE, correctedFields, fullAddress, type DeliveryDraft, type
 import { newOrderKey, recordSignal, settleOrderKey, tagTurn } from "@dispatch/shared/db";
 
 import { say } from "@/bot/messaging";
+import { saysReadyNow } from "@/bot/ready-now";
 import { notifyCustomerComing, notifyTripUpdated } from "@/bot/notify";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { getTrip, openTrips, openTripsWithPhase, tripPickedUp, updateTrip, type Trip } from "@/db/queries/trips";
@@ -235,4 +236,23 @@ async function applyCustomerComing(ctx: Context, trip: Trip) {
     return;
   }
   await say(ctx.conversation.id, ctx.phone, `Listo ✅ Le aviso a ${courier} que el cliente ya sale.`, opts);
+}
+
+/**
+ * «Ya está listo», «K-16 LISTO PARA RECOGER», «Pasar ya»: la comida de un pedido
+ * que ya se creó está lista. Se atiende sin el modelo: antes lo leía mal y
+ * recibía la lista de pedidos (Súper Deli, 17/12) o «Te transferiré con un
+ * asesor» (Los Weros y Delicias de Isa, 18/12). El citado o nombrado; si no, el
+ * único abierto; con varios, se pregunta. Devuelve `false` si no hay pedidos
+ * abiertos (el mensaje sigue su camino normal).
+ */
+export async function routeReadyNow(ctx: Context, text: string, quoted: Trip | null, draft: OrderDraft, at: Date): Promise<boolean> {
+  if (!saysReadyNow(text)) return false;
+  const update: TripUpdate = { desde: at.toISOString(), listoEnMinutos: 0 };
+  if (quoted) {
+    if (quoted.kind !== "delivery") return false;
+    await applyTripUpdate(ctx, quoted, update);
+    return true;
+  }
+  return routeTripUpdate(ctx, update, draft);
 }

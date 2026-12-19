@@ -1,6 +1,7 @@
 import {
   ambiguousAddress,
   buildExtractionPrompt,
+  cleanCustomerName,
   deliveryLabel,
   DOUBTFUL_FIELDS,
   fixPaymentMethod,
@@ -10,6 +11,7 @@ import {
   MAX_CLOCK_MIN,
   mentionsAnotherDay,
   mentionsCancelNotAsOrder,
+  notADeliveryAddress,
   mergeDebtClaim,
   minutesUntilClock,
   parseDebtClaim,
@@ -126,13 +128,18 @@ export function parseDelivery(raw: Record<string, unknown>, now = new Date()): I
     : [];
   if (phone.doubtful) doubts.push("telefonoCliente");
   // La torre y el apartamento pasan completos a la puerta, aunque el modelo los deje en la dirección.
-  const door = separateDoor({ direccionEntrega: text(raw.direccionEntrega), detalleDireccion: text(raw.detalleDireccion), esConjunto: typeof raw.esConjunto === "boolean" ? raw.esConjunto : null });
+  const notAddress = notADeliveryAddress(text(raw.direccionEntrega));
+  const door = separateDoor({
+    direccionEntrega: notAddress.not ? null : text(raw.direccionEntrega),
+    detalleDireccion: text(raw.detalleDireccion) ?? notAddress.door,
+    esConjunto: typeof raw.esConjunto === "boolean" ? raw.esConjunto : null,
+  });
   // Sin tipo de vía («la 42 con 83») el mapa puede ubicarla en otro lado: se confirma.
   if (ambiguousAddress(door.direccionEntrega)) doubts.push("direccionEntrega");
   return {
     direccionEntrega: door.direccionEntrega,
     telefonoCliente: phone.phone,
-    nombreCliente: text(raw.nombreCliente),
+    nombreCliente: cleanCustomerName(text(raw.nombreCliente)),
     valorACobrar: valor && valor > 0 ? valor : null,
     metodoPago: raw.metodoPago === "efectivo" || raw.metodoPago === "transferencia" || raw.metodoPago === "datafono" ? raw.metodoPago : null,
     listoEnMinutos: listo !== null && listo >= 0 && listo <= listoMax ? listo : null,

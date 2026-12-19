@@ -40,6 +40,7 @@ import {
   isOpen,
   saysNotAUnit,
   zoneClosedText,
+  isAbandonedSummary,
   isStaleDraft,
   looksLikeDropDraft,
   mergeTripFields,
@@ -115,10 +116,10 @@ import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
-import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
+import { COURIER_MESSAGE_TEXT, COURIER_PHONE_TEXT, HELP_REQUEST_TEXT, asksCourierMessage, asksCourierPhone, asksForHelp, courierMessageReason, courierPhoneReason, helpRequestReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
 import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
-import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
+import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeReadyNow, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { claimDraft, updateConversation, type Conversation } from "@/db/queries/conversation";
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, tripPickedUp, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
@@ -922,7 +923,9 @@ async function greetAndRespond(ctx: Context) {
 async function respond(ctx: Context) {
   const { message } = ctx;
   const rawKnown = normalizeDraft(ctx.conversation.draft);
-  const stale = isStaleDraft(rawKnown, message.timestamp);
+  // Un borrador viejo, o un resumen que nadie confirmó y ahora llega otra foto de pedido, no se junta con lo nuevo.
+  const abandoned = !isStaleDraft(rawKnown, message.timestamp) && message.kind === "text" && !!message.images?.length && isAbandonedSummary(rawKnown, message.timestamp);
+  const stale = isStaleDraft(rawKnown, message.timestamp) || abandoned;
   const conversation = stale ? { ...ctx.conversation, draft: null, failedAttempts: 0 } : ctx.conversation;
   if (stale) ctx = { ...ctx, conversation };
   let { restaurant } = ctx;
@@ -933,6 +936,14 @@ async function respond(ctx: Context) {
   const open = isOpen(now, hoursFor(restaurant, hours));
 
   const known = stale ? emptyDraft() : rawKnown;
+  if (abandoned) {
+    const left = rawKnown.entregas.find((d) => d.direccionEntrega);
+    await say(
+      conversation.id,
+      message.phone,
+      `El pedido${left ? ` a ${deliveryLabel(left)}` : " anterior"} quedó sin confirmar y lo dejé aparte. Si todavía va, mándamelo de nuevo. Ahora sigo con esta foto 👇`,
+    );
+  }
   if (restaurant) known.origenRestaurante = restaurant.name;
   let draft: OrderDraft = structuredClone(known);
   // Desde su primer mensaje, lo que cueste este pedido va con esta clave.
@@ -1033,6 +1044,20 @@ async function respond(ctx: Context) {
     await say(conversation.id, message.phone, COURIER_PHONE_TEXT);
     return;
   }
+  // Un recado para el domiciliario («avísale que arrime», «que venga a pagar»): el bot no puede
+  // llevarlo. A la central, aunque el pedido ya esté entregado.
+  if (onlyText && asksCourierMessage(text) && !(saysReadyNow(text) && !known.entregas.some((d) => d.direccionEntrega) && (await openTrips(conversation.id)).length)) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: courierMessageReason(text), draft, failedAttempts: 0 });
+    await say(conversation.id, message.phone, COURIER_MESSAGE_TEXT);
+    return;
+  }
+  // Pide ayuda o un asesor: a la central, con lo que armaba guardado. Nunca
+  // llega al modelo, que lo tomaba por el nombre del cliente (Corner, 18/12).
+  if (onlyText && asksForHelp(text)) {
+    await updateConversation(conversation.id, { botPaused: true, escalationReason: helpRequestReason(text), draft, failedAttempts: 0 });
+    await say(conversation.id, message.phone, HELP_REQUEST_TEXT);
+    return;
+  }
   if (onlyText && isBareGreeting(text)) {
     // Fuera de horario, salvo con pedidos en la calle: a esos se les sigue atendiendo.
     if (!open && !(await openTrips(conversation.id)).length) {
@@ -1067,6 +1092,13 @@ async function respond(ctx: Context) {
   if (onlyText && customerComing(text)) {
     const quoted = (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ?? (await tripFromCodeInText(conversation.id, text));
     if (await routeCustomerComing({ conversation, phone: message.phone }, text, quoted, known, now)) return;
+  }
+
+  // «Ya está listo», «K-16 listo para recoger» con el pedido ya creado y nada a
+  // medio armar: es la comida lista de ese pedido, no una consulta ni un pedido nuevo.
+  if (onlyText && !known.entregas.some((d) => d.direccionEntrega) && saysReadyNow(text)) {
+    const quoted = (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ?? (await tripFromCodeInText(conversation.id, text));
+    if (await routeReadyNow({ conversation, phone: message.phone }, text, quoted, known, message.timestamp)) return;
   }
 
   // «¿Quién eres?», «¿eres un bot?»: se presenta, solo si lo preguntan. Si el
