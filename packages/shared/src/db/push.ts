@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
@@ -41,6 +41,7 @@ import {
   assignments,
   conversations,
   couriers,
+  engineEvaluations,
   messages,
   portalSessions,
   pushAlertState,
@@ -288,9 +289,11 @@ const unassigned: AlertSource<{ id: number; code: string; restaurant: string; de
     const [config, rows] = await Promise.all([
       getBotConfig(),
       db
-        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt })
+        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt, dispatchAt: engineEvaluations.dispatchAt })
         .from(trips)
         .leftJoin(assignments, eq(assignments.tripId, trips.id))
+        // El plan del engine: moto elegida que espera a que deba salir. Con plan, la alerta cuenta desde su hora.
+        .leftJoin(engineEvaluations, and(eq(engineEvaluations.tripId, trips.id), eq(engineEvaluations.status, "waiting"), isNotNull(engineEvaluations.courierId)))
         // Un encargo lo asigna siempre la central: no es un pedido olvidado.
         .where(and(eq(trips.status, "pending"), eq(trips.kind, "delivery"), isNull(assignments.tripId))),
     ]);
