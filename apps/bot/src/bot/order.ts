@@ -64,7 +64,9 @@ import {
   cancelTrip,
   db,
   detachTurn,
+  findRestaurantByPhone,
   getBotConfig,
+  getBusinessState,
   getServiceHours,
   hoursFor,
   linkRestaurantPhone,
@@ -83,7 +85,7 @@ import {
   type ServiceZone,
 } from "@dispatch/shared/db";
 
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import { closedZoneAt, coverageAt, coverageQueryReason, nearEdgeText, noServiceText, unitZoneAt } from "@/bot/coverage";
 import {
@@ -108,7 +110,7 @@ import { recognizeRestaurant } from "@/bot/restaurant-identity";
 import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { COURIER_PHONE_TEXT, asksCourierPhone, courierPhoneReason, looksLikeAutoReply } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
-import { PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, fullText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
+import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, type Trip } from "@/db/queries/trips";
@@ -575,13 +577,89 @@ async function pickupTiming(restaurant: Restaurant | null, pickup: { lat: number
 }
 
 /** Ninguna moto llega en 40 min (#160): el pedido no se recibe. El borrador
- *  se queda, sin resumen: cuando vuelva a escribir se cotiza otra vez. */
+ *  se queda, sin resumen y marcado: el tick se lo ofrece apenas alcance una
+ *  moto (`offerFreedCapacity`), o lo cotiza otra vez si vuelve a escribir. */
 async function rejectForDemand(ctx: Context, draft: OrderDraft, restaurant: Restaurant | null, arrivalMin: number, retryMin: number) {
   draft.resumenMostrado = null;
   draft.tiempoMostrado = null;
+  draft.rechazoDemanda = ctx.message.timestamp.toISOString();
   await save(ctx, draft);
   await recordDemandRejection({ conversationId: ctx.conversation.id, restaurantId: restaurant?.id ?? null, arrivalMin, retryMin });
-  await say(ctx.conversation.id, ctx.message.phone, fullText(retryMin), { replyTo: originQuote(ctx, draft) });
+  await say(ctx.conversation.id, ctx.message.phone, FULL_TEXT, { replyTo: originQuote(ctx, draft) });
+}
+
+/** Cuánto se le sigue buscando moto a un pedido que no se recibió por demanda. */
+export const FREED_OFFER_WINDOW_MS = 30 * 60_000;
+
+/**
+ * Lo corre el tick cada minuto: a los pedidos que no se recibieron por falta
+ * de motos (`rechazoDemanda`), del más viejo al más nuevo, se les calcula otra
+ * vez el tiempo. Al primero que ya alcanza una moto se le ofrece con el
+ * resumen y el botón de confirmar; uno por vuelta, para no ofrecerle la misma
+ * moto a varios (al confirmar se calcula otra vez, igual que siempre). Pasada
+ * la ventana sin moto, se le dice una vez que siga escribiendo si lo necesita.
+ * Cada aviso se reclama con un UPDATE condicional. Devuelve los chats a los
+ * que se les escribió.
+ */
+export async function offerFreedCapacity(now = new Date()): Promise<number[]> {
+  if ((await getBusinessState()).paused) return [];
+  const rows = await db
+    .select()
+    .from(schema.conversations)
+    .where(and(eq(schema.conversations.botPaused, false), isNotNull(sql`${schema.conversations.draft}->>'rechazoDemanda'`)));
+  const waiting = rows
+    .map((c) => ({ conversation: c, draft: c.draft as OrderDraft, at: Date.parse((c.draft as OrderDraft).rechazoDemanda ?? "") }))
+    .filter((r) => Number.isFinite(r.at) && !r.draft.resumenMostrado)
+    .sort((a, b) => a.at - b.at);
+
+  /** Deja el borrador como `next` solo si nadie lo tocó desde que se leyó. */
+  const claim = async (id: number, from: OrderDraft, next: OrderDraft) => {
+    const [row] = await db
+      .update(schema.conversations)
+      .set({ draft: next })
+      .where(and(eq(schema.conversations.id, id), eq(schema.conversations.botPaused, false), sql`${schema.conversations.draft}->>'rechazoDemanda' = ${from.rechazoDemanda}`))
+      .returning({ id: schema.conversations.id });
+    return !!row;
+  };
+
+  const told: number[] = [];
+  let offered = false;
+  for (const { conversation, draft, at } of waiting) {
+    const quoted = draft.entregas.filter((d) => d.cotizacion);
+    if (now.getTime() - at > FREED_OFFER_WINDOW_MS || !quoted.length) {
+      if (!(await claim(conversation.id, draft, { ...draft, rechazoDemanda: null }))) continue;
+      if (quoted.length) {
+        await say(conversation.id, conversation.phone, freedExpiredText(deliveryLabel(quoted[0])), { replyTo: draft.mensajeOrigen ?? null });
+        told.push(conversation.id);
+      }
+      continue;
+    }
+    if (offered) continue;
+    const restaurant = await findRestaurantByPhone(conversation.phone);
+    const pickup = restaurant?.knownPickupLocation ?? draft.ubicacionRecogida ?? null;
+    if (!pickup) continue;
+    const config = await getBotConfig();
+    const timing = await pickupTiming(restaurant, pickup, quoted, now);
+    if (!timing || timing.promise.kind === "full") continue;
+    const shownAt = new Date(now.getTime() + timing.promise.minutes * 60_000);
+    const pickupLine = promiseText(timing.promise, { at: shownAt, readyInMin: timing.readyInMin });
+    const reply = quoteMessage(draft, { config, restaurant, intro: FREED_OFFER_INTRO, pickupLine });
+    if (!reply.summary) continue;
+    const next: OrderDraft = {
+      ...draft,
+      rechazoDemanda: null,
+      etapa: "cotizado",
+      resumenMostrado: reply.summary,
+      tiempoMostrado: timing.promise,
+      horaMostrada: shownAt.toISOString(),
+      actualizadoEn: now.toISOString(),
+    };
+    if (!(await claim(conversation.id, draft, next))) continue;
+    offered = true;
+    await say(conversation.id, conversation.phone, reply.text, { replyTo: draft.mensajeOrigen ?? null, buttons: reply.buttons });
+    told.push(conversation.id);
+  }
+  return told;
 }
 
 export function quoteMessage(
@@ -1806,6 +1884,8 @@ async function respond(ctx: Context) {
     }
     const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: priceChanged, again: !priceChanged && !progressed, intro: placeNote ?? undefined };
     let reply = quoteMessage(draft, quoteOpts);
+    // Escribió otra vez: se cotiza ahora; si sigue sin motos, `rejectForDemand` lo marca de nuevo.
+    draft.rechazoDemanda = null;
     draft.etapa = "cotizado";
     draft.resumenMostrado = reply.summary ?? null;
     draft.tiempoMostrado = null;
