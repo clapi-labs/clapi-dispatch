@@ -1,37 +1,41 @@
 "use client";
 
 import { BellRing } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 import { useCourierApp } from "./CourierProvider";
 
+/** Cuánto se queda la franja a la vista. */
+const SHOW_MS = 4500;
+
 /**
- * Pantalla completa de pedido nuevo: se queda, con el timbre sonando, hasta que
- * el domiciliario la toca. Es lo más parecido a la llamada de un viaje nuevo
- * que puede hacer una página web con la app a la vista.
+ * La franja de arriba que dice que llegó un pedido: se quita sola y no tapa la
+ * pantalla. El pedido ya está en su ruta; tocarla solo la cierra.
  */
 export function IncomingOrder() {
   const { incoming, dismissIncoming } = useCourierApp();
-  const router = useRouter();
+  useEffect(() => {
+    if (!incoming) return;
+    const id = setTimeout(dismissIncoming, SHOW_MS);
+    return () => clearTimeout(id);
+  }, [incoming, dismissIncoming]);
   if (!incoming) return null;
   return (
-    <button
-      type="button"
-      onClick={() => {
-        dismissIncoming();
-        router.push("/m");
-      }}
-      aria-label="Ver el pedido nuevo"
-      className="fixed inset-0 z-50 flex animate-pulse flex-col items-center justify-center gap-6 bg-clapi px-8 text-center text-white"
-    >
-      <BellRing size={72} aria-hidden />
-      <div className="flex flex-col gap-2">
-        <p className="text-sm font-bold uppercase tracking-widest opacity-90">{incoming.errand ? "Nuevo encargo" : "Nuevo pedido"}</p>
-        <p className="text-6xl font-black tabular-nums">{incoming.code}</p>
-        <p className="text-2xl font-bold">{incoming.restaurant}</p>
-        {incoming.count > 1 && <p className="text-sm font-semibold opacity-90">y {incoming.count - 1} más</p>}
-      </div>
-      <span className="mt-4 rounded-2xl bg-white px-10 py-4 text-xl font-black text-clapi">Ver pedido</span>
-    </button>
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4" role="status" aria-live="assertive">
+      <button
+        type="button"
+        onClick={dismissIncoming}
+        className="pointer-events-auto animate-toast-in flex w-full max-w-sm items-center gap-3 rounded-2xl bg-clapi px-4 py-3 text-left text-white shadow-xl ring-1 ring-white/20"
+      >
+        <BellRing size={22} className="shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11px] font-bold uppercase tracking-wider opacity-85">{incoming.errand ? "Nuevo encargo" : "Nuevo pedido"}</span>
+          <span className="block truncate text-lg font-black tabular-nums">
+            {incoming.code}
+            {incoming.count > 1 && <span className="ml-2 text-xs font-bold opacity-85">y {incoming.count - 1} más</span>}
+          </span>
+        </span>
+      </button>
+    </div>
   );
 }

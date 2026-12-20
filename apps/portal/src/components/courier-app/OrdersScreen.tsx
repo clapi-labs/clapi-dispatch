@@ -7,6 +7,7 @@ import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";
 import { AlertTriangle, Banknote, Bike, CheckCircle2, Clock, CreditCard, MapPin, Moon, Store, Undo2, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { playStepDone } from "@/lib/sound";
 import { useNow } from "@/lib/use-now";
 
 import { CourierHeader } from "./CourierHeader";
@@ -23,7 +24,7 @@ import { Card, ConfirmSheet } from "./ui";
  */
 export function OrdersScreen() {
   const { home, offline } = useCourierApp();
-  const [toast, setToast] = useState<{ text: string; id: number } | null>(null);
+  const [toast, setToast] = useState<{ text: string; id: number; big: boolean } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -44,9 +45,11 @@ export function OrdersScreen() {
     );
   }
 
-  const done = (text: string) => {
+  // Entregar es lo grande: vibra y suena más, y el aviso sale verde. Lo demás, apenas un toque.
+  const done = (text: string, big = false) => {
     setSelectedKey(null);
-    setToast({ text, id: Date.now() });
+    setToast({ text, id: Date.now(), big });
+    playStepDone(big ? "big" : "soft");
   };
 
   const turn = home.trips.find((t) => t.current) ?? null;
@@ -90,7 +93,7 @@ export function OrdersScreen() {
         <Idle waiting={hasRoute} />
       )}
 
-      {toast && <Toast key={toast.id} text={toast.text} />}
+      {toast && <Toast key={toast.id} text={toast.text} big={toast.big} />}
     </div>
   );
 }
@@ -133,7 +136,7 @@ function RouteStrip({ steps, trips, debts, activeKey, onSelect }: { steps: AppSt
  * «Cancelar pedido». Pasa mucho que miran el otro pedido y dicen «a ese no puedo»: pueden soltarlo
  * sin esperar a que les toque. El paso de ahora no cambia.
  */
-function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTrip; kind: AppStep["kind"]; currentCode: string; onBack: () => void; onDone: (text: string) => void }) {
+function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTrip; kind: AppStep["kind"]; currentCode: string; onBack: () => void; onDone: (text: string, big?: boolean) => void }) {
   const { busy, run } = useCourierApp();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -296,7 +299,7 @@ function zoneAlreadyInAddress(address: string | null, zone: string | null): bool
   return address.toLowerCase().includes(zone.toLowerCase());
 }
 
-function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | null; onDone: (text: string) => void }) {
+function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | null; onDone: (text: string, big?: boolean) => void }) {
   const { busy, run } = useCourierApp();
   const [pending, setPending] = useState<AppAction | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -330,7 +333,7 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
       setError(failed);
       return;
     }
-    onDone(doneText(action.id, trip.code));
+    onDone(doneText(action.id, trip.code), action.id === "delivered" || action.id === "gate");
   }
 
   // Solo el teléfono del cliente, y solo al entregar. El del restaurante no se le da al domiciliario:
@@ -611,18 +614,25 @@ function TimingBar({ view }: { view: ReturnType<typeof timingView> }) {
   );
 }
 
-function Toast({ text }: { text: string }) {
+function Toast({ text, big }: { text: string; big: boolean }) {
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-4" role="status" aria-live="polite">
-      <div className="animate-toast-in flex max-w-sm items-center gap-2 rounded-2xl bg-clapi-deep px-4 py-2.5 text-xs font-bold text-white shadow-xl ring-1 ring-white/15">
-        <CheckCircle2 size={16} className="shrink-0 text-gold" aria-hidden />
-        {text}
-      </div>
+      {big ? (
+        <div className="animate-toast-in flex max-w-sm items-center gap-2.5 rounded-2xl bg-ok px-5 py-3.5 text-sm font-extrabold text-white shadow-xl ring-1 ring-white/25">
+          <CheckCircle2 size={24} className="shrink-0" aria-hidden />
+          {text}
+        </div>
+      ) : (
+        <div className="animate-toast-in flex max-w-sm items-center gap-2 rounded-2xl bg-clapi-deep px-4 py-2.5 text-xs font-bold text-white shadow-xl ring-1 ring-white/15">
+          <CheckCircle2 size={16} className="shrink-0 text-gold" aria-hidden />
+          {text}
+        </div>
+      )}
     </div>
   );
 }
 
-function DebtStep({ debt, onDone }: { debt: AppDebt; onDone: (text: string) => void }) {
+function DebtStep({ debt, onDone }: { debt: AppDebt; onDone: (text: string, big?: boolean) => void }) {
   const { busy, run } = useCourierApp();
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

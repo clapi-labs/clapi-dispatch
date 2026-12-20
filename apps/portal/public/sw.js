@@ -25,16 +25,7 @@ self.addEventListener("push", (event) => {
   }
   const title = data.title || "Clapi";
   const level = data.order ? ORDER : LEVELS[data.severity] || LEVELS.attention;
-  // Con la app a la vista, que mire ya el pedido y suene su timbre sin esperar el sondeo.
-  if (data.order) {
-    event.waitUntil(
-      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
-        for (const w of windows) w.postMessage({ type: "pedido-nuevo" });
-      }),
-    );
-  }
-  // Siempre se muestra: iPhone retira el permiso si un aviso llega sin notificación.
-  event.waitUntil(
+  const show = () =>
     self.registration.showNotification(title, {
       body: data.body || "",
       // Una por chat o pedido: la nueva reemplaza a la anterior y vuelve a sonar.
@@ -46,7 +37,24 @@ self.addEventListener("push", (event) => {
       vibrate: level.vibrate,
       requireInteraction: level.requireInteraction,
       data: { url: data.url || "/viajes" },
-    }),
+    });
+  // Siempre se muestra: iPhone retira el permiso si un aviso llega sin notificación.
+  if (!data.order) {
+    event.waitUntil(show());
+    return;
+  }
+  // Pedido para el domiciliario.
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // Que la app abierta mire ya sus pedidos y suene su aviso, sin esperar el sondeo.
+      for (const w of windows) w.postMessage({ type: "pedido-nuevo" });
+      // Con la app a la vista ya avisa ella misma: no hace falta otro aviso en la barra. En iPhone sí
+      // hay que mostrarlo siempre.
+      const ios = /iphone|ipad|ipod/i.test((self.navigator && self.navigator.userAgent) || "");
+      if (!ios && windows.some((w) => w.visibilityState === "visible")) return;
+      await show();
+    })(),
   );
 });
 
