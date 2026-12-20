@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { courierAppHome, db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { courierAppHome, db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess, setWebPushSenderForTests } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, engineCalls, getAssignment, getConversation, getCourier, getTrip, installMocks, liveCourier, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
@@ -261,6 +261,82 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
       assert.match(plain(only.text), /Pedido nuevo A-24\. Ábrelo en la app/);
       assert.deepEqual(only.buttons, []);
       assert.doesNotMatch(only.text, /Calle 10/, "la dirección del cliente no va por WhatsApp");
+    });
+
+    describe("con el aviso en el celular (push): no se gasta el WhatsApp", () => {
+      const pushes: unknown[] = [];
+      /** El celular del domiciliario con los avisos activados; `works` dice si el envío sale. */
+      async function withPush(w: Awaited<ReturnType<typeof appWorld>>, works = true) {
+        const [session] = await db.select().from(schema.courierAppSessions).where(eq(schema.courierAppSessions.courierId, w.courier.id));
+        await db.insert(schema.courierPushSubscriptions).values({ sessionId: session.id, endpoint: "https://push.test/abc", p256dh: "p", auth: "a", origin: "https://x.test" });
+        pushes.length = 0;
+        setWebPushSenderForTests((async (_sub: unknown, payload: string) => {
+          if (!works) throw new Error("sin red");
+          pushes.push(JSON.parse(payload));
+          return {};
+        }) as never);
+      }
+      afterEach(() => setWebPushSenderForTests());
+
+      it("si el aviso salió, al asignar no se le escribe por WhatsApp y queda anotado en el chat", async () => {
+        const w = await appWorld();
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-24" });
+        outbox.length = 0;
+        await notify.notifyAssigned(trip.id);
+        assert.equal(toCourier(w).length, 0, "ni una línea por WhatsApp");
+        assert.equal(pushes.length, 1);
+        assert.match((pushes[0] as { title: string }).title, /Nuevo A-24/);
+        const notes = await db.select().from(schema.messages).where(eq(schema.messages.tripId, trip.id));
+        assert.ok(notes.some((m) => m.text.startsWith(notify.APP_PING_NOTE)), "queda constancia de que se le avisó");
+      });
+
+      it("si el aviso no sale, el WhatsApp de una línea sigue saliendo", async () => {
+        const w = await appWorld();
+        await withPush(w, false);
+        const { trip } = await assignedTrip(w, { code: "A-25" });
+        outbox.length = 0;
+        await notify.notifyAssigned(trip.id);
+        assert.match(plain(toCourier(w)[0].text), /Pedido nuevo A-25\. Ábrelo en la app/);
+      });
+
+      it("respaldo: a los 90 s sin que la app abra el pedido, se le manda la línea por WhatsApp, una sola vez", async () => {
+        const w = await appWorld();
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-26" });
+        await notify.notifyAssigned(trip.id);
+        outbox.length = 0;
+        assert.deepEqual(await notify.sendMissedOrderPointers(), [], "recién avisado, todavía no");
+        await setAssignment(trip.id, { notifiedAt: new Date(Date.now() - 2 * 60_000) });
+        assert.deepEqual(await notify.sendMissedOrderPointers(), [trip.id]);
+        assert.match(plain(toCourier(w)[0].text), /Pedido nuevo A-26\. Ábrelo en la app/);
+        outbox.length = 0;
+        assert.deepEqual(await notify.sendMissedOrderPointers(), [], "no se repite");
+        assert.equal(toCourier(w).length, 0);
+      });
+
+      it("respaldo: si la app ya le trajo el pedido, no hace falta", async () => {
+        const w = await appWorld();
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-27" });
+        await notify.notifyAssigned(trip.id);
+        await setAssignment(trip.id, { notifiedAt: new Date(Date.now() - 2 * 60_000) });
+        const home = await courierAppHome(w.courier.id);
+        assert.ok(home?.trips.some((t) => t.id === trip.id), "la app lo trae");
+        assert.ok((await getAssignment(trip.id)).readAt, "y queda como visto");
+        outbox.length = 0;
+        assert.deepEqual(await notify.sendMissedOrderPointers(), []);
+      });
+
+      it("respaldo: a quien ya recibió la línea por WhatsApp no se la repite", async () => {
+        const w = await appWorld();
+        const { trip } = await assignedTrip(w, { code: "A-28" });
+        await notify.notifyAssigned(trip.id);
+        assert.equal(toCourier(w).length, 1, "sin aviso push, salió por WhatsApp");
+        await setAssignment(trip.id, { notifiedAt: new Date(Date.now() - 2 * 60_000) });
+        outbox.length = 0;
+        assert.deepEqual(await notify.sendMissedOrderPointers(), []);
+      });
     });
 
     it("con la app como vista más (no reemplaza), sale la ficha de siempre con sus botones", async () => {

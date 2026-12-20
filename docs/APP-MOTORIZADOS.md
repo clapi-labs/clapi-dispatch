@@ -132,6 +132,13 @@ La app muestra la franja **«Activar avisos»** hasta que ese celular pueda reci
 
 Un aviso más fuerte con la app cerrada (tono largo propio, pantalla completa sobre el bloqueo) pide una app Android nativa; ver `docs/PLAN.md`.
 
+**Dejar de escribirle por WhatsApp (fase 1).** Al domiciliario que usa la app («reemplaza a WhatsApp») y a quien el aviso al celular sí le salió, ya no se le manda la línea «Pedido nuevo K-12. Ábrelo en la app»: era casi todo lo que el bot le escribía (≈ 420 de 600 mensajes en 48 h). En su chat solo queda anotado «🔔 Aviso en la app: pedido nuevo K-12» (sin enviarse; sirve para el portal y para saber que se le avisó, p. ej. si luego se lo quitan). Con red de seguridad:
+- Si el aviso al celular no sale (sin avisos activados, suscripción vencida, error del envío), la línea por WhatsApp sale como antes.
+- Si salió pero la app no le trae el pedido en **90 s** (celular apagado, sin datos, aviso silenciado), el tick manda esa línea por WhatsApp, una sola vez (`sendMissedOrderPointers`). Que la app cargue el pedido (`courierAppHome`) lo deja como visto (`read_at`), así que también cortan los recordatorios de «no ha leído el pedido».
+- Cubre pedidos, encargos y los pedidos que esperaban turno.
+
+**Sigue por WhatsApp** (fases siguientes, en `docs/PLAN.md`): cancelaciones, pedidos quitados y cambios (no pueden perderse: pedirán el mismo respaldo con el texto completo), la comida lista, el cierre del día, los avisos de GPS y de conexión, y todo lo que él escribe («Activo», «Desactivado», su activación y consentimiento), que abre su ventana de 24 h y sale gratis.
+
 Las suscripciones van en `courier_push_subscriptions`, atadas a la sesión de la app; el envío es `pushCourier` (`packages/shared/src/db/courier-push.ts`), con las mismas llaves de las alertas de la central.
 
 ## Cómo funciona por dentro
