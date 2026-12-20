@@ -80,7 +80,7 @@ Son indicios para saber dónde mirar, no una prueba de error:
 El costo no se guarda: se calcula con cada evento y **el precio vigente cuando ocurrió** (`costed`, en `db/usage-report.ts`).
 
 - **WhatsApp:** mensajes cobrados × precio de su categoría.
-- **OpenAI:** tokens de entrada, en caché y de salida, cada uno a su precio y según el modelo (`OPENAI_CHAT_MODEL`).
+- **OpenAI:** tokens de entrada, en caché y de salida, cada uno a su precio y según el modelo: `OPENAI_CHAT_MODEL` (gpt-4o-mini) para el texto y `OPENAI_VISION_MODEL` (gpt-4.1-mini) para los mensajes con foto. El precio de cada modelo se carga en Costos (gpt-4.1-mini: 0,40 entrada, 0,10 en caché y 1,60 salida, USD por millón).
 - **Google:** 0 hasta agotar el cupo gratis del mes; después, el precio por cada 1.000. Direcciones y rutas tienen cupos aparte.
 - **Pesos:** USD × la tasa vigente en ese momento.
 
