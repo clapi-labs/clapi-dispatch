@@ -457,6 +457,14 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   // La ruta se arma una vez: de ella salen el pedido que le toca, las paradas y los pendientes.
   const route = await knownCourierRoute(courierId);
   const [tripList, debts] = await Promise.all([courierAppTrips(courierId, route), courierAppDebts(courierId, route)]);
+  // Que la app le traiga el pedido es que lo vio: el aviso por WhatsApp de respaldo (`sendMissedOrderPointers`) ya no
+  // hace falta, y el recordatorio de «no ha leído el pedido» tampoco.
+  if (tripList.length) {
+    await db
+      .update(assignments)
+      .set({ readAt: new Date() })
+      .where(and(eq(assignments.courierId, courierId), isNull(assignments.readAt), isNotNull(assignments.notifiedAt), isNull(assignments.deliveredAt), inArray(assignments.tripId, tripList.map((t) => t.id))));
+  }
   return {
     courier: { id: courier.id, name: courier.name, phone: courier.phone, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
     gps: { updatedAt: courier.locationUpdatedAt?.toISOString() ?? null, moving: courier.locationMoving },

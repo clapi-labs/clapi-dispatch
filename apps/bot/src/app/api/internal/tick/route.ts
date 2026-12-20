@@ -2,7 +2,7 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
-import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
+import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets, sendMissedOrderPointers } from "@/bot/notify";
 import { offerFreedCapacity, remindUnconfirmed } from "@/bot/order";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
@@ -105,6 +105,14 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error("[tick] no se pudo recordar el resumen sin confirmar:", error);
     }
+  }
+
+  // El aviso por la app que no abrió el pedido en 90 s: respaldo por WhatsApp.
+  try {
+    const missed = await sendMissedOrderPointers();
+    if (missed.length) console.log(`[tick] aviso por WhatsApp de respaldo a ${missed.length} pedido(s)`);
+  } catch (error) {
+    console.error("[tick] no se pudo mandar el aviso de respaldo:", error);
   }
 
   // Los pedidos que esperaban a que terminara otra entrega: ya es su turno.

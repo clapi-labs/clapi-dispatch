@@ -114,6 +114,7 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Buscador y «cargar más» en Conversaciones; buscar por restaurante en Viajes.
 - «Pedir ubicación» en Flota a una moto sin señal (fuera de 24 h necesita una plantilla aprobada por Meta).
 
+- **Sin WhatsApp al domiciliario** (fase 1 hecha: el aviso de pedido nuevo va por la app con respaldo a los 90 s; ver docs/APP-MOTORIZADOS.md). Fases siguientes: (2) cancelaciones, pedidos quitados, cambios y «la comida ya está lista» solo por la app, con respaldo por WhatsApp si no se abre en 60 s; (3) el cierre del día dentro de Finanzas de la app con aviso push; (4) avisos de GPS y de conexión por la app. Medir antes: cuántos avisos salen por push y cuántos caen al respaldo.
 - App Android nativa (envoltura de la app del domiciliario) para el aviso fuerte de pedido nuevo con la app cerrada: tono largo propio, vibración y pantalla completa sobre el bloqueo, y un servicio activo que ayude al GPS. Una notificación web no puede hacerlo (docs/APP-MOTORIZADOS.md, «Avisos en el celular»). 19 de 20 domiciliarios usan Android.
 
 **Mantenimiento**

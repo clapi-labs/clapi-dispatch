@@ -703,6 +703,14 @@ function subject(origin: string) {
 
 export type SendResult = "sent" | "gone" | "failed";
 
+/** El envío real; las pruebas lo cambian por uno simulado (`setWebPushSenderForTests`). */
+let deliver: typeof sendNotification = sendNotification;
+
+/** Solo para pruebas: sin argumentos, vuelve al envío real. */
+export function setWebPushSenderForTests(fn?: typeof sendNotification) {
+  deliver = fn ?? sendNotification;
+}
+
 /** `remove` borra de su tabla la suscripción que el navegador ya no acepta. */
 export async function sendOne(
   s: Subscription,
@@ -711,7 +719,7 @@ export async function sendOne(
 ): Promise<SendResult> {
   const keys = await getVapidKeys();
   try {
-    await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(message), {
+    await deliver({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(message), {
       TTL: ALERT_TTL_S,
       // Alta: Android la entrega enseguida aunque el celular esté en reposo.
       urgency: "high",
