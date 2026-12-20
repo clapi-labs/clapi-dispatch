@@ -1,4 +1,4 @@
-import { claimCourierDayReport, courierDayTotals } from "@dispatch/shared/db";
+import { claimCourierDayReport, courierDayTotals, pushCentralMessage } from "@dispatch/shared/db";
 import { courierDayReportText } from "@dispatch/shared/domain/courier-day-report";
 
 import { say } from "@/bot/messaging";
@@ -17,7 +17,9 @@ export async function sendCourierDayReports(ymd: string): Promise<DayReportResul
   for (const c of await courierDayTotals(ymd)) {
     try {
       const conversation = await conversationForOutbound(c.phone);
-      const sent = await say(conversation.id, c.phone, courierDayReportText(c, ymd));
+      const text = courierDayReportText(c, ymd);
+      await pushCentralMessage(c.phone, text);
+      const sent = await say(conversation.id, c.phone, text);
       if (sent.ok) result.sent += 1;
       else result.failed.push(c.name);
     } catch (error) {

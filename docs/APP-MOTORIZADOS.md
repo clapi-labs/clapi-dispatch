@@ -114,6 +114,22 @@ Por domiciliario, la central elige en Flota si **la app reemplaza a WhatsApp** (
 
 Sin cuenta de la app, nada cambia. Quitar el acceso lo devuelve a WhatsApp.
 
+## Avisos en el celular
+
+La app muestra la franja **«Activar avisos»** hasta que ese celular pueda recibirlos. Activados, al domiciliario le suena una notificación cuando le llega un pedido o encargo, cuando se lo cancelan, cambian o quitan, con los recordatorios (ubicación, datáfono, plata, cuadre), el reporte de la jornada y los mensajes de la central, haya escrito o no por WhatsApp en las últimas 24 horas. No suenan las respuestas a lo que él mismo acaba de tocar o escribir. El mensaje de WhatsApp sigue saliendo igual; la notificación solo trae el comienzo del texto. En iPhone solo funcionan con la app añadida a la pantalla de inicio (iOS 16.4 o más).
+
+**Con la app a la vista** el aviso es más fuerte que una notificación: al aparecer un pedido nuevo suena un timbre de dos tonos que se repite cada 1,6 s, con vibración, y sale una pantalla completa «Nuevo pedido K-12 · Restaurante» que se queda hasta que el domiciliario la toca (se calla sola a los 90 s). Durante el turno (conectado, ocupado o en pausa) la pantalla no se apaga, para que el timbre pueda sonar (`CourierProvider`, `IncomingOrder`, `startOrderRing` en `lib/sound.ts`). Si el aviso push llega con la app a la vista, el service worker se lo dice a la app y esta mira ya sus pedidos, sin esperar el sondeo de 4 s.
+
+**Con la app cerrada o el celular bloqueado** solo puede avisar la notificación, y una notificación web no puede poner un tono propio, repetirlo en bucle ni abrir la app sola: suena el tono del sistema y vibra (en Android; iPhone no deja controlar la vibración). Para que suene lo más fuerte posible, cada domiciliario debe, en su celular:
+1. Instalar la app (menú de Chrome → «Instalar app» / «Añadir a pantalla de inicio»).
+2. En Ajustes → Apps → Clapi (o Chrome) → Notificaciones, poner la importancia en «Urgente» (o «Sonido y ventana emergente») y dejar sonido y vibración activos.
+3. En Ajustes → Batería, quitar la optimización de batería a la app (o a Chrome) y no ponerla en «apps en reposo».
+4. Dejar el volumen de notificaciones arriba y sin «No molestar».
+
+Un aviso más fuerte con la app cerrada (tono largo propio, pantalla completa sobre el bloqueo) pide una app Android nativa; ver `docs/PLAN.md`.
+
+Las suscripciones van en `courier_push_subscriptions`, atadas a la sesión de la app; el envío es `pushCourier` (`packages/shared/src/db/courier-push.ts`), con las mismas llaves de las alertas de la central.
+
 ## Cómo funciona por dentro
 
 - **Datos:** `courier_app_accounts` (el interruptor «reemplaza a WhatsApp» y, solo en cuentas viejas, la clave con scrypt), `courier_app_links` (los enlaces: solo el hash del código, una vez, 24 h) y `courier_app_sessions`, en tablas aparte de `couriers` porque el bot lee esa fila en cada mensaje (migraciones `0047` y `0048`). La cuenta y lo que ve en cada pantalla: `packages/shared/src/db/courier-app.ts`; las fases, los pasos, los textos y los enlaces (puro, con pruebas): `domain/courier-app.ts`.

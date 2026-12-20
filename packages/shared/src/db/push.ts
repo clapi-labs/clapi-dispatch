@@ -669,7 +669,7 @@ export async function getVapidKeys(): Promise<VapidKeys> {
   return keys;
 }
 
-type Subscription = { id: number; endpoint: string; p256dh: string; auth: string; origin: string };
+export type Subscription = { id: number; endpoint: string; p256dh: string; auth: string; origin: string };
 
 const subscriptionColumns = {
   id: pushSubscriptions.id,
@@ -703,7 +703,12 @@ function subject(origin: string) {
 
 export type SendResult = "sent" | "gone" | "failed";
 
-async function sendOne(s: Subscription, message: PushMessage): Promise<SendResult> {
+/** `remove` borra de su tabla la suscripción que el navegador ya no acepta. */
+export async function sendOne(
+  s: Subscription,
+  message: PushMessage,
+  remove: (id: number) => Promise<unknown> = (id) => db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, id)),
+): Promise<SendResult> {
   const keys = await getVapidKeys();
   try {
     await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(message), {
@@ -719,7 +724,7 @@ async function sendOne(s: Subscription, message: PushMessage): Promise<SendResul
     // 404/410: el celular ya no la acepta (desinstaló, bloqueó o cambió de
     // navegador). Se borra; si las vuelve a activar se crea otra.
     if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)) {
-      await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
+      await remove(s.id);
       return "gone";
     }
     const detail = error instanceof WebPushError ? `${error.statusCode} ${error.body}` : String(error);

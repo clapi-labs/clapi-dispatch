@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db, getBusinessState, recordSignal, schema } from "@dispatch/shared/db";
+import { db, getBusinessState, pushCentralMessage, recordSignal, schema } from "@dispatch/shared/db";
 
 import { recordMessage } from "@/db/queries/conversation";
 import { toPortalAudio } from "@/services/media/audio";
@@ -89,6 +89,7 @@ export async function POST(request: Request) {
 
   const text = kind === "audio" ? "[Audio]" : kind === "document" ? `[Documento] ${filename}${caption ? `\n${caption}` : ""}` : `[Imagen]${caption ? ` ${caption}` : ""}`;
   await recordMessage(conversationId, "agent", text, { waMessageId: sent.ok ? sent.messageId : null, sent: sent.ok, media: stored });
+  await pushCentralMessage(conversation.phone, text);
 
   return Response.json(sent.ok ? { ok: true } : { ok: false, reason: sent.reason }, { status: sent.ok ? 200 : 502 });
 }

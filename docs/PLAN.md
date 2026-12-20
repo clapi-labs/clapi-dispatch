@@ -114,6 +114,8 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Buscador y «cargar más» en Conversaciones; buscar por restaurante en Viajes.
 - «Pedir ubicación» en Flota a una moto sin señal (fuera de 24 h necesita una plantilla aprobada por Meta).
 
+- App Android nativa (envoltura de la app del domiciliario) para el aviso fuerte de pedido nuevo con la app cerrada: tono largo propio, vibración y pantalla completa sobre el bloqueo, y un servicio activo que ayude al GPS. Una notificación web no puede hacerlo (docs/APP-MOTORIZADOS.md, «Avisos en el celular»). 19 de 20 domiciliarios usan Android.
+
 **Mantenimiento**
 - PR de Dependabot pendientes (#123, #124, #137 a #140).
 - Respaldo de la base cifrado y fuera del servidor, con 30 días: hoy queda en el mismo disco (7 días) más los backups de Hetzner ([SEGURIDAD](SEGURIDAD.md), «Backups»).

@@ -86,12 +86,16 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/** Dónde se guarda la suscripción: la central o la app del domiciliario. */
+const PORTAL_API = "/api/push";
+export const COURIER_API = "/api/m/push";
+
 let publicKey: Promise<string | null> | null = null;
 
 /** La llave del servidor. Se pide antes del toque: en iPhone, suscribirse
  *  tiene que pasar dentro del toque, sin esperas de red antes. */
-export function loadPublicKey(): Promise<string | null> {
-  publicKey ??= fetch("/api/push", { cache: "no-store" })
+export function loadPublicKey(api = PORTAL_API): Promise<string | null> {
+  publicKey ??= fetch(api, { cache: "no-store" })
     .then((r) => (r.ok ? r.json() : null))
     .then((body) => (typeof body?.publicKey === "string" ? body.publicKey : null))
     .catch(() => null)
@@ -102,8 +106,8 @@ export function loadPublicKey(): Promise<string | null> {
   return publicKey;
 }
 
-async function save(sub: PushSubscription): Promise<boolean> {
-  const res = await fetch("/api/push", {
+async function save(sub: PushSubscription, api: string): Promise<boolean> {
+  const res = await fetch(api, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subscription: sub.toJSON() }),
@@ -118,8 +122,8 @@ const OFF_KEY = "alertas-celular-apagadas";
  * Activa las alertas en este equipo. Va directo en el toque del botón: el
  * navegador pide el permiso ahí mismo. Devuelve el estado en que quedó.
  */
-export async function enablePush(): Promise<PushStatus> {
-  const [reg, key] = await Promise.all([registerServiceWorker(), loadPublicKey()]);
+export async function enablePush(api = PORTAL_API): Promise<PushStatus> {
+  const [reg, key] = await Promise.all([registerServiceWorker(), loadPublicKey(api)]);
   if (!reg || !key) throw new Error("No se pudo preparar el portal para las alertas. Revisa la conexión.");
   let sub = await reg.pushManager.getSubscription();
   if (sub && toBase64Url(sub.options.applicationServerKey) !== key) {
@@ -132,7 +136,7 @@ export async function enablePush(): Promise<PushStatus> {
     if (Notification.permission === "denied") return "denied";
     throw error;
   }
-  if (!(await save(sub))) throw new Error("El portal no pudo guardar las alertas. Intenta de nuevo.");
+  if (!(await save(sub, api))) throw new Error("El portal no pudo guardar las alertas. Intenta de nuevo.");
   localStorage.removeItem(OFF_KEY);
   return "on";
 }
@@ -156,13 +160,13 @@ export async function disablePush(): Promise<void> {
  * guardar con la sesión de ahora (después de iniciar sesión otra vez, o si el
  * servidor cambió de llave). Así no hay que activarlas de nuevo a mano.
  */
-export async function syncPush(): Promise<void> {
+export async function syncPush(api = PORTAL_API): Promise<void> {
   if (!supported() || Notification.permission !== "granted" || localStorage.getItem(OFF_KEY)) return;
-  const [reg, key] = await Promise.all([registerServiceWorker(), loadPublicKey()]);
+  const [reg, key] = await Promise.all([registerServiceWorker(), loadPublicKey(api)]);
   if (!reg || !key) return;
   const sub = await reg.pushManager.getSubscription();
   if (sub && toBase64Url(sub.options.applicationServerKey) === key) {
-    await save(sub);
+    await save(sub, api);
     return;
   }
   // Sin suscripción o con la llave vieja, y el permiso ya dado: se rehace.
@@ -171,7 +175,7 @@ export async function syncPush(): Promise<void> {
   try {
     await sub?.unsubscribe();
     const fresh = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(key) });
-    await save(fresh);
+    await save(fresh, api);
   } catch {}
 }
 

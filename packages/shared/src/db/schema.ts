@@ -684,6 +684,24 @@ export const courierAppSessions = pgTable(
   (t) => [index("courier_app_sessions_courier_idx").on(t.courierId)],
 );
 
+/** Los celulares de domiciliarios que activaron el aviso de pedido nuevo en la
+ *  app (`db/courier-push.ts`). Van atadas a la sesión: al cerrarla se borran. */
+export const courierPushSubscriptions = pgTable(
+  "courier_push_subscriptions",
+  {
+    id: serial("id").primaryKey(),
+    sessionId: integer("session_id")
+      .notNull()
+      .references(() => courierAppSessions.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    origin: text("origin").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("courier_push_subscriptions_session_idx").on(t.sessionId)],
+);
+
 /** El orden en que la moto hace sus paradas: el `plan` del engine en su última
  *  asignación. Solo el orden: qué le falta sale de la fase de cada viaje
  *  (`domain/phase`), y así lo ya hecho no hay que borrarlo de aquí. */
