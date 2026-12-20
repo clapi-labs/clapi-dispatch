@@ -1,0 +1,51 @@
+{
+  "nombre": "Demanda baja: entrega de paso el pedido cercano en vez de volver por él",
+  "descripcion": "Un caso real del 20/12. Ana acaba de recoger en el restaurante A un pedido para un cliente a unos 2,7 km al sureste. Entra otro del restaurante B, a 800 m al norte de A, listo en 3 min, para un cliente a 450 m de B. Antes la ruta era A → cliente lejano → volver a B → cliente cercano: el límite de 4 min para lo que va en la maleta no la dejaba pasar por B primero (el cliente lejano esperaría unos 7 min más). Pero así el cliente cercano esperaba 14 min más y la ruta terminaba 5 min después. Ahora el canje se permite: B → cliente cercano → cliente lejano.",
+  "config": {
+    "modo": "normal"
+  },
+  "motos": [
+    {
+      "id": "Ana",
+      "lat": 3.3737,
+      "lon": -76.52,
+      "entregas": 5,
+      "min_sin_pedido": 0,
+      "pedidos_en_curso": [
+        {
+          "restaurante": [
+            3.3737,
+            -76.52
+          ],
+          "cliente": [
+            3.3588,
+            -76.5079
+          ],
+          "recogido": true
+        }
+      ]
+    }
+  ],
+  "pedidos": [
+    {
+      "nombre": "Restaurante B → cliente a 450 m",
+      "restaurante": [
+        3.3805,
+        -76.5206
+      ],
+      "cliente": [
+        3.3788,
+        -76.5169
+      ],
+      "listo_en": 3
+    }
+  ],
+  "esperado": [
+    {
+      "pedido": 1,
+      "moto": "Ana",
+      "orden": "R C C",
+      "por": "Recoge el nuevo de paso y lo entrega antes de seguir al cliente lejano: el lejano espera unos 7 min más y el cercano 14 menos"
+    }
+  ]
+}
