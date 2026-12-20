@@ -3,19 +3,25 @@
 import type { AppHome } from "@dispatch/shared/db";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { playChime, unlockAudio } from "@/lib/sound";
+import { newTripIds } from "@/lib/new-orders";
+import { playNewOrder, unlockAudio } from "@/lib/sound";
 
 /**
  * Los pedidos del domiciliario, compartidos por las tres pantallas: un solo
  * sondeo de `/api/m/home` cada 4 s mientras la app está a la vista (y al volver
  * a ella), y un solo lugar donde se mandan sus pasos al bot. Cuando aparece un
- * pedido nuevo, vibra y suena: es el aviso que reemplaza al mensaje largo de
- * WhatsApp.
+ * pedido nuevo, suena fuerte un par de segundos y sale una franja arriba que se
+ * quita sola: es el aviso que reemplaza al mensaje largo de WhatsApp, y el
+ * pedido ya está en su ruta. Con la app cerrada o el celular bloqueado avisa la
+ * notificación (sw.js), y al abrir la app esas notificaciones se quitan.
  */
 
 const POLL_MS = 4000;
 
 export type CourierStep = { action: string; tripId?: number; debtId?: number };
+
+/** El pedido que acaba de llegar y está sonando. */
+export type Incoming = { id: number; code: string; restaurant: string; errand: boolean; count: number };
 
 type Context = {
   home: AppHome | null;
@@ -26,6 +32,9 @@ type Context = {
   refresh: () => Promise<void>;
   /** Manda el paso al bot; devuelve el motivo si no se pudo, o null si quedó hecho. */
   run: (step: CourierStep) => Promise<string | null>;
+  /** El pedido nuevo que está sonando, hasta que lo toque. */
+  incoming: Incoming | null;
+  dismissIncoming: () => void;
 };
 
 const CourierContext = createContext<Context | null>(null);
@@ -41,6 +50,9 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
   const known = useRef<Set<number> | null>(null);
+  const [incoming, setIncoming] = useState<Incoming | null>(null);
+
+  const dismissIncoming = useCallback(() => setIncoming(null), []);
 
   const refresh = useCallback(async () => {
     try {
@@ -55,9 +67,11 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
       setOffline(false);
       // Un pedido que no estaba: avisa. La primera carga solo aprende lo que ya tiene.
       const ids = new Set(data.trips.map((t) => t.id));
-      if (known.current && data.trips.some((t) => !known.current!.has(t.id))) {
-        navigator.vibrate?.([220, 100, 220]);
-        playChime();
+      const fresh = newTripIds(known.current, [...ids]);
+      if (fresh.length) {
+        const trip = data.trips.find((t) => t.id === fresh[0])!;
+        setIncoming({ id: trip.id, code: trip.code, restaurant: trip.pickup.restaurant, errand: trip.kind === "errand", count: fresh.length });
+        playNewOrder();
       }
       known.current = ids;
     } catch {
@@ -73,15 +87,59 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
     };
     const id = setInterval(tick, POLL_MS);
     document.addEventListener("visibilitychange", tick);
+    // Con la app a la vista no quedan avisos viejos en la barra del celular.
+    const clearBar = () => {
+      if (document.visibilityState !== "visible") return;
+      void navigator.serviceWorker?.ready.then((reg) => reg.getNotifications().then((list) => list.forEach((n) => n.close()))).catch(() => {});
+    };
+    clearBar();
+    document.addEventListener("visibilitychange", clearBar);
+    // El aviso push llegó con la app a la vista: se mira ya, sin esperar el próximo sondeo.
+    const onWorker = (event: MessageEvent) => {
+      if (event.data?.type === "pedido-nuevo") void refresh();
+    };
+    navigator.serviceWorker?.addEventListener("message", onWorker);
     // Los navegadores no dejan sonar nada hasta el primer toque.
     window.addEventListener("pointerdown", unlockAudio, { once: true });
     return () => {
       clearTimeout(first);
       clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", clearBar);
+      navigator.serviceWorker?.removeEventListener("message", onWorker);
       window.removeEventListener("pointerdown", unlockAudio);
     };
   }, [refresh]);
+
+  // Durante el turno, la pantalla no se apaga: con la app a la vista suena el timbre. Se suelta al desconectarse.
+  const onShift = !!home && home.courier.status !== "offline";
+  useEffect(() => {
+    if (!onShift || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let cancelled = false;
+    const acquire = async () => {
+      if (document.visibilityState !== "visible" || lock) return;
+      try {
+        const got = await navigator.wakeLock.request("screen");
+        if (cancelled) void got.release();
+        else {
+          lock = got;
+          got.addEventListener("release", () => {
+            if (lock === got) lock = null;
+          });
+        }
+      } catch {
+        // Sin permiso o con ahorro de batería: el aviso sigue siendo la notificación.
+      }
+    };
+    void acquire();
+    document.addEventListener("visibilitychange", acquire);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", acquire);
+      void lock?.release();
+    };
+  }, [onShift]);
 
   const run = useCallback(
     async (step: CourierStep) => {
@@ -108,6 +166,6 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
-  const value = useMemo(() => ({ home, offline, busy, refresh, run }), [home, offline, busy, refresh, run]);
+  const value = useMemo(() => ({ home, offline, busy, refresh, run, incoming, dismissIncoming }), [home, offline, busy, refresh, run, incoming, dismissIncoming]);
   return <CourierContext.Provider value={value}>{children}</CourierContext.Provider>;
 }
