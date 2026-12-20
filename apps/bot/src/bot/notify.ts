@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notLike } from "drizzle-orm";
 
 import {
   claimControl,
@@ -82,13 +82,14 @@ import {
   type ClaimGroupCandidate,
   type DebtClaim,
   type PhaseInput,
+  type TripPhase,
   type PickupPromise,
 } from "@dispatch/shared";
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
 import { ARRIVING_MIN, confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
-import { conversationForOutbound } from "@/db/queries/conversation";
+import { conversationForOutbound, recordMessage } from "@/db/queries/conversation";
 import { dispatchTrip } from "@/dispatch/engine";
 import { env } from "@/env";
 import type { SendResult } from "@/services/whatsapp/client";
@@ -464,13 +465,30 @@ export async function sendCourierTicket(
   trip: Trip,
   courierName: string | null | undefined,
   assignment: Omit<PhaseInput, "status"> & { courierId?: number | null },
+  opts: { pushed?: boolean } = {},
 ): Promise<SendResult> {
   const courierId = assignment.courierId ?? null;
-  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) }, appPingText(trip, "unread", appUrl()));
+  // A quien usa la app, el aviso ya le llegó al celular (`pushed`): no se gasta el WhatsApp, solo queda anotado
+  // en el chat. Si el aviso no sale o no abre el pedido en un rato, lo manda `sendMissedOrderPointers`.
+  const ping = (phase: TripPhase) => (opts.pushed ? null : appPingText(trip, phase, appUrl()));
+  const pointer = async (inApp: string | null | undefined) => {
+    if (inApp === null && opts.pushed && courierId && (await courierUsesApp(courierId))) await noteAppPing(phone, trip);
+    return inApp;
+  };
+  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) }, await pointer(ping("unread")));
   const phase = tripPhase({ ...assignment, status: trip.status });
-  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] }, appPingText(trip, phase, appUrl()));
+  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] }, await pointer(ping(phase)));
   // Un solo mensaje en cualquier fase: ya no hay «Recogí» ni segundo mensaje.
-  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) }, appPingText(trip, phase, appUrl()));
+  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) }, await pointer(ping(phase)));
+}
+
+/** Con qué empieza lo que queda anotado en el chat cuando el aviso fue solo por la app. */
+export const APP_PING_NOTE = "🔔 Aviso en la app";
+
+/** Deja en el chat que a la moto se le avisó por la app (no sale por WhatsApp): así se ve en el portal y se sabe que se le avisó. */
+async function noteAppPing(phone: string, trip: Trip) {
+  const conversation = await conversationOf(phone);
+  await recordMessage(conversation.id, "bot", `${APP_PING_NOTE}: ${trip.kind === "errand" ? "encargo" : "pedido nuevo"} ${trip.code}`, { tripId: trip.id, sent: false });
 }
 
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
@@ -539,7 +557,8 @@ async function sendTicketNow(courier: typeof schema.couriers.$inferSelect, trip:
   // Si el tick ya se lo mandó (`sendDeferredTickets`), no va dos veces.
   if (!(await claimNotice(trip.id, courier.id))) return;
   // El aviso de la app va aparte de WhatsApp: llega aunque su ventana de 24 h esté cerrada.
-  await Promise.all([pushNewOrder(courier.id, trip), sendCourierTicket(courier.phone, trip, courier.name, assignment)]);
+  const pushed = (await pushNewOrder(courier.id, trip)).includes("sent");
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment, { pushed });
   await sendCourierRoute(courier.id);
 }
 
@@ -571,11 +590,62 @@ export async function sendDeferredTickets(now = new Date()): Promise<number[]> {
     const route = await courierRoute(row.courier.id);
     if (shouldWait(route, row.trip, row.assignment, now.getTime())) continue;
     if (!(await claimNotice(row.trip.id, row.courier.id, now))) continue;
-    await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment);
+    const pushed = (await pushNewOrder(row.courier.id, row.trip)).includes("sent");
+    await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment, { pushed });
     await sendCourierRoute(row.courier.id);
     sent.push(row.trip.id);
   }
   return sent;
+}
+
+/** Cuánto se espera a que la app abra el pedido antes de mandarle el aviso por WhatsApp. */
+export const MISSED_ORDER_AFTER_MS = 90_000;
+
+/**
+ * Respaldo del aviso por la app: a quien usa la app y se le avisó solo por ahí, si a los 90 s la app no ha abierto
+ * el pedido (no llegó el aviso, o tiene el celular apagado o sin datos), se le manda la línea por WhatsApp, una sola
+ * vez. Sin esto, dejar de escribirle por WhatsApp podía dejar un pedido sin que lo supiera. Devuelve los viajes avisados.
+ */
+export async function sendMissedOrderPointers(now = new Date()): Promise<number[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
+    .from(schema.assignments)
+    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
+    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
+    .where(
+      and(
+        openTripCondition(),
+        isNotNull(schema.assignments.notifiedAt),
+        isNull(schema.assignments.readAt),
+        isNull(schema.assignments.seenAt),
+        isNull(schema.assignments.atPickupAt),
+        isNull(schema.assignments.pickedUpAt),
+        lt(schema.assignments.notifiedAt, new Date(now.getTime() - MISSED_ORDER_AFTER_MS)),
+        gt(schema.assignments.notifiedAt, new Date(now.getTime() - 20 * 60_000)),
+      ),
+    );
+  const candidates: typeof rows = [];
+  for (const r of rows) {
+    if (!(await courierUsesApp(r.courier.id))) continue;
+    // Si ya se le escribió por WhatsApp de este pedido, no se repite.
+    const [wa] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.messages.conversationId))
+      .where(and(eq(schema.messages.tripId, r.trip.id), eq(schema.messages.role, "bot"), eq(schema.conversations.phone, r.courier.phone), notLike(schema.messages.text, `${APP_PING_NOTE}%`)))
+      .limit(1);
+    if (!wa) candidates.push(r);
+  }
+  const entered = await newlyIn("courier_pointer_fallback", candidates.map((r) => r.trip.id));
+  const told: number[] = [];
+  for (const r of candidates) {
+    if (!entered.has(r.trip.id)) continue;
+    const phase = tripPhase({ ...r.assignment, status: r.trip.status });
+    const conversation = await conversationOf(r.courier.phone);
+    await say(conversation.id, r.courier.phone, appPingText(r.trip, r.trip.kind === "errand" ? "unread" : phase, appUrl()), { tripId: r.trip.id });
+    told.push(r.trip.id);
+  }
+  return told;
 }
 
 /** Si a la moto ya se le mandó algo de este pedido: al que espera su turno no se le avisa que se lo quitaron. */
@@ -597,7 +667,8 @@ async function courierWasTold(tripId: number, phone: string): Promise<boolean> {
  */
 async function notifyErrandAssigned(trip: Trip, courier: typeof schema.couriers.$inferSelect, assignment: typeof schema.assignments.$inferSelect) {
   await claimNotice(trip.id, courier.id);
-  await Promise.all([pushNewOrder(courier.id, trip), sendCourierTicket(courier.phone, trip, courier.name, assignment)]);
+  const pushed = (await pushNewOrder(courier.id, trip)).includes("sent");
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment, { pushed });
   const restaurant = await restaurantConversation(trip.conversationId);
   if (restaurant) await say(restaurant.id, restaurant.phone, errandAssignedText(trip.code, courier.name), { replyTo: trip.sourceWaMessageId, tripId: trip.id });
 }

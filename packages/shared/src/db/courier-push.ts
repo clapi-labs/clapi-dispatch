@@ -72,6 +72,23 @@ export function courierNoticePush(title: string, text: string, tag: string, at =
 }
 
 /**
+ * El aviso de que ya está su reporte del día en la app (Finanzas): el reporte lo
+ * tiene ahí completo, así que no se le escribe por WhatsApp. Lleva el resumen
+ * en el cuerpo y abre Finanzas.
+ */
+export function dayReportPush(totals: { trips: number; earned: number }, at = Date.now()): PushMessage {
+  const pesos = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(totals.earned).replace(/\u00a0/g, " ");
+  return {
+    severity: "attention",
+    title: "Tu reporte",
+    body: `Mira tu reporte de hoy: ${totals.trips} ${totals.trips === 1 ? "viaje" : "viajes"} y ${pesos} generados. Toca para verlo.`,
+    url: "/m/finanzas",
+    tag: "reporte-dia",
+    at,
+  };
+}
+
+/**
  * Avisa a los celulares de esa moto con sesión vigente. Nunca lanza: un aviso
  * que falla no puede frenar la asignación ni el mensaje de WhatsApp.
  */
