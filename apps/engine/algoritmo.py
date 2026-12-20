@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.7"
+ENGINE_VERSION = "2026.12.8"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -55,6 +55,13 @@ DEFAULTS = {
     # Cuenta también lo que la ruta lo pone a recoger antes del pedido nuevo y a entregar después:
     # va en la maleta durante la vuelta aunque al evaluar todavía no lo haya recogido (caso 33).
     "R_MAX_A_BORDO_MIN": 4.0,
+    # El límite de 4 min se puede pasar (hasta R_MAX_MIN) si el cambio vale la pena: la ruta termina
+    # antes y el cliente nuevo recibe al menos CANJE_A_BORDO minutos antes por cada minuto de más que
+    # espera el de la maleta. Un caso real del 20/12: la ruta entregaba primero un pedido a 3 km y
+    # volvía por otro listo a 1 km para un cliente a 0,6 km de ese restaurante; entregar el cercano de
+    # paso le costaba 7 min al primero y le ahorraba 14 al segundo (caso 34). Sin canje con demanda
+    # muy alta: ahí el pedido espera en el restaurante, no en una maleta.
+    "CANJE_A_BORDO": 2.0,
     # Desvío máximo de una moto ocupada cuando hay otra libre o con menos desvío que esto: en demanda
     # baja la equidad pesa 60 % y podía dar una vuelta de 10 min teniendo una moto sin desvío al lado.
     # Si todas las elegibles se desvían más, se queda la mejor de ellas.
@@ -257,7 +264,7 @@ def regreso_urgente(p, demanda):
 
 
 def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=DEFAULTS, demanda="alta",
-                    pendientes=(), restaurante_id=None):
+                    pendientes=(), restaurante_id=None, canje=True):
     """Prueba el pedido nuevo en todas las posiciones de la ruta pendiente de la moto.
 
     paradas: lista ordenada de {"tipo": "R"|"C"|"B"…, "punto": [lat, lon], "pedido": id, "t_listo": min}.
@@ -269,6 +276,8 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     donde recoge; con demanda baja, la recogida nueva no va antes de un datáfono por devolver, salvo
     que sea en ese mismo restaurante. pendientes: los que no están en la ruta (la plata con demanda
     alta, por ejemplo); el que sea del restaurante del pedido nuevo se hace pegado a la recogida.
+
+    canje: si se puede pasar R_MAX_A_BORDO_MIN cuando el cliente nuevo gana mucho más (CANJE_A_BORDO).
     """
     tiempo = tiempo or tiempo_haversine(c)
     nueva_r = {"tipo": "R", "punto": restaurante, "pedido": None, "t_listo": t_listo}
@@ -292,7 +301,7 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     a_bordo = {p["pedido"] for p in paradas if p["tipo"] == "C"} - {p["pedido"] for p in paradas if p["tipo"] == "R"}
     t_b = tiempo(restaurante, cliente) if cliente else 0.0
 
-    mejor = None
+    mejor = mejor_flexible = None
     # Mientras la moto espera a un cliente que no contesta ("W", siempre al inicio de la ruta),
     # no puede ir a otro lado: el pedido nuevo solo se puede insertar después de esa espera.
     fijas = next((k for k, p in enumerate(paradas) if p["tipo"] != "W"), len(paradas))
@@ -315,7 +324,10 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             en_maleta = a_bordo | {p["pedido"] for p in secuencia[:k_nueva] if p["tipo"] == "R"
                                    and any(q["tipo"] == "C" and q["pedido"] == p["pedido"] for q in secuencia[k_nueva:])}
             retraso_a_bordo = max((v for k, v in retrasos.items() if k in en_maleta), default=0.0)
-            if retraso > c["R_MAX_MIN"] or retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]:
+            if retraso > c["R_MAX_MIN"]:
+                continue
+            flexible = retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]
+            if flexible and (nueva_c is None or not canje):
                 continue
             if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
                    for p, t in zip(secuencia, llegadas)):
@@ -323,14 +335,28 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             if any(p["tipo"] == "C" and p["pedido"] in tope_c and t > tope_c[p["pedido"]] + 1e-6
                    for p, t in zip(secuencia, llegadas)):
                 continue
-            if mejor and llegadas[-1] >= mejor["fin"]:
+            actual = mejor_flexible if flexible else mejor
+            if actual and llegadas[-1] >= actual["fin"]:
                 continue
             if regresos_con_comida(secuencia, c) > malos_base:
                 continue
-            mejor = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
-                     "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)]}
+            opcion = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
+                      "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)],
+                      "t_nueva": llegadas[secuencia.index(nueva_c)] if nueva_c else None}
+            if flexible:
+                mejor_flexible = opcion
+            else:
+                mejor = opcion
     if mejor is None:
         return None
+    # Pasar el límite de lo que va en la maleta solo si se compara contra una opción que lo respeta y
+    # el canje es claro: la ruta termina antes y el cliente nuevo gana bastante más de lo que pierde
+    # el de la maleta. Sin opción dentro del límite, la moto no sirve (casos 27 y 33).
+    if mejor_flexible and mejor_flexible["fin"] < mejor["fin"]:
+        gana = mejor["t_nueva"] - mejor_flexible["t_nueva"]
+        pierde = mejor_flexible["retraso_a_bordo"] - mejor["retraso_a_bordo"]
+        if gana >= c["CANJE_A_BORDO"] * pierde:
+            mejor = mejor_flexible
     sec = mejor["secuencia"]
     k_r = next(k for k, p in enumerate(sec) if p is nueva_r)
     # Qué pesó un pendiente: el regreso que se hace en la misma vuelta, y el datáfono que se aplaza
@@ -455,8 +481,10 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
                          "ocupada_sin_multipedido": "Ocupada (multi-pedido desactivado)",
                          "capacidad": f"Capacidad completa ({max_pedidos} pedidos)"}[no])
             continue
+        # Con demanda muy alta el pedido espera en el restaurante, no en una maleta: sin canje.
         ruta = mejor_insercion(pos, m["paradas"], restaurante, cliente, t_listo, tiempo, c, demanda=demanda,
-                               pendientes=m.get("pendientes") or (), restaurante_id=restaurante_id)
+                               pendientes=m.get("pendientes") or (), restaurante_id=restaurante_id,
+                               canje=nivel != "muy_alta")
         if ruta is None:
             excluir("retraso", f"Retrasaría más de {c['R_MAX_MIN']:g} min un pedido que ya lleva "
                                f"(o más de {c['R_MAX_A_BORDO_MIN']:g} min uno que ya recogió), "

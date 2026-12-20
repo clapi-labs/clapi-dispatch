@@ -179,11 +179,12 @@ Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupad
 
 ### Rutas sin vueltas raras
 
-Tres límites, desde la versión `2026.12.1`, para que el score no proponga rutas que suman bien en minutos pero no tienen sentido en la calle. Se ajustan en `config` como las demás constantes:
+Tres límites, desde la versión `2026.12.1` (más el canje de `2026.12.8`), para que el score no proponga rutas que suman bien en minutos pero no tienen sentido en la calle. Se ajustan en `config` como las demás constantes:
 
 | Constante | Valor | Qué evita |
 |---|---|---|
 | `R_MAX_A_BORDO_MIN` | 4 | Devolverse a recoger otro pedido con comida encima si eso le retrasa más de 4 min al cliente que ya va en la maleta. Recién salido del restaurante se devuelve (1 min); a 200 m de entregar, entrega primero (casos 27 y 28). Desde `2026.12.6` cuenta también lo que el plan recoge **antes** del pedido nuevo y entrega **después**: va en la maleta durante la vuelta aunque al evaluar no esté recogido (caso 33, un caso real del 13/12: subir al norte con la comida del primero encima le costaba 9 min). El límite general de `R_MAX_MIN` (10) sigue para los pedidos que la vuelta no lleva encima |
+| `CANJE_A_BORDO` | 2 | Desde `2026.12.8`, el límite de 4 min se puede pasar (hasta `R_MAX_MIN`) cuando el canje es claro frente a la mejor ruta que sí lo respeta: la ruta termina antes y el cliente nuevo recibe al menos 2 min antes por cada minuto de más que espera el de la maleta. Un caso real del 20/12: la ruta entregaba primero un pedido a 3 km y volvía por otro para un cliente a 0,6 km de su restaurante; entregarlo de paso le costaba 7 min al primero y le ahorraba 14 al segundo (caso 34). Si ninguna ruta respeta los 4 min, la moto sigue fuera (casos 27 y 33). Con demanda muy alta no hay canje: el pedido espera en el restaurante, no en una maleta. Repetidas las 201 decisiones reproducibles de la semana del 13 al 20/12, cambiaron 4: dos entregan antes al cliente nuevo (≈5 min más al de la maleta) y dos cambian de moto con la comida esperando menos |
 | `DESVIO_MAX_MIN` | 7 | Una moto ocupada que se desviaría más de 7 min queda fuera si hay otra libre o con menos desvío (`motivo: desvio`). Si todas se desvían más, se queda la mejor (caso 29) |
 | `ESPERA_COMIDA_MAX_MIN` | 5 | Una moto que haría esperar la comida más de 5 min por encima de la que llega primero queda fuera (`motivo: comida_espera`). En demanda baja la equidad pesa 60 % y una moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado (caso 30) |
 
