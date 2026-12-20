@@ -3169,6 +3169,41 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(draft?.entregas[0].direccionEntrega, "Calle 40 # 80-10, Los Cerezos");
     });
 
+    it("la foto de otro pedido después de preguntar un precio se lee sola y no sale con la dirección cotizada (Delicias, 19/12)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Calle 10 No5 - 20 que precio tiene", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })], { intent: "cotizar" }));
+      assert.match(c.reply, /el domicilio vale/);
+      await c.photo("Listo", understood([complete({ direccionEntrega: "Calle 40 # 80-10, Los Cerezos", listoEnMinutos: null })]), { at: new Date(clock + 10 * 60_000) });
+      assert.deepEqual(modelCalls.at(-1)?.draft.entregas, [], "el modelo no ve la dirección cotizada");
+      const draft = await c.draft();
+      assert.equal(draft?.entregas.length, 1);
+      assert.equal(draft?.entregas[0].direccionEntrega, "Calle 40 # 80-10, Los Cerezos");
+      assert.equal(draft?.entregas[0].telefonoCliente, "3001234567");
+    });
+
+    it("la foto del pedido que se cotizó se junta con la cotización", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Calle 10 No5 - 20 que precio tiene", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })], { intent: "cotizar" }));
+      await c.photo("Listo", understood([complete({ direccionEntrega: "CALLE 10 #5-20", listoEnMinutos: null })]));
+      const draft = await c.draft();
+      assert.equal(draft?.entregas.length, 1);
+      assert.equal(draft?.entregas[0].telefonoCliente, "3001234567");
+      assert.doesNotMatch(c.reply, /Serían 2 domicilios|quedó solo cotizado/);
+    });
+
+    it("«Ya no lo quiero» citando el precio que dio el bot suelta la cotización (Delicias, 19/12: se quedaba callado)", async () => {
+      await registered();
+      const c = chat();
+      await c.say("Calle 10 No5 - 20 que precio tiene", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })], { intent: "cotizar" }));
+      const quote = `wamid.out.${sentSeq}`;
+      await c.raw((head) => ({ ...head, kind: "text", text: "Ya no lo quiero" }), { replyTo: quote });
+      assert.equal(c.reply, "Listo, no pido nada 👍 Cuando necesites un domi, aquí estoy.");
+      assert.equal(await c.draft(), null);
+      await assertNotEscalated(c);
+    });
+
     it("«lo cancelaron» con una cotización abierta: la suelta, sin pasar a la central (Súper Droguería, 14/12)", async () => {
       await registered();
       const c = chat();

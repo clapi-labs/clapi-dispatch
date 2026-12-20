@@ -18,6 +18,7 @@
     "bot:escenarios": "tsx --env-file-if-exists=.env.local --tsconfig apps/bot/tsconfig.json --test --experimental-test-module-mocks --test-concurrency=1 --test-reporter=spec apps/bot/src/escenarios/escenarios.test.ts",
     "bot:eval:restaurantes": "npm run eval:restaurantes --workspace=@dispatch/bot --",
     "bot:eval:encargos": "npm run eval:encargos --workspace=@dispatch/bot --",
+    "bot:eval:fotos": "npm run eval:fotos --workspace=@dispatch/bot --",
     "bot:direcciones:medir": "npm run direcciones:medir --workspace=@dispatch/bot --",
     "bot:direcciones:referencia": "npm run direcciones:referencia --workspace=@dispatch/bot --",
     "sim:demo": "node --env-file-if-exists=.env.simulador tools/simulador-demo/servidor.mjs",

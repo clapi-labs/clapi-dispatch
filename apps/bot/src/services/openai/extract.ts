@@ -186,6 +186,7 @@ export async function interpretMessage(
   messageText: string,
   known: OrderDraft,
   images: DownloadedImage[] = [],
+  { onRaw }: { onRaw?: (raw: unknown) => void } = {},
 ): Promise<ExtractionOutcome> {
   const prompt = `Hoy es ${fechaCali()}. Hora actual: ${horaCali()}\n\nDatos ya capturados:\n${JSON.stringify(knownForModel(known))}\n\nMensaje nuevo del restaurante:\n${messageText || "(sin texto)"}`;
   // Las fotos van como parte del mensaje nuevo: una captura del pedido se lee
@@ -197,7 +198,7 @@ export async function interpretMessage(
       ]
     : prompt;
   const body = JSON.stringify({
-    model: env.openai.chatModel,
+    model: images.length ? env.openai.visionModel : env.openai.chatModel,
     response_format: { type: "json_object" },
     temperature: 0,
     // Tope de la respuesta: un pedido con muchas entregas cabe de sobra. Si se
@@ -230,6 +231,8 @@ export async function interpretMessage(
 
     const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
     const raw = JSON.parse(data.choices?.[0]?.message?.content ?? "{}");
+    // Lo que respondió el modelo antes de nuestras correcciones (para las evaluaciones).
+    onRaw?.(raw);
     // El modelo marca «otro día» con solo ver una fecha («Hoy 16 de diciembre,
     // 7:30 pm», 16/12) y la hora se perdía. Sin otro día en el
     // texto, es para hoy y la hora cuenta. Con fotos manda el modelo.
