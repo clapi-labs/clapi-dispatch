@@ -48,6 +48,12 @@ export const env = {
     get chatModel() {
       return optional("OPENAI_CHAT_MODEL", "gpt-4o-mini");
     },
+    /** El que lee los mensajes con foto. gpt-4o-mini cambiaba dígitos del teléfono
+     *  (7 de 87 fotos, 20/12) y cobra cada foto como ~37.000 tokens; gpt-4.1-mini no
+     *  cambió ninguno y la foto le cuesta ~1.400 (`npm run bot:eval:fotos`). */
+    get visionModel() {
+      return optional("OPENAI_VISION_MODEL", "gpt-4.1-mini");
+    },
   },
 
   /** Opcional: sin la llave, los viajes se crean sin coordenadas y los asigna

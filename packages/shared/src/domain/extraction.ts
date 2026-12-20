@@ -578,8 +578,9 @@ function normalizeDoorOrder(text: string): string {
   const tower = String.raw`(?:torre|bloque|bl|interior|int)`;
   return (
     text
-      // «304 torre A», «202, torre c», «106 torre 1»: el apto antes de la torre.
-      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}#\-])(\d{2,4})\s*[,.\-–]?\s*(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N}{1,2})(?![\p{L}\p{N}])`, "giu"), (whole, apto: string, word: string, id: string, offset: number) =>
+      // «304 torre A», «202, torre c», «106 torre 1»: el apto antes de la torre, también
+      // con su palabra («Apartamento 114 torre 4»: quedaba «Apartamento» suelto en la dirección, 19/12).
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}#\-])(?:(?:apartamento|apto|apt|ap)\.?\s*)?(\d{2,4})\s*[,.\-–]?\s*(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N}{1,2})(?![\p{L}\p{N}])`, "giu"), (whole, apto: string, word: string, id: string, offset: number) =>
         ROAD_BEFORE_NUMBER.test(text.slice(0, offset)) ? whole : `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()} ${id.toUpperCase()} Apto ${apto}`,
       )
       // «torre c ,202», «Torre A 304»: la torre y el número suelto del apartamento.
@@ -614,8 +615,9 @@ export function splitDoor(address: string | null | undefined, { all = false } = 
     const id = m[2] ?? "";
     if (!(id.length === 1 && /\p{L}/u.test(id) && id !== id.toUpperCase())) return true;
     // Una sola letra en minúscula solo con una palabra de torre y sin una palabra detrás
-    // («torre c», «torre c, 202»): «casa a la esquina» o «torre a la entrada» no son una puerta.
-    return MULTI_UNIT_DOOR.test(m[1]) && /^\s*(?:[,.;]|$|\d)/.test(text.slice(m.index! + m[0].length));
+    // («torre c», «torre c, 202»), salvo el apartamento («torre e apartamento 202», 19/12):
+    // «casa a la esquina» o «torre a la entrada» no son una puerta.
+    return MULTI_UNIT_DOOR.test(m[1]) && /^\s*(?:[,.;]|$|\d|(?:apartamento|apto|apt|ap)\b)/iu.test(text.slice(m.index! + m[0].length));
   });
   if (!found.length) return none;
 
@@ -671,7 +673,32 @@ function joinDoors(known: string | null | undefined, found: string | null): stri
   if (!known?.trim()) return found;
   if (squashText(known).includes(squashText(found))) return known.trim();
   if (squashText(found).includes(squashText(known))) return found;
+  // La misma puerta en otro orden u otras palabras («Torre 2 Apto 205» y «Apartamento
+  // 205 Torre 2») no se repite: M-62, 19/12, salió «Torre 2 Apto 205 Apartamento 205 Torre 2».
+  const a = doorPieces(known);
+  const b = doorPieces(found);
+  if ([...b].every((p) => a.has(p))) return known.trim();
+  if ([...a].every((p) => b.has(p))) return found;
   return `${found} ${known.trim()}`;
+}
+
+const DOOR_ALIAS: Record<string, string> = { apartamento: "apto", apto: "apto", apt: "apto", ap: "apto", torre: "torre", bloque: "bloque", bl: "bloque", interior: "interior", int: "interior", casa: "casa" };
+
+/** «Apartamento 205 Torre 2» → {«apto 205», «torre 2»}: la puerta sin el orden ni la forma de escribirla. */
+function doorPieces(text: string): Set<string> {
+  const words = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const pieces = new Set<string>();
+  for (let i = 0; i < words.length; i++) {
+    const kind = DOOR_ALIAS[words[i]];
+    if (kind && words[i + 1]) pieces.add(`${kind} ${words[++i]}`);
+    else pieces.add(words[i]);
+  }
+  return pieces;
 }
 
 /**

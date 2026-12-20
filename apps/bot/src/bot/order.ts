@@ -1213,8 +1213,12 @@ async function respond(ctx: Context) {
   if (reads) {
     // «ya no gracias», «olvídalo»: desiste de lo que se estaba armando o
     // cotizando. No hay viaje que cancelar: se borra y se le confirma, sin
-    // pasar por el modelo. Si cita un pedido ya creado, es cancelar ese (abajo).
-    if (!imageIds.length && !message.replyTo && before.entregas.length > 0 && looksLikeDropDraft(text)) {
+    // pasar por el modelo. Si cita un pedido ya creado, es cancelar ese (abajo);
+    // si cita la cotización del bot, es esa la que no quiere (Delicias, 19/12:
+    // «Ya no lo quiero» citando el precio no se contestó, la cotización quedó
+    // abierta y la foto del pedido siguiente salió con esa dirección, M-70).
+    const citesCreatedTrip = !!message.replyTo && !!(await tripFromQuote(conversation.id, message.replyTo));
+    if (!imageIds.length && !citesCreatedTrip && before.entregas.length > 0 && looksLikeDropDraft(text)) {
       // Con varias entregas, «Ya no lo quiero» es lo que solo se cotizó (sin el
       // teléfono del cliente); si todas tienen datos, la última. No las demás
       // (Delicias, 12/12: borró dos pedidos por descartar un precio; 13/12:
@@ -1255,12 +1259,19 @@ async function respond(ctx: Context) {
       await say(conversation.id, message.phone, "No pude abrir la imagen. ¿Me escribes la dirección de entrega?");
       return;
     }
-    const extraction = await interpretMessage(text, draft, images);
+    // La foto de un pedido con solo una cotización abierta (una dirección sin el
+    // teléfono del cliente) se lee sola. Con la cotización a la vista, el modelo
+    // le pegaba a la dirección cotizada el teléfono y la puerta del ticket, aunque
+    // el ticket fuera de otra dirección (Delicias, 19/12: M-16 y M-70 salieron a
+    // la dirección que solo habían preguntado). Si el ticket es de la misma
+    // dirección, abajo se junta con la cotización como siempre.
+    const photoOverQuote = images.length > 0 && before.entregas.length === 1 && !before.entregas[0].telefonoCliente;
+    const extraction = await interpretMessage(text, photoOverQuote ? emptyDraft() : draft, images);
     // Una foto de un ticket es un pedido de un cliente: los trozos de dirección
     // que el modelo haya partido vuelven a esa entrega (`foldTicket`). Con
     // varias fotos seguidas son varios pedidos, y uno sin nombre ni teléfono
     // no es un trozo del otro.
-    if (images.length === 1 && !before.entregas.length) extraction.fields.entregas = foldTicket(extraction.fields.entregas);
+    if (images.length === 1 && (!before.entregas.length || photoOverQuote)) extraction.fields.entregas = foldTicket(extraction.fields.entregas);
     // En texto, un barrio o un conjunto suelto es parte de la dirección con número (12/12: dos motos para un pedido).
     else if (!images.length && !before.entregas.length) extraction.fields.entregas = foldPieces(extraction.fields.entregas);
     // Con una foto, el tiempo solo vale si el restaurante lo escribió en este

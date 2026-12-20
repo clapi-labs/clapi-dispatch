@@ -26,6 +26,7 @@ npm run dev:bot / dev:portal       # una app sola con next dev
 npm run bot:chat                   # conversar con el bot desde la terminal (WhatsApp simulado; necesita DATABASE_URL y OPENAI_API_KEY en .env.local)
 npm run bot:gps                    # motos de prueba que se mueven y reportan GPS al bot local (solo contra una base local)
 npm run bot:eval:restaurantes      # compara nombres de restaurantes contra OpenAI de verdad (gasta la llave; no va en CI)
+npm run bot:eval:fotos             # lectura de fotos reales contra OpenAI (fotos y casos fuera del repo, en ~/clapi-lectura-fotos; se detiene en LECTURA_TOPE_USD)
 npm run calles:comparar            # km por calle (OSRM_URL) frente a línea recta × 1,3, con los restaurantes y zonas de la base; solo agregados
 npm run costos:historial           # mensajes por servicio con las conversaciones guardadas; solo lee e imprime totales (docs/METRICAS-Y-COSTOS.md)
 npm run bot:direcciones:medir       # precisión de las direcciones contra Google real (solo desde el servidor: deploy/measure-addresses.sh); los casos van en apps/bot/direcciones/casos.json

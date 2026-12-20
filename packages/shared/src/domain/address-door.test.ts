@@ -66,6 +66,10 @@ describe("splitDoor: la puerta sale de la dirección y se queda completa", () =>
     ["Cra 85 torre 2 apto 301", "Cra 85", "Torre 2 apto 301"],
     ["cra 95a # 42 - 141 torre 1", "cra 95a # 42 - 141", "Torre 1"],
     ["Calle 10 # 5-20 torre a la entrada", "Calle 10 # 5-20 torre a la entrada", null],
+    // 19/12: la palabra del apartamento se quedaba suelta en la dirección («…, Apartamento»).
+    ["Los Pinos, Carrera 80A N° 40-15, Apartamento 112 torre 3", "Los Pinos, Carrera 80A N° 40-15", "Torre 3 Apto 112"],
+    // 19/12: la torre en minúscula seguida del apartamento se perdía.
+    ["Calle 50B # 80e-10, unidad Los Robles torre e apartamento 301", "Calle 50B # 80e-10, unidad Los Robles", "Torre e apartamento 301"],
   ];
 
   for (const [input, direccion, detalle] of rows) {
@@ -148,6 +152,12 @@ describe("separateDoor: lo que el modelo dejó en la dirección pasa a la puerta
   it("no repite la puerta que ya estaba completa", () => {
     const out = separateDoor(fields({ direccionEntrega: "Unidad Reserva campestre, Torre 4 apto 803", detalleDireccion: "Torre 4 apto 803" }));
     assert.equal(out.detalleDireccion, "Torre 4 apto 803");
+  });
+
+  it("no repite la puerta dicha en otro orden (M-62, 19/12: «Torre 2 Apto 205 Apartamento 205 Torre 2»)", () => {
+    const out = separateDoor(fields({ direccionEntrega: "Carrera 70 # 40C-20, Apartamento 205 Torre 2, Los Robles", detalleDireccion: "Apartamento 205 Torre 2" }));
+    assert.equal(out.direccionEntrega, "Carrera 70 # 40C-20, Los Robles");
+    assert.equal(out.detalleDireccion, "Apartamento 205 Torre 2");
   });
 
   it("no pone conjunto a una casa ni cambia lo que el modelo dijo", () => {
