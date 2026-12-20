@@ -14,7 +14,7 @@ const LEVELS = {
 };
 
 // Pedido nuevo para el domiciliario: va con el celular en el bolsillo.
-const ORDER = { icon: "/icons/icon-192.png", vibrate: [500, 150, 500, 150, 500], requireInteraction: true };
+const ORDER = { icon: "/icons/icon-192.png", vibrate: [800, 200, 800, 200, 800, 200, 800], requireInteraction: true };
 
 self.addEventListener("push", (event) => {
   let data = {};
@@ -25,6 +25,14 @@ self.addEventListener("push", (event) => {
   }
   const title = data.title || "Clapi";
   const level = data.order ? ORDER : LEVELS[data.severity] || LEVELS.attention;
+  // Con la app a la vista, que mire ya el pedido y suene su timbre sin esperar el sondeo.
+  if (data.order) {
+    event.waitUntil(
+      self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+        for (const w of windows) w.postMessage({ type: "pedido-nuevo" });
+      }),
+    );
+  }
   // Siempre se muestra: iPhone retira el permiso si un aviso llega sin notificación.
   event.waitUntil(
     self.registration.showNotification(title, {

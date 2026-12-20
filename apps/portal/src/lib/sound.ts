@@ -76,3 +76,56 @@ export function playAlarm() {
     });
   });
 }
+
+/**
+ * El timbre de un pedido nuevo para el domiciliario: fuerte y repetido, hasta
+ * que lo toque (o a los 90 s). Dos tonos que se alternan, como un teléfono, y
+ * la vibración en cada vuelta. Solo suena con la app a la vista: con la app
+ * cerrada o el celular bloqueado el aviso es la notificación (sw.js).
+ */
+const RING_EVERY_MS = 1600;
+const RING_MAX_MS = 90_000;
+let ringTimer: ReturnType<typeof setInterval> | null = null;
+let ringStopper: ReturnType<typeof setTimeout> | null = null;
+
+function ringOnce() {
+  navigator.vibrate?.([450, 130, 450, 130, 450]);
+  if (!ctx || ctx.state !== "running") return;
+  const audio = ctx;
+  const start = audio.currentTime;
+  // Dos veces «tin-tón»: agudo, grave, agudo, grave.
+  [988, 740, 988, 740].forEach((freq, i) => {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    const t = start + i * 0.22;
+    osc.type = "square";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.3, t + 0.02);
+    gain.gain.setValueAtTime(0.3, t + 0.14);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.22);
+  });
+}
+
+export function isOrderRinging() {
+  return ringTimer !== null;
+}
+
+export function startOrderRing() {
+  if (ringTimer) return;
+  ringOnce();
+  ringTimer = setInterval(ringOnce, RING_EVERY_MS);
+  ringStopper = setTimeout(stopOrderRing, RING_MAX_MS);
+}
+
+export function stopOrderRing() {
+  if (ringTimer) clearInterval(ringTimer);
+  if (ringStopper) clearTimeout(ringStopper);
+  ringTimer = null;
+  ringStopper = null;
+  navigator.vibrate?.(0);
+}
