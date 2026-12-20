@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { db, getBusinessState, meterTurn, recordSignal, schema } from "@dispatch/shared/db";
+import { db, getBusinessState, meterTurn, pushCentralMessage, recordSignal, schema } from "@dispatch/shared/db";
 
 import { recordMessage } from "@/db/queries/conversation";
 import { sendText } from "@/services/whatsapp/client";
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       if (!conversation.botPaused) await recordSignal("takeover");
     }
 
-    const sent = await sendText(conversation.phone, body);
+    const [sent] = await Promise.all([sendText(conversation.phone, body), pushCentralMessage(conversation.phone, body)]);
     // Con su wamid, los acuses de Meta (si lo cobró, si llegó) encuentran el mensaje.
     await recordMessage(conversationId, "agent", body, { waMessageId: sent.ok ? sent.messageId : null, sent: sent.ok });
     return sent;

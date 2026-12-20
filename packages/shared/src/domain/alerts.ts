@@ -34,6 +34,8 @@ export type PushMessage = {
   tag: string;
   /** Cuándo pasó, en milisegundos. */
   at: number;
+  /** Aviso de pedido al domiciliario: suena largo y se queda hasta que lo toque. */
+  order?: boolean;
 };
 
 /** La razón que queda cuando alguien de la central toma el chat por su cuenta

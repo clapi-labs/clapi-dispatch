@@ -13,6 +13,9 @@ const LEVELS = {
   critical: { icon: "/icons/alert-red-192.png", vibrate: [350, 120, 350, 120, 450], requireInteraction: true },
 };
 
+// Pedido nuevo para el domiciliario: va con el celular en el bolsillo.
+const ORDER = { icon: "/icons/icon-192.png", vibrate: [500, 150, 500, 150, 500], requireInteraction: true };
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -21,7 +24,7 @@ self.addEventListener("push", (event) => {
     data = { body: event.data ? event.data.text() : "" };
   }
   const title = data.title || "Clapi";
-  const level = LEVELS[data.severity] || LEVELS.attention;
+  const level = data.order ? ORDER : LEVELS[data.severity] || LEVELS.attention;
   // Siempre se muestra: iPhone retira el permiso si un aviso llega sin notificación.
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -68,11 +71,14 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         event.newSubscription ||
         (options ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: options.applicationServerKey }) : null);
       if (!subscription) return;
-      await fetch("/api/push", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscription: subscription.toJSON() }),
-      });
+      const save = (api) =>
+        fetch(api, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ subscription: subscription.toJSON() }),
+        });
+      // Sin sesión de la central, es el celular de un domiciliario.
+      if ((await save("/api/push")).status === 401) await save("/api/m/push");
     })(),
   );
 });
