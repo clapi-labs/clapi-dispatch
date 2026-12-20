@@ -31,12 +31,18 @@ export async function deleteCourierSubscription(sessionId: number, endpoint: str
 
 type NewOrder = { id: number; code: string; kind: "delivery" | "errand"; originRestaurantName: string };
 
+/**
+ * El aviso de pedido nuevo. El título es corto y empieza por lo importante: el
+ * celular lo corta a unas 10 letras junto al nombre del sitio, y «Pedido nuevo
+ * L-80» salía «Pedido nue…» sin el código. El código es lo que busca el domiciliario.
+ */
 export function newOrderPush(trip: NewOrder, at = Date.now()): PushMessage {
+  const errand = trip.kind === "errand";
   return {
     severity: "attention",
     order: true,
-    title: trip.kind === "errand" ? `Tienes un encargo ${trip.code}` : `Pedido nuevo ${trip.code}`,
-    body: `${trip.originRestaurantName}. Toca para verlo.`,
+    title: `${errand ? "Encargo" : "Nuevo"} ${trip.code}`,
+    body: `Tienes ${errand ? "un nuevo encargo" : "un nuevo pedido"} ${trip.code}. Toca para verlo en tu ruta.`,
     url: "/m",
     tag: `pedido-${trip.id}`,
     at,
@@ -52,7 +58,8 @@ const BODY_MAX = 180;
  * `tag` de un pedido, reemplaza su notificación anterior.
  */
 export function courierNoticePush(title: string, text: string, tag: string, at = Date.now()): PushMessage {
-  const plain = text.replace(/[*_]/g, "").replace(/\s+/g, " ").trim();
+  // Sin las marcas de WhatsApp ni el emoji del comienzo: lo primero que se lee es el código o lo que pasó.
+  const plain = text.replace(/[*_]/g, "").replace(/\s+/g, " ").replace(/^[^\p{L}\p{N}¿¡"«]+/u, "").trim();
   return {
     severity: "attention",
     order: true,
@@ -103,7 +110,7 @@ export async function pushCentralMessage(phone: string, text: string): Promise<v
       .from(couriers)
       .where(and(eq(couriers.active, true), sql`right(regexp_replace(${couriers.phone}, '\\D', '', 'g'), 10) = ${last10}`))
       .limit(1);
-    if (courier) await pushCourier(courier.id, courierNoticePush("Mensaje de la central", text, "central"));
+    if (courier) await pushCourier(courier.id, courierNoticePush("Central", text, "central"));
   } catch (error) {
     console.error(`[avisos] no se pudo avisar el mensaje de la central: ${error}`);
   }

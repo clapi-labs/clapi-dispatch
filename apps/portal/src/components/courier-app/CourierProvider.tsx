@@ -4,15 +4,16 @@ import type { AppHome } from "@dispatch/shared/db";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { newTripIds } from "@/lib/new-orders";
-import { startOrderRing, stopOrderRing, unlockAudio } from "@/lib/sound";
+import { playNewOrder, unlockAudio } from "@/lib/sound";
 
 /**
  * Los pedidos del domiciliario, compartidos por las tres pantallas: un solo
  * sondeo de `/api/m/home` cada 4 s mientras la app está a la vista (y al volver
  * a ella), y un solo lugar donde se mandan sus pasos al bot. Cuando aparece un
- * pedido nuevo, suena fuerte y repetido y sale una pantalla completa hasta que
- * lo toque: es el aviso que reemplaza al mensaje largo de WhatsApp. Con la app
- * cerrada o el celular bloqueado avisa la notificación (sw.js).
+ * pedido nuevo, suena fuerte un par de segundos y sale una franja arriba que se
+ * quita sola: es el aviso que reemplaza al mensaje largo de WhatsApp, y el
+ * pedido ya está en su ruta. Con la app cerrada o el celular bloqueado avisa la
+ * notificación (sw.js), y al abrir la app esas notificaciones se quitan.
  */
 
 const POLL_MS = 4000;
@@ -51,10 +52,7 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
   const known = useRef<Set<number> | null>(null);
   const [incoming, setIncoming] = useState<Incoming | null>(null);
 
-  const dismissIncoming = useCallback(() => {
-    stopOrderRing();
-    setIncoming(null);
-  }, []);
+  const dismissIncoming = useCallback(() => setIncoming(null), []);
 
   const refresh = useCallback(async () => {
     try {
@@ -73,7 +71,7 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
       if (fresh.length) {
         const trip = data.trips.find((t) => t.id === fresh[0])!;
         setIncoming({ id: trip.id, code: trip.code, restaurant: trip.pickup.restaurant, errand: trip.kind === "errand", count: fresh.length });
-        startOrderRing();
+        playNewOrder();
       }
       known.current = ids;
     } catch {
@@ -89,6 +87,13 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
     };
     const id = setInterval(tick, POLL_MS);
     document.addEventListener("visibilitychange", tick);
+    // Con la app a la vista no quedan avisos viejos en la barra del celular.
+    const clearBar = () => {
+      if (document.visibilityState !== "visible") return;
+      void navigator.serviceWorker?.ready.then((reg) => reg.getNotifications().then((list) => list.forEach((n) => n.close()))).catch(() => {});
+    };
+    clearBar();
+    document.addEventListener("visibilitychange", clearBar);
     // El aviso push llegó con la app a la vista: se mira ya, sin esperar el próximo sondeo.
     const onWorker = (event: MessageEvent) => {
       if (event.data?.type === "pedido-nuevo") void refresh();
@@ -100,9 +105,9 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(first);
       clearInterval(id);
       document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", clearBar);
       navigator.serviceWorker?.removeEventListener("message", onWorker);
       window.removeEventListener("pointerdown", unlockAudio);
-      stopOrderRing();
     };
   }, [refresh]);
 

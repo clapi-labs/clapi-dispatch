@@ -78,22 +78,12 @@ export function playAlarm() {
 }
 
 /**
- * El timbre de un pedido nuevo para el domiciliario: fuerte y repetido, hasta
- * que lo toque (o a los 90 s). Dos tonos que se alternan, como un teléfono, y
- * la vibración en cada vuelta. Solo suena con la app a la vista: con la app
- * cerrada o el celular bloqueado el aviso es la notificación (sw.js).
+ * El aviso de un pedido nuevo para el domiciliario, con la app a la vista: dos
+ * «tin-tón» fuertes (≈ 1,8 s) y una vibración, solo para avisar. El pedido ya
+ * está en su ruta. Con la app cerrada o el celular bloqueado avisa la
+ * notificación (sw.js).
  */
-const RING_EVERY_MS = 1600;
-const RING_MAX_MS = 90_000;
-let ringTimer: ReturnType<typeof setInterval> | null = null;
-let ringStopper: ReturnType<typeof setTimeout> | null = null;
-
-function ringOnce() {
-  navigator.vibrate?.([450, 130, 450, 130, 450]);
-  if (!ctx || ctx.state !== "running") return;
-  const audio = ctx;
-  const start = audio.currentTime;
-  // Dos veces «tin-tón»: agudo, grave, agudo, grave.
+function ping(start: number, audio: AudioContext) {
   [988, 740, 988, 740].forEach((freq, i) => {
     const osc = audio.createOscillator();
     const gain = audio.createGain();
@@ -111,21 +101,38 @@ function ringOnce() {
   });
 }
 
-export function isOrderRinging() {
-  return ringTimer !== null;
+export function playNewOrder() {
+  navigator.vibrate?.([350, 120, 350, 120, 350]);
+  if (!ctx || ctx.state !== "running") return;
+  ping(ctx.currentTime, ctx);
+  ping(ctx.currentTime + 0.95, ctx);
 }
 
-export function startOrderRing() {
-  if (ringTimer) return;
-  ringOnce();
-  ringTimer = setInterval(ringOnce, RING_EVERY_MS);
-  ringStopper = setTimeout(stopOrderRing, RING_MAX_MS);
-}
-
-export function stopOrderRing() {
-  if (ringTimer) clearInterval(ringTimer);
-  if (ringStopper) clearTimeout(ringStopper);
-  ringTimer = null;
-  ringStopper = null;
-  navigator.vibrate?.(0);
+/**
+ * La sensación de un paso hecho en la app. Entregar es lo grande: una vibración
+ * que se siente y cuatro notas que suben. Recoger y lo demás, apenas un toque.
+ * `soft` y `big` respetan el silencio del celular: la vibración y el sonido
+ * simplemente no salen si el navegador no los deja.
+ */
+export function playStepDone(kind: "soft" | "big") {
+  if (kind === "big") navigator.vibrate?.([40, 50, 40, 50, 220]);
+  else navigator.vibrate?.(25);
+  if (!ctx || ctx.state !== "running") return;
+  const audio = ctx;
+  const start = audio.currentTime;
+  const notes = kind === "big" ? [523.3, 659.3, 784, 1046.5] : [880];
+  notes.forEach((freq, i) => {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    const t = start + i * 0.11;
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(kind === "big" ? 0.22 : 0.1, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + (kind === "big" && i === notes.length - 1 ? 0.7 : 0.3));
+    osc.connect(gain);
+    gain.connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.75);
+  });
 }
