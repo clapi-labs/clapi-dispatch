@@ -178,6 +178,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
   const tripsToday = new Map(todays.map((r) => [r.courierId, r.trips]));
   const lastDelivered = new Map(delivered.map((d) => [d.courierId, d.last]));
   const route = new Map(routes.map((r) => [r.courierId, r.stops]));
+  const edited = new Set(routes.filter((r) => r.editedAt).map((r) => r.courierId));
 
   return couriers.map((c) => ({
     id: c.id,
@@ -191,6 +192,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     shiftStartedAt: c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today,
     lastDeliveredAt: lastDelivered.get(c.id) ?? null,
     route: route.get(c.id) ?? null,
+    routeEdited: edited.has(c.id),
     returns: returns.get(c.id) ?? [],
     activeTrips: active
       .filter((a) => a.courierId === c.id)

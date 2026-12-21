@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.8"
+ENGINE_VERSION = "2026.12.9"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -62,6 +62,15 @@ DEFAULTS = {
     # paso le costaba 7 min al primero y le ahorraba 14 al segundo (caso 34). Sin canje con demanda
     # muy alta: ahí el pedido espera en el restaurante, no en una maleta.
     "CANJE_A_BORDO": 2.0,
+    # El canje no se acumula: solo si nada de lo que va en la maleta pasa de esto desde que se recogió
+    # hasta que se entrega. Cada pedido nuevo comparaba contra la ruta de ese momento y N-73 (20/12)
+    # quedó 41 min en la maleta con dos canjes seguidos.
+    "CANJE_MALETA_MAX_MIN": 20.0,
+    # Con el pedido nuevo, probar todos los órdenes de la ruta (no solo meterlo en un hueco) si son
+    # hasta tantos. El 20/12 la inserción dejó rutas como «recoge, entrega, recoge el nuevo, lo
+    # entrega, recoge otro» con 16,5 km donde había una de 10,5. No aplica si el domiciliario ordenó
+    # su ruta a mano (`orden_fijo`) ni con regresos o esperas en la ruta.
+    "REORDENAR_MAX_OPCIONES": 2520,
     # Desvío máximo de una moto ocupada cuando hay otra libre o con menos desvío que esto: en demanda
     # baja la equidad pesa 60 % y podía dar una vuelta de 10 min teniendo una moto sin desvío al lado.
     # Si todas las elegibles se desvían más, se queda la mejor de ellas.
@@ -263,8 +272,50 @@ def regreso_urgente(p, demanda):
     return p["tipo"] == "B" and p.get("motivo") == "datafono" and demanda == "baja"
 
 
+def contar_ordenes(paradas):
+    """Cuántos órdenes posibles hay: cada recogida antes de su entrega (n! / 2^pares)."""
+    pares = sum(1 for p in paradas if p["tipo"] == "R")
+    return math.factorial(len(paradas)) // (2 ** pares)
+
+
+def ordenes_posibles(paradas):
+    """Todos los órdenes en que cada pedido se recoge antes de entregarse. Lo ya recogido (solo su
+    entrega) va donde sea. Las dos paradas del pedido nuevo traen pedido=None."""
+    def clave(p):
+        return "nuevo" if p["pedido"] is None else p["pedido"]
+
+    recoger = {clave(p) for p in paradas if p["tipo"] == "R"}
+
+    def armar(hecho, quedan, recogidos):
+        if not quedan:
+            yield list(hecho)
+            return
+        for k, p in enumerate(quedan):
+            if p["tipo"] == "C" and clave(p) in recoger and clave(p) not in recogidos:
+                continue
+            hecho.append(p)
+            yield from armar(hecho, quedan[:k] + quedan[k + 1:], recogidos | ({clave(p)} if p["tipo"] == "R" else set()))
+            hecho.pop()
+
+    yield from armar([], list(paradas), frozenset())
+
+
+def max_en_maleta(secuencia, llegadas, en_maleta):
+    """Lo más que algo de `en_maleta` va en la maleta en esa secuencia: de recogido (o de cuando la
+    ruta lo recoge) a entregado. Lo ya recogido trae `recogido` (minutos, negativo); sin el dato, 0."""
+    recoge = {p["pedido"]: t for p, t in zip(secuencia, llegadas) if p["tipo"] == "R"}
+    peor = 0.0
+    for p, t in zip(secuencia, llegadas):
+        if p["tipo"] != "C" or p["pedido"] not in en_maleta:
+            continue
+        desde = recoge.get(p["pedido"], p.get("recogido"))
+        if desde is not None:
+            peor = max(peor, t - desde)
+    return peor
+
+
 def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=DEFAULTS, demanda="alta",
-                    pendientes=(), restaurante_id=None, canje=True):
+                    pendientes=(), restaurante_id=None, canje=True, reordenar=False):
     """Prueba el pedido nuevo en todas las posiciones de la ruta pendiente de la moto.
 
     paradas: lista ordenada de {"tipo": "R"|"C"|"B"…, "punto": [lat, lon], "pedido": id, "t_listo": min}.
@@ -278,6 +329,7 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     alta, por ejemplo); el que sea del restaurante del pedido nuevo se hace pegado a la recogida.
 
     canje: si se puede pasar R_MAX_A_BORDO_MIN cuando el cliente nuevo gana mucho más (CANJE_A_BORDO).
+    reordenar: además de insertar, probar todos los órdenes de la ruta (`ordenes_posibles`).
     """
     tiempo = tiempo or tiempo_haversine(c)
     nueva_r = {"tipo": "R", "punto": restaurante, "pedido": None, "t_listo": t_listo}
@@ -305,48 +357,59 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     # Mientras la moto espera a un cliente que no contesta ("W", siempre al inicio de la ruta),
     # no puede ir a otro lado: el pedido nuevo solo se puede insertar después de esa espera.
     fijas = next((k for k, p in enumerate(paradas) if p["tipo"] != "W"), len(paradas))
-    for i in range(fijas, len(paradas) + 1):
-        # Con demanda baja, el datáfono va antes de recoger en otro restaurante; en el mismo, la
-        # recogida puede ir justo antes del regreso: es la misma vuelta.
-        urgentes = [p for p in paradas[i:] if regreso_urgente(p, demanda)]
-        if urgentes and not (len(urgentes) == 1 and paradas[i] is urgentes[0] and mismo_lugar(urgentes[0], nueva_r, c)):
+
+    def insertadas():
+        for i in range(fijas, len(paradas) + 1):
+            # Con demanda baja, el datáfono va antes de recoger en otro restaurante; en el mismo, la
+            # recogida puede ir justo antes del regreso: es la misma vuelta.
+            urgentes = [p for p in paradas[i:] if regreso_urgente(p, demanda)]
+            if urgentes and not (len(urgentes) == 1 and paradas[i] is urgentes[0] and mismo_lugar(urgentes[0], nueva_r, c)):
+                continue
+            con_r = paradas[:i] + [nueva_r] + de_paso + paradas[i:]
+            for j in (range(i + 1 + len(de_paso), len(con_r) + 1) if nueva_c else [None]):
+                yield con_r if j is None else con_r[:j] + [nueva_c] + con_r[j:]
+
+    candidatas = insertadas()
+    if reordenar and nueva_c and not de_paso and all(p["tipo"] in ("R", "C") for p in paradas):
+        todas = paradas + [nueva_r, nueva_c]
+        if contar_ordenes(todas) <= c["REORDENAR_MAX_OPCIONES"]:
+            candidatas = ordenes_posibles(todas)
+    for secuencia in candidatas:
+        llegadas, viaje = recorrer(pos, secuencia, tiempo, c["T_PARADA_MIN"])
+        retrasos = {p["pedido"]: t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
+                    if p["tipo"] == "C" and p["pedido"] in entrega_base}
+        retraso = max(retrasos.values(), default=0.0)
+        # Lo que va en la maleta mientras se desvía al pedido nuevo: lo ya recogido y lo que la
+        # ruta recoge antes de la recogida nueva y entrega después de ella.
+        k_nueva = secuencia.index(nueva_r)
+        en_maleta = a_bordo | {p["pedido"] for p in secuencia[:k_nueva] if p["tipo"] == "R"
+                               and any(q["tipo"] == "C" and q["pedido"] == p["pedido"] for q in secuencia[k_nueva:])}
+        retraso_a_bordo = max((v for k, v in retrasos.items() if k in en_maleta), default=0.0)
+        if retraso > c["R_MAX_MIN"]:
             continue
-        con_r = paradas[:i] + [nueva_r] + de_paso + paradas[i:]
-        for j in (range(i + 1 + len(de_paso), len(con_r) + 1) if nueva_c else [None]):
-            secuencia = con_r if j is None else con_r[:j] + [nueva_c] + con_r[j:]
-            llegadas, viaje = recorrer(pos, secuencia, tiempo, c["T_PARADA_MIN"])
-            retrasos = {p["pedido"]: t - entrega_base[p["pedido"]] for p, t in zip(secuencia, llegadas)
-                        if p["tipo"] == "C" and p["pedido"] in entrega_base}
-            retraso = max(retrasos.values(), default=0.0)
-            # Lo que va en la maleta mientras se desvía al pedido nuevo: lo ya recogido y lo que la
-            # ruta recoge antes de la recogida nueva y entrega después de ella.
-            k_nueva = secuencia.index(nueva_r)
-            en_maleta = a_bordo | {p["pedido"] for p in secuencia[:k_nueva] if p["tipo"] == "R"
-                                   and any(q["tipo"] == "C" and q["pedido"] == p["pedido"] for q in secuencia[k_nueva:])}
-            retraso_a_bordo = max((v for k, v in retrasos.items() if k in en_maleta), default=0.0)
-            if retraso > c["R_MAX_MIN"]:
-                continue
-            flexible = retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]
-            if flexible and (nueva_c is None or not canje):
-                continue
-            if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
-                   for p, t in zip(secuencia, llegadas)):
-                continue
-            if any(p["tipo"] == "C" and p["pedido"] in tope_c and t > tope_c[p["pedido"]] + 1e-6
-                   for p, t in zip(secuencia, llegadas)):
-                continue
-            actual = mejor_flexible if flexible else mejor
-            if actual and llegadas[-1] >= actual["fin"]:
-                continue
-            if regresos_con_comida(secuencia, c) > malos_base:
-                continue
-            opcion = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
-                      "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)],
-                      "t_nueva": llegadas[secuencia.index(nueva_c)] if nueva_c else None}
-            if flexible:
-                mejor_flexible = opcion
-            else:
-                mejor = opcion
+        flexible = retraso_a_bordo > c["R_MAX_A_BORDO_MIN"]
+        if flexible and (nueva_c is None or not canje):
+            continue
+        if flexible and max_en_maleta(secuencia, llegadas, en_maleta) > c["CANJE_MALETA_MAX_MIN"]:
+            continue
+        if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
+               for p, t in zip(secuencia, llegadas)):
+            continue
+        if any(p["tipo"] == "C" and p["pedido"] in tope_c and t > tope_c[p["pedido"]] + 1e-6
+               for p, t in zip(secuencia, llegadas)):
+            continue
+        actual = mejor_flexible if flexible else mejor
+        if actual and llegadas[-1] >= actual["fin"]:
+            continue
+        if regresos_con_comida(secuencia, c) > malos_base:
+            continue
+        opcion = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
+                  "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)],
+                  "t_nueva": llegadas[secuencia.index(nueva_c)] if nueva_c else None}
+        if flexible:
+            mejor_flexible = opcion
+        else:
+            mejor = opcion
     if mejor is None:
         return None
     # Pasar el límite de lo que va en la maleta solo si se compara contra una opción que lo respeta y
@@ -484,7 +547,7 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
         # Con demanda muy alta el pedido espera en el restaurante, no en una maleta: sin canje.
         ruta = mejor_insercion(pos, m["paradas"], restaurante, cliente, t_listo, tiempo, c, demanda=demanda,
                                pendientes=m.get("pendientes") or (), restaurante_id=restaurante_id,
-                               canje=nivel != "muy_alta")
+                               canje=nivel != "muy_alta", reordenar=not m.get("orden_fijo", False))
         if ruta is None:
             excluir("retraso", f"Retrasaría más de {c['R_MAX_MIN']:g} min un pedido que ya lleva "
                                f"(o más de {c['R_MAX_A_BORDO_MIN']:g} min uno que ya recogió), "
