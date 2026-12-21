@@ -1,11 +1,11 @@
 "use client";
 
-import type { AppStep, AppTrip } from "@dispatch/shared/db";
+import type { AppHome, AppStep, AppTrip } from "@dispatch/shared/db";
 import { clock, pesos } from "@dispatch/shared/domain/courier-app";
 import { checkReorder } from "@dispatch/shared/domain/route-edit";
 import { Bike, CheckCircle2, CreditCard, Flag, GripVertical, Lock, MapPin, RotateCcw, Store, Undo2, X } from "lucide-react";
 import { Reorder, useDragControls } from "motion/react";
-import { useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import { playStepDone } from "@/lib/sound";
 import { useNow } from "@/lib/use-now";
@@ -43,14 +43,6 @@ const sizeFor = (stops: number): Size => (stops > 8 ? "tight" : stops > 6 ? "com
  */
 export function RouteScreen() {
   const { home, refresh } = useCourierApp();
-  // Mientras arrastra o guarda, el orden que está probando; si no, el de la ruta.
-  const [pending, setPending] = useState<string[] | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "warn" | "danger"; id: number } | null>(null);
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const now = useNow(30_000);
-  const lastWarn = useRef(0);
-
   if (!home) {
     return (
       <div className="flex flex-1 flex-col">
@@ -63,6 +55,17 @@ export function RouteScreen() {
       </div>
     );
   }
+  return <RouteView home={home} refresh={refresh} />;
+}
+
+function RouteView({ home, refresh }: { home: AppHome; refresh: () => Promise<void> }) {
+  // Mientras arrastra o guarda, el orden que está probando; si no, el de la ruta.
+  const [pending, setPending] = useState<string[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; tone: "ok" | "warn" | "danger"; id: number } | null>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const now = useNow(30_000);
+  const lastWarn = useRef(0);
 
   const fixed = home.steps.filter((s) => !s.movable);
   const saved = home.steps.filter((s) => s.movable).map((s) => s.key);
@@ -73,11 +76,11 @@ export function RouteScreen() {
   const gap = SIZE[size].gap;
   const canDrag = order.length >= 2 && !saving;
 
-  const say = (text: string, tone: "ok" | "warn" | "danger") => {
+  const say = useCallback((text: string, tone: "ok" | "warn" | "danger") => {
     const id = Date.now();
     setNotice({ text, tone, id });
     setTimeout(() => setNotice((n) => (n?.id === id ? null : n)), 2600);
-  };
+  }, []);
 
   const reorder = (next: string[]) => {
     if (valid(next)) return setPending(next);
@@ -89,22 +92,31 @@ export function RouteScreen() {
     }
   };
 
-  async function post(body: unknown, done: string) {
-    setSaving(true);
-    const res = await fetch("/api/m/ruta/orden", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
-    const data = (await res?.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
-    await refresh();
-    setPending(null);
-    setSaving(false);
-    if (!res?.ok || !data?.ok) return say(data?.error ?? "No pudimos guardar el orden. Intenta de nuevo.", "danger");
-    playStepDone("soft");
-    say(done, "ok");
-  }
+  const post = useCallback(
+    async (body: unknown, done: string) => {
+      setSaving(true);
+      const res = await fetch("/api/m/ruta/orden", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      await refresh();
+      setPending(null);
+      setSaving(false);
+      if (!res?.ok || !data?.ok) return say(data?.error ?? "No pudimos guardar el orden. Intenta de nuevo.", "danger");
+      playStepDone("soft");
+      say(done, "ok");
+    },
+    [refresh, say],
+  );
 
-  const drop = () => {
+  // Lo último que se probó y lo guardado, en un ref: `drop` no cambia entre dibujos y las tarjetas no se redibujan por eso.
+  const latest = useRef({ pending, saved });
+  useEffect(() => {
+    latest.current = { pending, saved };
+  });
+  const drop = useCallback(() => {
+    const { pending, saved } = latest.current;
     if (!pending || pending.every((k, i) => k === saved[i])) return setPending(null);
     void post({ stops: pending.map(stopOf) }, "Ruta actualizada: los tiempos van con tu orden");
-  };
+  }, [post]);
 
   const open = openKey ? byKey.get(openKey) : null;
   const openTrip = open?.tripId ? (home.trips.find((t) => t.id === open.tripId) ?? null) : null;
@@ -142,20 +154,14 @@ export function RouteScreen() {
             <Road count={total} size={size} />
             <ol className="relative flex flex-col" style={{ gap }}>
               {fixed.map((s, i) => (
-                <StopCard key={s.key} step={s} n={i + 1} trip={tripOf(home.trips, s)} size={size} now={now} locked onOpen={() => setOpenKey(s.key)} />
+                <StopCard key={s.key} step={s} n={i + 1} trip={tripOf(home.trips, s)} size={size} now={now} locked onOpen={setOpenKey} />
               ))}
             </ol>
             <Reorder.Group as="ol" axis="y" values={order} onReorder={reorder} className="relative flex flex-col" style={{ gap, marginTop: fixed.length ? gap : 0 }}>
               {order.map((key, i) => {
                 const s = byKey.get(key);
                 if (!s) return null;
-                return (
-                  <DraggableStop key={key} value={key} disabled={!canDrag} onDrop={drop}>
-                    {(handle) => (
-                      <StopCard step={s} n={fixed.length + i + 1} trip={tripOf(home.trips, s)} size={size} now={now} handle={canDrag ? handle : null} onOpen={() => setOpenKey(s.key)} />
-                    )}
-                  </DraggableStop>
-                );
+                return <DraggableStop key={key} value={key} disabled={!canDrag} onDrop={drop} step={s} n={fixed.length + i + 1} trip={tripOf(home.trips, s)} size={size} now={now} onOpen={setOpenKey} />;
               })}
             </Reorder.Group>
           </div>
@@ -200,7 +206,12 @@ const tripOf = (trips: AppTrip[], s: AppStep) => (s.tripId ? (trips.find((t) => 
  * Una parada que se arrastra solo desde su agarradera y solo tras mantenerla presionada un
  * momento: así la pantalla se desplaza normal y un toque de paso no cambia el orden.
  */
-function DraggableStop({ value, disabled, onDrop, children }: { value: string; disabled: boolean; onDrop: () => void; children: (handle: React.ReactNode) => React.ReactNode }) {
+const DraggableStop = memo(function DraggableStop({
+  value,
+  disabled,
+  onDrop,
+  ...card
+}: { value: string; disabled: boolean; onDrop: () => void } & Omit<StopCardProps, "handle" | "locked">) {
   const controls = useDragControls();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [lifted, setLifted] = useState(false);
@@ -208,31 +219,6 @@ function DraggableStop({ value, disabled, onDrop, children }: { value: string; d
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   };
-
-  const handle = (
-    <span
-      role="button"
-      tabIndex={-1}
-      aria-label="Mantén presionado y arrastra para mover esta parada"
-      onPointerDown={(e) => {
-        if (disabled) return;
-        const event = e.nativeEvent;
-        cancel();
-        timer.current = setTimeout(() => {
-          timer.current = null;
-          setLifted(true);
-          navigator.vibrate?.(15);
-          controls.start(event);
-        }, HOLD_MS);
-      }}
-      onPointerUp={cancel}
-      onPointerCancel={cancel}
-      onContextMenu={(e) => e.preventDefault()}
-      className={`flex w-10 shrink-0 cursor-grab touch-none select-none items-center justify-center self-stretch rounded-xl text-ink-3 active:bg-clapi-soft active:text-clapi ${lifted ? "text-clapi" : ""}`}
-    >
-      <GripVertical size={20} aria-hidden />
-    </span>
-  );
 
   return (
     <Reorder.Item
@@ -245,12 +231,43 @@ function DraggableStop({ value, disabled, onDrop, children }: { value: string; d
         onDrop();
       }}
       whileDrag={{ scale: 1.03, zIndex: 20, boxShadow: "0 12px 28px rgb(13 11 20 / 0.22)" }}
-      className="relative rounded-2xl"
+      // Solo se anima lo que se mueve (transform); nada de recalcular el diseño de toda la lista.
+      layout="position"
+      transition={{ type: "spring", stiffness: 700, damping: 45 }}
+      className="relative rounded-2xl will-change-transform"
     >
-      {children(handle)}
+      <StopCard
+        {...card}
+        lifted={lifted}
+        handle={
+          disabled ? null : (
+            <span
+              role="button"
+              tabIndex={-1}
+              aria-label="Mantén presionado y arrastra para mover esta parada"
+              onPointerDown={(e) => {
+                const event = e.nativeEvent;
+                cancel();
+                timer.current = setTimeout(() => {
+                  timer.current = null;
+                  setLifted(true);
+                  navigator.vibrate?.(15);
+                  controls.start(event);
+                }, HOLD_MS);
+              }}
+              onPointerUp={cancel}
+              onPointerCancel={cancel}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`flex w-10 shrink-0 cursor-grab touch-none select-none items-center justify-center self-stretch rounded-xl text-ink-3 active:bg-clapi-soft active:text-clapi ${lifted ? "text-clapi" : ""}`}
+            >
+              <GripVertical size={20} aria-hidden />
+            </span>
+          )
+        }
+      />
     </Reorder.Item>
   );
-}
+});
 
 const KIND = {
   R: { label: "Recoger", node: "bg-clapi text-white", text: "text-clapi", Icon: Store },
@@ -267,25 +284,20 @@ function readyText(readyAt: string | null, now: number): string | null {
   return at <= now ? "Lista ya" : `Lista en ${Math.max(1, Math.round((at - now) / 60_000))} min`;
 }
 
-function StopCard({
-  step,
-  n,
-  trip,
-  size,
-  now,
-  locked = false,
-  handle = null,
-  onOpen,
-}: {
+type StopCardProps = {
   step: AppStep;
   n: number;
   trip: AppTrip | null;
   size: Size;
   now: number;
   locked?: boolean;
+  lifted?: boolean;
   handle?: React.ReactNode;
-  onOpen: () => void;
-}) {
+  onOpen: (key: string) => void;
+};
+
+/** Se redibuja solo si cambia lo suyo: la app pregunta cada 4 s y al arrastrar se mueven todas. */
+const StopCard = memo(function StopCard({ step, n, trip, size, now, locked = false, handle = null, onOpen }: StopCardProps) {
   const k = KIND[step.kind];
   const place = step.kind === "R" ? (trip?.pickup.restaurant ?? step.text) : step.kind === "C" ? (trip?.delivery.place ?? trip?.delivery.zone ?? step.text) : step.text;
   const eta = step.eta;
@@ -303,7 +315,7 @@ function StopCard({
         </span>
       </div>
       <div className="ml-1 flex min-w-0 flex-1 items-stretch rounded-2xl bg-surface shadow-[0_1px_3px_rgb(13_11_20/0.06),0_0_0_1px_var(--color-line)]">
-        <button type="button" onClick={onOpen} className={`flex min-w-0 flex-1 flex-col justify-center text-left active:bg-sunken/60 ${tight ? "gap-0 px-2.5 py-0.5" : "gap-0.5 px-3 py-1.5"}`}>
+        <button type="button" onClick={() => onOpen(step.key)} className={`flex min-w-0 flex-1 flex-col justify-center text-left active:bg-sunken/60 ${tight ? "gap-0 px-2.5 py-0.5" : "gap-0.5 px-3 py-1.5"}`}>
           <div className="flex items-center gap-1.5">
             {trip && <span className="rounded-md bg-gold px-1.5 text-[11px] font-extrabold leading-5 text-clapi-deep">{trip.code}</span>}
             <span className={`text-[11px] font-extrabold uppercase tracking-wide ${k.text}`}>{k.label}</span>
@@ -323,14 +335,14 @@ function StopCard({
       </div>
     </div>
   );
-}
+});
 
 /**
  * La carretera: una franja con curvas suaves entre parada y parada, con su línea del centro.
  * Va detrás de los nodos, que caen justo en ella. Las tarjetas tienen una altura fija para
  * que cada nodo quede en su punto.
  */
-function Road({ count, size }: { count: number; size: Size }) {
+const Road = memo(function Road({ count, size }: { count: number; size: Size }) {
   const { h, gap } = SIZE[size];
   const step = h + gap;
   const height = count * step;
@@ -351,7 +363,7 @@ function Road({ count, size }: { count: number; size: Size }) {
       <path d={d} fill="none" stroke="#f5c542" strokeWidth={1.6} strokeDasharray="5 6" strokeLinecap="round" />
     </svg>
   );
-}
+});
 
 function Endpoint({ kind, label }: { kind: "start" | "end"; label: string }) {
   const Icon = kind === "start" ? Bike : Flag;

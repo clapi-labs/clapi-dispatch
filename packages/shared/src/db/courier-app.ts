@@ -431,7 +431,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
 }
 
 /** Los pedidos abiertos del domiciliario en el orden de su ruta; el resto, por asignación. */
-export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[]): Promise<AppTrip[]> {
+export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[], at?: LatLng | null): Promise<AppTrip[]> {
   const [rows, route, [me]] = await Promise.all([
     db
       .select({ trip: trips, assignment: assignments, restaurantDetail: restaurants.pickupDetail, restaurantPhone: restaurants.phone })
@@ -441,7 +441,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
       .where(and(eq(assignments.courierId, courierId), openTripCondition()))
       .orderBy(asc(assignments.assignedAt)),
     knownRoute ?? knownCourierRoute(courierId),
-    db.select({ lat: couriers.lat, lng: couriers.lng }).from(couriers).where(eq(couriers.id, courierId)).limit(1),
+    at !== undefined ? Promise.resolve([at]) : db.select({ lat: couriers.lat, lng: couriers.lng }).from(couriers).where(eq(couriers.id, courierId)).limit(1),
   ]);
   // Sin posición no se calcula el viaje: el reloj dice solo la hora.
   const here = me && me.lat !== null && me.lng !== null ? { lat: me.lat, lng: me.lng } : null;
@@ -495,14 +495,13 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   if (!courier) return null;
   // La ruta se arma una vez: de ella salen el pedido que le toca, las paradas y los pendientes.
   const route = await knownCourierRoute(courierId);
-  const [tripList, debts, timed, editState, promised] = await Promise.all([
-    courierAppTrips(courierId, route),
+  // La ruta y la posición se cargan una vez y sirven para todo: la app pregunta cada 4 s.
+  const here = courier.lat !== null && courier.lng !== null ? { lat: courier.lat, lng: courier.lng } : null;
+  const [tripList, debts, timed, editState] = await Promise.all([
+    courierAppTrips(courierId, route, here),
     courierAppDebts(courierId, route),
-    courierRouteEtas(courierId),
+    courierRouteEtas(courierId, undefined, new Date(), { known: route, start: here }),
     routeEditState(courierId, route),
-    route.some((s) => s.tipo === "R")
-      ? db.select({ id: trips.id, at: trips.promisedPickupAt }).from(trips).where(inArray(trips.id, route.filter((s) => s.tipo === "R").map((s) => s.pedido)))
-      : Promise.resolve([]),
   ]);
   // Que la app le traiga el pedido es que lo vio: el aviso por WhatsApp de respaldo (`sendMissedOrderPointers`) ya no
   // hace falta, y el recordatorio de «no ha leído el pedido» tampoco.
@@ -516,7 +515,7 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
     courier: { id: courier.id, name: courier.name, phone: courier.phone, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
     gps: { updatedAt: courier.locationUpdatedAt?.toISOString() ?? null, moving: courier.locationMoving },
     trips: tripList,
-    steps: courierAppSteps(route, timed.etas, new Map(promised.map((p) => [p.id, p.at]))),
+    steps: courierAppSteps(route, timed.etas, timed.promised),
     route: { edited: editState.edited, suggested: editState.suggested, endsAt: timed.endsAt?.toISOString() ?? null, source: timed.source },
     debts,
     now: new Date().toISOString(),
