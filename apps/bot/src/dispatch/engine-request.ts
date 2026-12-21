@@ -56,6 +56,8 @@ export type SnapshotCourier = {
   activeTrips: SnapshotActiveTrip[];
   /** El orden que dejó su última asignación. */
   route: RouteStop[] | null;
+  /** El domiciliario ordenó su ruta a mano en la app: el engine mete el pedido nuevo sin mover lo suyo. */
+  routeEdited?: boolean;
   /** Sus regresos al restaurante (pendientes abiertos, por grupo). */
   returns?: SnapshotReturn[];
 };
@@ -121,6 +123,8 @@ export type EvaluarRequest = {
     paradas: Parada[];
     pendientes: Pendiente[];
     admin: boolean;
+    /** Ordenó su ruta a mano: no se reordena, solo se inserta el pedido nuevo. */
+    orden_fijo?: boolean;
   }[];
   tiempos: "haversine" | "osrm";
   /** Pedidos confirmados con hora prometida que todavía esperan moto (#161). */
@@ -266,6 +270,7 @@ export function buildEvaluarRequest(
           paradas: paradasDe(c, c.activeTrips.filter((t) => t.id !== trip.id), settings.demanda),
           pendientes: pendientesDe(c),
           admin: Boolean(c.isAdmin),
+          ...(c.routeEdited ? { orden_fijo: true } : {}),
         };
       }),
       tiempos: settings.porCalle ? "osrm" : "haversine",

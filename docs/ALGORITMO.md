@@ -196,6 +196,14 @@ Repetidas con esta versión las 42 decisiones de staging que se podían reproduc
 
 Si pesó un pendiente, la `explicacion` lo dice al final: «…; recoge donde tiene un pendiente y paga en la misma vuelta (+8)» o «…; el regreso del datáfono se aplaza por demanda alta». Si la ganadora es admin, también: «Servicio asignado a 17 por prioridad admin (…); es admin (+3.5)» cuando eso la definió, o solo «…; es admin (+3.5)» si ganó por otro factor. Se ve en el mapa del simulador y queda en `engine_evaluations.response`.
 
+### Ruta completa, maleta y sentidos únicos (2026.12.9, en staging)
+
+Del 20/12, a probar en staging antes de producción; la revisión de fondo del enrutamiento está en `docs/PLAN.md` («Rutas del algoritmo»).
+
+- **El canje no se acumula** (`CANJE_MALETA_MAX_MIN` = 20): el canje de la maleta solo vale si nada de lo que va en ella pasa de 20 min desde que se recogió (o desde que la ruta lo recoge) hasta que se entrega (`max_en_maleta`). N-73 quedó 41 min en la maleta con dos canjes seguidos.
+- **Reordenar la ruta entera** (`REORDENAR_MAX_OPCIONES` = 2520): además de meter el pedido nuevo en un hueco, prueba todos los órdenes en que cada pedido se recoge antes de entregarse (`ordenes_posibles`), con las mismas reglas de siempre (retrasos, lo prometido, la maleta). No aplica si el domiciliario ordenó su ruta a mano en la app (`orden_fijo` en la moto, `courier_routes.edited_at`), ni con regresos o esperas en la ruta. Repetidas las 135 decisiones del 20/12 por calle: los km de la misma moto quedan casi iguales (730 → 732) y en varias el pedido nuevo queda de último (se elige la ruta que termina antes); falta decidir con qué se compara.
+- **Sentidos únicos** (`tramo_km` en `calles.py`): si por calle la ida es más de 1,5 veces la vuelta y 0,8 km más larga, se toma la vuelta. Salsa y Ají → Bochalema daba 3,1 km de ida y 0,5 de vuelta (N-60).
+
 ### Margen de despacho y tiempo por parada
 
 Issue #159, desde la versión `2026.12.2`.
