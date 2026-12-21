@@ -103,20 +103,18 @@ async function withAdjustments(rows: SettlementRow[], week: string): Promise<{ r
 
 /**
  * El cuadre semanal de cada moto en la vista de la semana
- * (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). Nada antes de la semana en
- * que empezó a contar, ni para los administradores que también salen.
+ * (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). Todas llevan el botón «Pagó»,
+ * también durante la semana (la central cuadra desde el domingo) y los
+ * administradores que también salen; ellos nunca quedan bloqueados. Nada antes
+ * de la semana en que empezó a contar.
  */
 async function withDues(rows: SettlementRow[], week: string, now = new Date()): Promise<SettlementRow[]> {
   if (week < (await getDuesStart(now))) return rows;
   const ids = rows.map((r) => r.courierId).filter((id) => id > 0);
   if (!ids.length) return rows;
-  const [admins, paid] = await Promise.all([
-    db.select({ id: schema.couriers.id }).from(schema.couriers).where(and(inArray(schema.couriers.id, ids), eq(schema.couriers.isAdmin, true))),
-    weekPayments(week, ids),
-  ]);
-  const exempt = new Set(admins.map((a) => a.id));
+  const paid = await weekPayments(week, ids);
   return rows.map((r) => {
-    if (r.courierId <= 0 || exempt.has(r.courierId)) return r;
+    if (r.courierId <= 0) return r;
     const paidAt = paid.get(r.courierId) ?? null;
     return { ...r, dues: { status: duesStatus(week, paidAt !== null, now), paidAt: paidAt?.toISOString() ?? null } };
   });
