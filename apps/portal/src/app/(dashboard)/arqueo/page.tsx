@@ -101,8 +101,8 @@ export default function ArqueoPage() {
   const isWeek = tab === "semana";
   const dayLabel = isWeek ? "" : tab === today ? "hoy" : `el ${longDate(tab).toLowerCase()}`;
   const days = data.days ?? [];
-  // La columna de cuadre sale en la vista de la semana desde que cuenta el cuadre y ya terminó.
-  const dues = isWeek ? data.couriers.filter((r) => r.dues && r.dues.status !== "open") : [];
+  // La columna de cuadre sale en la vista de la semana desde que cuenta el cuadre, también mientras la semana sigue abierta.
+  const dues = isWeek ? data.couriers.filter((r) => r.dues) : [];
   const showDues = dues.length > 0;
   const unpaid = dues.filter((r) => r.dues?.status !== "paid").length;
   const cols = showDues ? "md:grid-cols-[1fr_7rem_9rem_11rem_9rem]" : "md:grid-cols-[1fr_7rem_9rem_11rem]";
@@ -522,12 +522,12 @@ function paidLabel(iso: string) {
 
 /**
  * El cuadre de una moto en la semana: «Pagó» para marcarlo (en rojo si ya
- * venció el plazo) o, ya marcado, cuándo, y al tocarlo se puede quitar. Nada
- * para los administradores ni las semanas sin terminar.
+ * venció el plazo) o, ya marcado, cuándo, y al tocarlo se puede quitar. Sale
+ * siempre, también con la semana abierta y para los administradores.
  */
 function DuesButton({ row, onPaid, onUndo }: { row: SettlementRow; onPaid: () => void; onUndo: () => void }) {
   const dues = row.dues;
-  if (!dues || dues.status === "open") return null;
+  if (!dues) return null;
   if (dues.status === "paid") {
     return (
       <button type="button" onClick={onUndo} title="Tocar para quitar el pago" className="flex items-center gap-1 rounded-lg bg-ok-soft px-2.5 py-1.5 text-xs font-semibold text-ok can-hover:hover:brightness-95">
