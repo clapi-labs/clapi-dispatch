@@ -28,9 +28,9 @@ La agencia nunca le escribe al cliente final. Con él hablan el restaurante y, s
 Cada moto le paga a la agencia su parte (10 %) de lo que generó de lunes a domingo; la central cuadra con ellos los martes. La regla:
 
 - **Plazo:** la semana de lunes a domingo se cuadra hasta el **miércoles siguiente a las 06:00** (hora de Colombia). Por ejemplo, la del 7 al 13 de diciembre vence el miércoles 16 a las 06:00 Cuenta lo mismo que Finanzas: entregados y cancelados con cobro. Una semana sin nada generado no se debe.
-- **Quién:** todas las motos menos los administradores que también salen (`couriers.is_admin`) y las motos del simulador.
+- **Quién:** todas las motos menos los administradores que también salen (`couriers.is_admin`) y las motos del simulador. Eso es para el bloqueo: el botón «Pagó» de Finanzas lo tienen todas, administradores incluidos.
 - **Desde cuándo:** desde la semana siguiente a la primera vez que corre (`settings.weekly_dues.desde`), para que nadie quede bloqueado por semanas que ya pagó antes de que existiera.
-- **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** (en rojo con «Debe» si ya venció). Marcado, se ve «✓ Pagó · mar 09:40» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
+- **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** desde el primer día de la semana (la central cuadra desde el domingo), en rojo con «Debe» si ya venció. Marcarlo antes del plazo no le manda ningún mensaje a la moto. Marcado, se ve «✓ Pagó · mar 09:40» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
 - **Al vencer el plazo** (el tick lo revisa cada minuto):
   - La moto conectada y libre que debe queda desconectada y recibe «⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.». Si la ventana de 24 horas de WhatsApp ya se cerró, el mensaje no llega y lo ve al escribir.
   - La que lleva pedidos los termina: el algoritmo ya no le da más y queda desconectada con el mismo mensaje al entregar el último.
