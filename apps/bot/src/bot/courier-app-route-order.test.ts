@@ -12,7 +12,7 @@ import { assignedTrip, getAssignment, getCourier, getTrip, installMocks, outbox,
  * El orden de la ruta en la app de los domiciliarios (docs/APP-MOTORIZADOS.md,
  * «La ruta sugerida»): solo marca la primera parada que le falta (todo lo demás
  * se rechaza en el servidor) y, para hacer otra antes, cambia el orden en
- * «Ordenar»; los tiempos van siempre con el orden que hace. Incluye muchos
+ * «Ruta»; los tiempos van siempre con el orden que hace. Incluye muchos
  * domiciliarios a la vez. WhatsApp y OpenAI son simulados; el resto es el
  * Postgres de pruebas. Sin `TEST_DATABASE_URL` se salta.
  */
@@ -189,7 +189,7 @@ describe("courier-app-route-order.ts: el orden de la ruta (Postgres)", { skip: i
     });
   });
 
-  describe("«Ordenar»: el domiciliario cambia el orden (la ruta sugerida)", () => {
+  describe("«Ruta»: el domiciliario cambia el orden (la ruta sugerida)", () => {
     it("entrega el cercano antes de seguir con el lejano (Alejandra, 20/12): reordena y luego marca", async () => {
       const w = await appWorld();
       const far = await knownTrip(w, { code: "B-01" });

@@ -136,7 +136,7 @@ export type TurnStop = { tipo: "R" | "C" | "W" | "V" | "B"; pedido: number };
 
 /**
  * La app solo deja marcar la primera parada que le falta. El orden lo sugiere el
- * algoritmo, pero el domiciliario lo puede cambiar en «Ordenar» (`domain/route-edit.ts`):
+ * algoritmo, pero el domiciliario lo puede cambiar en «Ruta» (`domain/route-edit.ts`):
  * primero reordena y luego marca, así los tiempos siempre van con el orden que hace.
  * Pura: el portal la usa para pintar y el bot para negar el toque fuera de turno.
  */
@@ -159,7 +159,7 @@ export function debtFree(route: readonly TurnStop[], groupIds: readonly number[]
 /** Lo que se le dice cuando toca algo que no es lo que sigue. `next`: la línea de la parada que sí toca. */
 export function outOfTurnMessage(next: string | null): string {
   return next
-    ? `Todavía no te toca: ahora ${next.charAt(0).toLowerCase()}${next.slice(1)}. Si te conviene hacer otra antes, cambia el orden en «Ordenar».`
+    ? `Todavía no te toca: ahora ${next.charAt(0).toLowerCase()}${next.slice(1)}. Si te conviene hacer otra antes, cambia el orden en «Ruta».`
     : "Todavía no te toca ese pedido: la central te avisa cuando sea su turno.";
 }
 

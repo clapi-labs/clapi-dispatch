@@ -1,17 +1,18 @@
 "use client";
 
-import { History, ShoppingBag, User, Wallet } from "lucide-react";
+import { History, Route, ShoppingBag, User, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
   { href: "/m", label: "Pedidos", icon: ShoppingBag },
+  { href: "/m/ruta", label: "Ruta", icon: Route },
   { href: "/m/historial", label: "Historial", icon: History },
   { href: "/m/finanzas", label: "Finanzas", icon: Wallet },
   { href: "/m/perfil", label: "Perfil", icon: User },
 ] as const;
 
-/** Barra inferior oscura y compacta (4 pestañas equilibradas, altura reducida para cero scroll). */
+/** Barra inferior oscura y compacta (5 pestañas, altura reducida para cero scroll). */
 export function TabBar() {
   const pathname = usePathname();
   return (

@@ -51,18 +51,18 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 7. Demora del restaurante: ¿los 10 minutos de tolerancia cuentan desde la hora acordada? ¿Liberar al domiciliario es automático o lo decide la central?
 8. ¿Le sirven los 30 minutos del aviso del datáfono, y el texto del aviso de portería?
 
-## Rutas del algoritmo (20/12, siguiente después de «Mi ruta»)
+## Rutas del algoritmo (20/12, siguiente después de la pestaña «Ruta»)
 
 El 20/12 hubo 10 rutas ilógicas de 135 decisiones (1 a 4 los días anteriores): rutas al menos 1,2 km y 25 % más largas que el mejor orden posible, medidas por calle. Lo que hay que cambiar:
 
-- **Reorganizar toda la ruta, no solo meter el pedido nuevo en un hueco** (`mejor_insercion` respeta el orden de lo que ya tiene): N-30 quedó «recoge, entrega, recoge el nuevo, lo entrega, recoge otro» con 16,5 km donde había una de 10,5. Si el domiciliario ordenó la suya en «Mi ruta», respetarla.
+- **Reorganizar toda la ruta, no solo meter el pedido nuevo en un hueco** (`mejor_insercion` respeta el orden de lo que ya tiene): N-30 quedó «recoge, entrega, recoge el nuevo, lo entrega, recoge otro» con 16,5 km donde había una de 10,5. Si el domiciliario ordenó la suya en «Ruta», respetarla.
 - **El canje de la maleta (2026.12.8) se acumula:** cada pedido nuevo compara contra la ruta de ese momento, y N-73 (Franco) quedó 41 min en la maleta con dos canjes seguidos. Contar lo que ya se retrasó a ese cliente y poner un tope al tiempo en la maleta.
 - **Las vías de un solo sentido del OSRM:** Salsa y Ají → Bochalema da 3,1 km de ida y 0,5 de vuelta (N-60, Juan). En la app ya se corrige (`legKm`); falta en el engine (`apps/engine/calles.py`).
 - **Medir cada versión contra las decisiones reales** de los días anteriores, por calle, antes de subirla (el análisis del 20/12 está hecho a mano; volverlo un script).
 
 ## App de los domiciliarios
 
-La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Desde el 20/12 el domiciliario puede cambiar el orden de su ruta («Ordenar» → Mi ruta) y ve el teléfono del restaurante. Falta:
+La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Desde el 20/12 el domiciliario puede cambiar el orden de su ruta (pestaña «Ruta», arrastrando) y ve el teléfono del restaurante. Falta:
 
 - **Mandar el enlace a los 19 domiciliarios** el día de la salida: escriben «hola» o «app» (así la ventana de 24 h de WhatsApp está abierta), o la central lo manda desde Flota a quien haya escrito hoy.
 - **El reloj, de la pantalla a los avisos** ([APP-MOTORIZADOS](APP-MOTORIZADOS.md), «A tiempo o atrasado»): recordarle por WhatsApp o push cuando le toca salir y no se ha movido en 5 min; contar en el engine lo que se demora en cada parada (la entrega o la recogida que tarda más de lo calculado retrasa lo que sigue); y, con pruebas, avisar al restaurante que la moto llega más tarde. Calibrar los márgenes (`TIMING`) y medir el viaje con OSRM como el engine en producción.

@@ -297,7 +297,7 @@ export type AppStep = {
   tripId: number | null;
   /** «Recoge A-08 en Donde Lucho», «Entrega A-07 (El Caney)»: sin dirección del cliente. */
   text: string;
-  /** Se puede mover en «Mi ruta»: recoger, entregar o regresar al restaurante. */
+  /** Se puede mover en «Ruta»: recoger, entregar o regresar al restaurante. */
   movable: boolean;
   /** Recoger: cuándo está lista la comida y qué se le prometió al restaurante (ISO). */
   readyAt: string | null;
