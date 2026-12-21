@@ -710,6 +710,11 @@ export const courierRoutes = pgTable("courier_routes", {
     .primaryKey()
     .references(() => couriers.id, { onDelete: "cascade" }),
   stops: jsonb("stops").notNull().$type<RouteStop[]>(),
+  /** El orden que propuso el engine en su última asignación. Si el domiciliario cambió el orden
+   *  en la app, `stops` es el suyo y este queda para volver a la sugerida. */
+  suggested: jsonb("suggested").$type<RouteStop[]>(),
+  /** Cuándo el domiciliario cambió el orden a mano; nulo si sigue el del engine. */
+  editedAt: timestamp("edited_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

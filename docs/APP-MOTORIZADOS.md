@@ -77,19 +77,25 @@ Todo es suave a propósito: un minuto tarde no puede estresar a nadie. Cuando ti
 
 Al marcar un paso sale arriba un aviso corto: «Pedido A-56 entregado», «Pedido A-56 en portería», «Pedido A-56 recogido»…
 
-## La ruta manda
+## La ruta sugerida
 
-El domiciliario **no escoge por dónde ir**: la app le dice qué sigue y solo tiene que marcar. Los tiempos prometidos a los restaurantes dependen de que cada quien haga la ruta que calculó el algoritmo (`courier_routes`, la misma que ven Flota y los mensajes de WhatsApp); si entrega antes de recoger lo que la ruta dice, se descuadran todos.
+El sistema **sugiere** el orden (el `plan` del algoritmo) y el domiciliario lo puede cambiar: es quien está en la calle y ve la demora de un restaurante, el tráfico o un error del mapa. Desde el 20/12; antes la ruta mandaba y no se podía cambiar (rutas como «entrega a 3 km y vuelve por el que queda a 600 m» no tenían salida).
 
-- **Pedidos** muestra solo el paso de ahora, con su botón (la primera parada de la ruta). Lo que sigue se ve en la barra de arriba, una parada por pastilla en el orden de la ruta («A-51 Recoger», «A-52 Recoger», «A-51 Entregar»…, se desliza hacia la derecha); tocar una abre una vista previa de solo lectura con un botón para volver al paso de ahora. Antes de recoger, la tarjeta dice a dónde va («Entrega en»); al entregar solo quedan las indicaciones.
-- **El servidor lo exige**, no solo la pantalla: el bot rechaza (`out_of_turn`, 409) cualquier paso sobre un pedido que no es el de la primera parada, y el mensaje dice cuál sigue («Todavía no te toca. Sigue la ruta: ahora recoge A-11 en…»). Un toque viejo o de otro celular sigue siendo «stale» si ya no aplica a la fase.
-- Si el algoritmo reordena la ruta, el turno cambia con ella en el siguiente toque o refresco.
-- Un pedido que todavía no se le avisó (espera su turno, `notified_at` nulo) no está en la ruta que conoce y no se puede tocar.
-- **Pendientes de regreso:** el datáfono o el pedido a devolver es una parada más (`B`) y se cierra cuando es la primera. La plata que la central no ha pedido pasar a pagar solo se cierra con la ruta vacía; con pedidos por hacer dice «La central te dice cuándo pasar».
+- **Pedidos** muestra solo el paso de ahora, con su botón (la primera parada de la ruta), y arriba «Después: …» con un enlace a **Ruta**.
+- **Ruta** (pestaña, `RouteScreen`): las paradas sobre una carretera dibujada, numeradas 1, 2, 3… en el orden en que las va a hacer, desde «Tú, ahora» hasta «Terminas a las…». Cada una dice a qué hora llegaría, cuándo está lista la comida («Lista en 12 min») y, si es una recogida que se pasa de lo prometido, cuánto («6 min tarde»). Con más paradas se hacen más chicas: hasta 5 pedidos (10 paradas) caben sin desplazarse. Tocar una abre su detalle (a dónde va, teléfono del restaurante o del cliente, cobro y «Cancelar pedido» si aún no la recogió).
+- **Cambiar el orden arrastrando**: se mantiene presionada la agarradera (⠿) un momento (220 ms, vibra) y se arrastra; al soltar queda guardado, sin botón, y las horas se recalculan. Un toque de paso o desplazar la pantalla no mueve nada. Una entrega no pasa por encima de su recogida: la tarjeta se queda justo debajo y se le dice por qué.
+- **Se mide por calle** con el OSRM propio (`courierRouteEtas`, `db/route-edit.ts`), a 25 km/h, 1 min por parada y esperando la comida, como el algoritmo. Las vías de un solo sentido a veces dan una vuelta enorme en un sentido (3,1 km donde de vuelta son 0,5): si la ida es mucho más larga que la vuelta se toma la vuelta (`legKm`). Si OSRM no responde, línea recta × 1,3.
+- **Lo guardado** (`/api/m/ruta/orden`) es su orden como el de todos: la app, Flota, los mensajes y el algoritmo, que mete los pedidos nuevos en el mejor hueco **sin mover lo suyo**. Se valida en el servidor (`checkReorder`): no se entrega antes de recoger, y si la ruta cambió mientras ordenaba (entró o salió un pedido) se le pide revisarla otra vez. Lo urgente (esperar a un cliente que no contesta, devolver un pedido) va siempre primero y no se mueve. Los pedidos que todavía no se le avisaron se quedan donde estaban en el plan.
+- **Volver a la sugerida**: el orden del algoritmo queda guardado aparte (`courier_routes.suggested`; `edited_at` dice que el de ahora es suyo). «Ruta» dice «Tu orden» mientras siga el suyo, o «Sugerida».
+- **Primero ordena, luego marca**: el servidor sigue aceptando solo la primera parada (`out_of_turn`, 409), y el mensaje le dice cuál sigue y que puede cambiar el orden en «Ruta». Así los tiempos siempre van con el orden que de verdad hace.
+- Al restaurante no se le escribe cuando cambia el orden: sigue el aviso de «va un poco tarde» de siempre.
+- **Pendientes de regreso:** el datáfono o el pedido a devolver es una parada más (`B`), se puede mover y se cierra cuando es la primera. La plata que la central no ha pedido pasar a pagar solo se cierra con la ruta vacía.
 - **Encargos** no tienen paradas (la central los sigue por su chat): se cierran cuando quiera.
 - La central no queda atada: desde el portal marca lo que necesite.
+- **El teléfono del restaurante** sale al recoger y en el detalle de una recogida en «Ruta» (llamar o escribir por una demora). El del cliente, solo desde que tiene el pedido.
+- **Siempre en claro**: la app declara `color-scheme: only light` (en el CSS y en la etiqueta `color-scheme`), así el modo oscuro para sitios del celular (Chrome, Samsung Internet) no invierte sus colores (20/12).
 
-La regla pura está en `tripInTurn`, `debtInTurn` y `debtFree` (`domain/courier-app.ts`); el portal la usa para pintar y el bot para negar.
+La regla del turno está en `tripInTurn`, `debtInTurn` y `debtFree` (`domain/courier-app.ts`); la de reordenar y las horas, en `domain/route-edit.ts`.
 
 ## Cómo entra
 

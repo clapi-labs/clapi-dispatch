@@ -109,13 +109,14 @@ export async function assignTripTo(
   return null;
 }
 
-/** El orden de paradas que dejó la última asignación de la moto. */
+/** El orden de paradas que dejó la última asignación de la moto: es también la ruta sugerida.
+ *  Si el domiciliario había cambiado el orden, el engine ya lo respetó al meter el pedido nuevo. */
 export async function saveCourierRoute(courierId: number, stops: RouteStop[]) {
   const now = new Date();
   await db
     .insert(courierRoutes)
-    .values({ courierId, stops, updatedAt: now })
-    .onConflictDoUpdate({ target: courierRoutes.courierId, set: { stops, updatedAt: now } });
+    .values({ courierId, stops, suggested: stops, updatedAt: now })
+    .onConflictDoUpdate({ target: courierRoutes.courierId, set: { stops, suggested: stops, updatedAt: now } });
 }
 
 /**

@@ -43,7 +43,7 @@ export async function performCourierAppAction(courierId: number, input: CourierA
     const debt = await getReturnDebt(input.debtId);
     if (!debt || debt.courierId !== courierId) return { ok: false, reason: "not_mine", message: "Ese pendiente no es tuyo." };
     if (debt.resolvedAt) return { ok: true };
-    // La ruta manda: el regreso se hace cuando le toca, no antes (descuadraría los tiempos prometidos).
+    // El regreso se hace cuando le toca en su ruta (la puede reordenar en «Ruta»), no antes.
     const route = await knownCourierRoute(courierId);
     if (!debtFree(route, await returnGroupDebtIds(debt.id))) return outOfTurn(route);
     const closed = await resolveReturnDebtGroup(debt.id, { kind: "courier" });
@@ -66,7 +66,7 @@ export async function performCourierAppAction(courierId: number, input: CourierA
   if (!canDo(phase, row.trip.kind, input.action)) return { ok: false, reason: "stale", message: STALE };
   // Cancelar no es un paso de la ruta: se puede en cualquier momento.
   if (input.action === "decline") return decline(courier, row.trip);
-  // La ruta manda: solo se marca la primera parada que falta. Un encargo no tiene paradas.
+  // Solo se marca la primera parada que falta; para hacer otra antes, reordena en «Ruta». Un encargo no tiene paradas.
   if (row.trip.kind === "delivery") {
     const route = await knownCourierRoute(courierId);
     if (!tripInTurn(route, tripId)) return outOfTurn(route);

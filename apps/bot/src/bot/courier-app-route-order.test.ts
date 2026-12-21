@@ -3,16 +3,16 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { courierAppHome, db, declareReturnDebt, openReturnDebts, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { courierAppHome, db, declareReturnDebt, openReturnDebts, reorderCourierRoute, restoreSuggestedRoute, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, createTrip, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, getAssignment, getCourier, getTrip, installMocks, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world, type World } from "@/test-support/bot-env";
 
 /**
  * El orden de la ruta en la app de los domiciliarios (docs/APP-MOTORIZADOS.md,
- * «La ruta manda»): el domiciliario no escoge por dónde ir, solo marca la
- * primera parada que le falta; todo lo demás se rechaza en el servidor para que
- * los tiempos prometidos a los restaurantes no se descuadren. Incluye muchos
+ * «La ruta sugerida»): solo marca la primera parada que le falta (todo lo demás
+ * se rechaza en el servidor) y, para hacer otra antes, cambia el orden en
+ * «Ruta»; los tiempos van siempre con el orden que hace. Incluye muchos
  * domiciliarios a la vez. WhatsApp y OpenAI son simulados; el resto es el
  * Postgres de pruebas. Sin `TEST_DATABASE_URL` se salta.
  */
@@ -92,7 +92,7 @@ function randomPlan(ids: number[], random: () => number): Stop[] {
   return plan;
 }
 
-describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integrationSkip }, () => {
+describe("courier-app-route-order.ts: el orden de la ruta (Postgres)", { skip: integrationSkip }, () => {
   after(async () => {
     restoreMocks();
     await closeTestDatabase();
@@ -186,6 +186,62 @@ describe("courier-app-route-order.ts: la ruta manda (Postgres)", { skip: integra
       const home = await courierAppHome(w.courier.id);
       assert.equal(home?.steps[0].key, `R:${a.id}`, "A sigue primero");
       assert.equal(reason(await act(w.courier.id, { action: "delivered", tripId: b.id })), "out_of_turn");
+    });
+  });
+
+  describe("«Ruta»: el domiciliario cambia el orden (la ruta sugerida)", () => {
+    it("entrega el cercano antes de seguir con el lejano (Alejandra, 20/12): reordena y luego marca", async () => {
+      const w = await appWorld();
+      const far = await knownTrip(w, { code: "B-01" });
+      const near = await knownTrip(w, { code: "B-02" });
+      await saveCourierRoute(w.courier.id, [{ tipo: "R", pedido: far.id }, { tipo: "C", pedido: far.id }, { tipo: "R", pedido: near.id }, { tipo: "C", pedido: near.id }]);
+      assert.equal(reason(await act(w.courier.id, { action: "picked", tripId: far.id })), "ok");
+      // Sin reordenar no puede ir por el cercano.
+      assert.equal(reason(await act(w.courier.id, { action: "picked", tripId: near.id })), "out_of_turn");
+
+      assert.deepEqual(await reorderCourierRoute(w.courier.id, [{ tipo: "R", pedido: near.id }, { tipo: "C", pedido: near.id }, { tipo: "C", pedido: far.id }]), { ok: true });
+      const home = await courierAppHome(w.courier.id);
+      assert.deepEqual(home?.steps.map((s) => s.key), [`R:${near.id}`, `C:${near.id}`, `C:${far.id}`]);
+      assert.equal(home?.route.edited, true);
+      assert.deepEqual(home?.route.suggested?.map((s) => `${s.tipo}:${s.pedido}`), [`C:${far.id}`, `R:${near.id}`, `C:${near.id}`]);
+      assert.equal(reason(await act(w.courier.id, { action: "picked", tripId: near.id })), "ok");
+      assert.equal(reason(await act(w.courier.id, { action: "delivered", tripId: near.id })), "ok");
+      assert.equal(reason(await act(w.courier.id, { action: "delivered", tripId: far.id })), "ok");
+    });
+
+    it("no deja entregar antes de recoger, ni guardar si la ruta cambió mientras ordenaba", async () => {
+      const w = await appWorld();
+      const a = await knownTrip(w, { code: "B-11" });
+      const b = await knownTrip(w, { code: "B-12" });
+      await saveCourierRoute(w.courier.id, [{ tipo: "R", pedido: a.id }, { tipo: "C", pedido: a.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: b.id }]);
+      assert.deepEqual(await reorderCourierRoute(w.courier.id, [{ tipo: "C", pedido: a.id }, { tipo: "R", pedido: a.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: b.id }]), { ok: false, reason: "deliver_before_pickup" });
+      assert.deepEqual(await reorderCourierRoute(w.courier.id, [{ tipo: "R", pedido: a.id }, { tipo: "C", pedido: a.id }]), { ok: false, reason: "changed" });
+      const home = await courierAppHome(w.courier.id);
+      assert.equal(home?.route.edited, false);
+      assert.equal(home?.steps[0].key, `R:${a.id}`);
+    });
+
+    it("un pedido nuevo del algoritmo respeta lo suyo y «Volver a la sugerida» trae el del sistema", async () => {
+      const w = await appWorld();
+      const a = await knownTrip(w, { code: "B-21" });
+      const b = await knownTrip(w, { code: "B-22" });
+      await saveCourierRoute(w.courier.id, [{ tipo: "R", pedido: a.id }, { tipo: "C", pedido: a.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: b.id }]);
+      await reorderCourierRoute(w.courier.id, [{ tipo: "R", pedido: b.id }, { tipo: "R", pedido: a.id }, { tipo: "C", pedido: b.id }, { tipo: "C", pedido: a.id }]);
+      await restoreSuggestedRoute(w.courier.id);
+      const home = await courierAppHome(w.courier.id);
+      assert.deepEqual(home?.steps.map((s) => s.key), [`R:${a.id}`, `C:${a.id}`, `R:${b.id}`, `C:${b.id}`]);
+      assert.equal(home?.route.edited, false);
+    });
+
+    it("un pedido que todavía no conoce se queda en su lugar al guardar su orden", async () => {
+      const w = await appWorld();
+      const a = await knownTrip(w, { code: "B-31" });
+      const b = await knownTrip(w, { code: "B-32" });
+      const hidden = (await assignedTrip(w, { code: "B-33" })).trip; // sin notifiedAt
+      await saveCourierRoute(w.courier.id, [{ tipo: "R", pedido: a.id }, { tipo: "C", pedido: a.id }, { tipo: "R", pedido: hidden.id }, { tipo: "C", pedido: hidden.id }, { tipo: "R", pedido: b.id }, { tipo: "C", pedido: b.id }]);
+      assert.deepEqual(await reorderCourierRoute(w.courier.id, [{ tipo: "R", pedido: b.id }, { tipo: "C", pedido: b.id }, { tipo: "R", pedido: a.id }, { tipo: "C", pedido: a.id }]), { ok: true });
+      const [saved] = await db.select().from(schema.courierRoutes).where(eq(schema.courierRoutes.courierId, w.courier.id));
+      assert.deepEqual(saved.stops.map((s) => `${s.tipo}:${s.pedido}`), [`R:${b.id}`, `C:${b.id}`, `R:${a.id}`, `C:${a.id}`, `R:${hidden.id}`, `C:${hidden.id}`]);
     });
   });
 

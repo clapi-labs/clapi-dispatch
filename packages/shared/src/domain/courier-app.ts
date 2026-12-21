@@ -135,11 +135,10 @@ export function canDo(phase: TripPhase, kind: "delivery" | "errand", action: App
 export type TurnStop = { tipo: "R" | "C" | "W" | "V" | "B"; pedido: number };
 
 /**
- * El domiciliario no elige por dónde ir: la ruta (la del algoritmo, con los
- * tiempos prometidos a los restaurantes) manda, y la app solo le deja marcar la
- * primera parada que le falta. Así nadie entrega antes de recoger lo que la
- * ruta dice, y los tiempos prometidos no se descuadran. Pura: el portal la usa
- * para pintar y el bot para negar el toque fuera de turno.
+ * La app solo deja marcar la primera parada que le falta. El orden lo sugiere el
+ * algoritmo, pero el domiciliario lo puede cambiar en «Ruta» (`domain/route-edit.ts`):
+ * primero reordena y luego marca, así los tiempos siempre van con el orden que hace.
+ * Pura: el portal la usa para pintar y el bot para negar el toque fuera de turno.
  */
 export function tripInTurn(route: readonly TurnStop[], tripId: number): boolean {
   const first = route[0];
@@ -159,7 +158,9 @@ export function debtFree(route: readonly TurnStop[], groupIds: readonly number[]
 
 /** Lo que se le dice cuando toca algo que no es lo que sigue. `next`: la línea de la parada que sí toca. */
 export function outOfTurnMessage(next: string | null): string {
-  return next ? `Todavía no te toca. Sigue la ruta: ahora ${next.charAt(0).toLowerCase()}${next.slice(1)}.` : "Todavía no te toca ese pedido: la central te avisa cuando sea su turno.";
+  return next
+    ? `Todavía no te toca: ahora ${next.charAt(0).toLowerCase()}${next.slice(1)}. Si te conviene hacer otra antes, cambia el orden en «Ruta».`
+    : "Todavía no te toca ese pedido: la central te avisa cuando sea su turno.";
 }
 
 /**

@@ -25,6 +25,7 @@
     "./domain/weekly-dues": "./src/domain/weekly-dues.ts",
     "./domain/courier-app": "./src/domain/courier-app.ts",
     "./domain/courier-timing": "./src/domain/courier-timing.ts",
+    "./domain/route-edit": "./src/domain/route-edit.ts",
     "./auth/password": "./src/auth/password.ts",
     "./media": "./src/media/index.ts"
   },
