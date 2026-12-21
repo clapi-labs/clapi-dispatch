@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 
 import { completeCourierOnboarding, declareReturnDebt, db, getReturnDebt, openReturnDebts, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { DUES_BLOCKED_TEXT } from "@dispatch/shared";
-import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
+import { addDays, bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createConversation, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
@@ -1095,7 +1095,9 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       async function owesOldWeek(w: World) {
         await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
         const { trip } = await assignedTrip(w);
-        const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+        // Al mediodía de hace tres semanas: entre la medianoche y la 1:30 la jornada todavía es la del día
+        // anterior, y la semana del cuadre salía distinta de `weekStart(bogotaDate(at))` (fallaba los lunes de madrugada).
+        const at = new Date(`${addDays(bogotaDate(new Date()), -21)}T12:00:00-05:00`);
         await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
         await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
         await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));
