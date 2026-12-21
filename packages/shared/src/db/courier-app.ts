@@ -8,11 +8,13 @@ import { appActionsFor, appActionsOutOfTurn, APP_PHASE, debtFree, deliveryPlace,
 import { isBeforePickup, phaseSince, tripPhase, type TripPhase } from "../domain/phase";
 import { TIMING, travelMinutes, type StepTiming } from "../domain/courier-timing";
 import { routeLineText } from "../domain/route";
+import { isMovable, type StopEta } from "../domain/route-edit";
 import { DEBT_REASON_LABEL, type ReturnDebtReason } from "../domain/return-debts";
 import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues";
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
+import { courierRouteEtas, routeEditState } from "./route-edit";
 import { assignments, courierAdjustments, dispatchOffers, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
 import { openTripCondition, returnTripToDispatch } from "./trip-lifecycle";
 
@@ -252,6 +254,8 @@ export type AppTrip = {
     detail: string | null;
     location: LatLng | null;
     readyAt: string | null;
+    /** El WhatsApp del restaurante, para llamarlo o escribirle (demoras, el local cerrado). */
+    phone: string | null;
   };
   delivery: {
     /** El barrio o la zona: lo único que ve antes de recoger. */
@@ -293,6 +297,25 @@ export type AppStep = {
   tripId: number | null;
   /** «Recoge A-08 en Donde Lucho», «Entrega A-07 (El Caney)»: sin dirección del cliente. */
   text: string;
+  /** Se puede mover en «Mi ruta»: recoger, entregar o regresar al restaurante. */
+  movable: boolean;
+  /** Recoger: cuándo está lista la comida y qué se le prometió al restaurante (ISO). */
+  readyAt: string | null;
+  promisedAt: string | null;
+  /** A qué hora llegaría en este orden (ISO), cuánto esperaría la comida y cuántos minutos
+   *  después de lo prometido (positivo: tarde). Nulo sin GPS o sin punto. */
+  eta: { arriveAt: string; waitMin: number; lateMin: number | null } | null;
+};
+
+/** El orden de la ruta: si lo cambió él y a qué hora terminaría. */
+export type AppRouteInfo = {
+  /** El orden de ahora es el suyo, no el sugerido. */
+  edited: boolean;
+  /** Las paradas del sugerido, para «Volver a la sugerida»; nulo si sigue el sugerido. */
+  suggested: { tipo: TurnStop["tipo"]; pedido: number }[] | null;
+  endsAt: string | null;
+  /** Con qué se midió: por calle o en línea recta × 1,3. */
+  source: "calle" | "linea_recta";
 };
 
 export type AppDebt = {
@@ -316,12 +339,13 @@ export type AppHome = {
   trips: AppTrip[];
   /** Lo que le falta, parada por parada y en orden: la primera es lo que hace ahora. */
   steps: AppStep[];
+  route: AppRouteInfo;
   debts: AppDebt[];
   now: string;
 };
 
 function tripView(
-  row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { detail: string | null } | null },
+  row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { detail: string | null; phone?: string | null } | null },
   route: readonly TurnStop[],
   position: LatLng | null = null,
 ): AppTrip {
@@ -347,6 +371,7 @@ function tripView(
       detail: row.restaurant?.detail ?? null,
       location: trip.pickupLocation ?? null,
       readyAt: trip.readyAt?.toISOString() ?? null,
+      phone: row.restaurant?.phone ?? null,
     },
     delivery: {
       zone: trip.deliveryZone,
@@ -409,7 +434,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
 export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[]): Promise<AppTrip[]> {
   const [rows, route, [me]] = await Promise.all([
     db
-      .select({ trip: trips, assignment: assignments, restaurantDetail: restaurants.pickupDetail })
+      .select({ trip: trips, assignment: assignments, restaurantDetail: restaurants.pickupDetail, restaurantPhone: restaurants.phone })
       .from(assignments)
       .innerJoin(trips, eq(trips.id, assignments.tripId))
       .leftJoin(restaurants, eq(restaurants.id, trips.restaurantId))
@@ -424,7 +449,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
   route.forEach((s, i) => {
     if (s.tipo !== "B" && !position.has(s.pedido)) position.set(s.pedido, i);
   });
-  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { detail: r.restaurantDetail } }, route, here));
+  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { detail: r.restaurantDetail, phone: r.restaurantPhone } }, route, here));
   // Lo que la ruta conoce, en su orden; lo demás (un encargo, un pedido que espera) al final, por asignación.
   return views
     .map((v, i) => ({ v, at: position.get(v.id) ?? Number.MAX_SAFE_INTEGER, i }))
@@ -446,9 +471,23 @@ export async function courierAppDebts(courierId: number, route: readonly TurnSto
   }));
 }
 
-/** Las paradas que le faltan, en el orden de la ruta. */
-export function courierAppSteps(route: readonly CourierRouteStop[]): AppStep[] {
-  return route.map((s) => ({ key: `${s.tipo}:${s.pedido}`, kind: s.tipo, tripId: s.tipo === "B" ? null : s.pedido, text: routeLineText(s.line) }));
+/** Las paradas que le faltan, en el orden de la ruta, con la hora a la que llegaría a cada una. */
+export function courierAppSteps(route: readonly CourierRouteStop[], etas: Map<string, StopEta> = new Map(), promised: Map<number, Date | null> = new Map()): AppStep[] {
+  return route.map((s) => {
+    const key = `${s.tipo}:${s.pedido}`;
+    const eta = etas.get(key);
+    const pickup = s.line.tipo === "R" ? s.line : null;
+    return {
+      key,
+      kind: s.tipo,
+      tripId: s.tipo === "B" ? null : s.pedido,
+      text: routeLineText(s.line),
+      movable: isMovable(s),
+      readyAt: pickup?.readyAt ? new Date(pickup.readyAt).toISOString() : null,
+      promisedAt: s.tipo === "R" ? (promised.get(s.pedido)?.toISOString() ?? null) : null,
+      eta: eta?.arriveAt ? { arriveAt: eta.arriveAt.toISOString(), waitMin: Math.round(eta.waitMin), lateMin: eta.lateMin } : null,
+    };
+  });
 }
 
 export async function courierAppHome(courierId: number): Promise<AppHome | null> {
@@ -456,7 +495,15 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   if (!courier) return null;
   // La ruta se arma una vez: de ella salen el pedido que le toca, las paradas y los pendientes.
   const route = await knownCourierRoute(courierId);
-  const [tripList, debts] = await Promise.all([courierAppTrips(courierId, route), courierAppDebts(courierId, route)]);
+  const [tripList, debts, timed, editState, promised] = await Promise.all([
+    courierAppTrips(courierId, route),
+    courierAppDebts(courierId, route),
+    courierRouteEtas(courierId),
+    routeEditState(courierId, route),
+    route.some((s) => s.tipo === "R")
+      ? db.select({ id: trips.id, at: trips.promisedPickupAt }).from(trips).where(inArray(trips.id, route.filter((s) => s.tipo === "R").map((s) => s.pedido)))
+      : Promise.resolve([]),
+  ]);
   // Que la app le traiga el pedido es que lo vio: el aviso por WhatsApp de respaldo (`sendMissedOrderPointers`) ya no
   // hace falta, y el recordatorio de «no ha leído el pedido» tampoco.
   if (tripList.length) {
@@ -469,7 +516,8 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
     courier: { id: courier.id, name: courier.name, phone: courier.phone, photo: courier.photo, status: courier.status, endingShift: courier.shiftEndingAt !== null },
     gps: { updatedAt: courier.locationUpdatedAt?.toISOString() ?? null, moving: courier.locationMoving },
     trips: tripList,
-    steps: courierAppSteps(route),
+    steps: courierAppSteps(route, timed.etas, new Map(promised.map((p) => [p.id, p.at]))),
+    route: { edited: editState.edited, suggested: editState.suggested, endsAt: timed.endsAt?.toISOString() ?? null, source: timed.source },
     debts,
     now: new Date().toISOString(),
   };

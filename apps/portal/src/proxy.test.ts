@@ -123,7 +123,7 @@ describe("proxy.ts: protección de las rutas (Postgres)", { skip: integrationSki
     });
 
     it("la lista de lo público es corta y conocida (si crece, que sea a propósito)", () => {
-      assert.deepEqual([...API_ROUTES, ...PAGES].filter(PUBLIC).sort(), ["/api/auth/login", "/api/auth/logout", "/api/auth/password-setup", "/api/auth/session", "/api/m/action", "/api/m/enlace", "/api/m/entrar", "/api/m/finanzas", "/api/m/historial", "/api/m/home", "/api/m/login", "/api/m/logout", "/api/m/push", "/api/m/ruta", "/clave/1", "/login", "/m", "/m/entrar", "/m/finanzas", "/m/historial", "/m/login", "/m/perfil", "/tratamiento-de-datos"]);
+      assert.deepEqual([...API_ROUTES, ...PAGES].filter(PUBLIC).sort(), ["/api/auth/login", "/api/auth/logout", "/api/auth/password-setup", "/api/auth/session", "/api/m/action", "/api/m/enlace", "/api/m/entrar", "/api/m/finanzas", "/api/m/historial", "/api/m/home", "/api/m/login", "/api/m/logout", "/api/m/push", "/api/m/ruta", "/api/m/ruta/estimar", "/api/m/ruta/orden", "/clave/1", "/login", "/m", "/m/entrar", "/m/finanzas", "/m/historial", "/m/login", "/m/perfil", "/tratamiento-de-datos"]);
     });
   });
 

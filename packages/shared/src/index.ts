@@ -32,3 +32,4 @@ export * from "./domain/system-health";
 export * from "./domain/weekly-dues";
 export * from "./domain/courier-app";
 export * from "./domain/courier-timing";
+export * from "./domain/route-edit";
