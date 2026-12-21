@@ -13,7 +13,7 @@ const REASON: Record<"changed" | "deliver_before_pickup", string> = {
 };
 
 /**
- * «Mi ruta»: el domiciliario guarda el orden que eligió (`{ stops }`) o vuelve a la
+ * «Ruta»: el domiciliario guarda el orden que eligió (`{ stops }`) o vuelve a la
  * sugerida (`{ suggested: true }`). El id sale de su sesión; el orden se valida
  * contra su ruta de ahora (docs/APP-MOTORIZADOS.md, «La ruta sugerida»).
  */

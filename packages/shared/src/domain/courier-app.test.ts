@@ -197,7 +197,7 @@ describe("la ruta manda: solo la primera parada se puede marcar", () => {
   });
 
   it("el aviso de fuera de turno dice qué sigue, o espera a la central", () => {
-    assert.equal(outOfTurnMessage("Recoge A-11 en La Esquina"), "Todavía no te toca: ahora recoge A-11 en La Esquina. Si te conviene hacer otra antes, cambia el orden en «Ordenar».");
+    assert.equal(outOfTurnMessage("Recoge A-11 en La Esquina"), "Todavía no te toca: ahora recoge A-11 en La Esquina. Si te conviene hacer otra antes, cambia el orden en «Ruta».");
     assert.match(outOfTurnMessage(null), /la central te avisa/);
   });
 

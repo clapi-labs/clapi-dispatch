@@ -4,7 +4,8 @@ import type { AppDebt, AppStep, AppTrip } from "@dispatch/shared/db";
 import { type AppAction, clock, navigationLinks, pesos, telHref } from "@dispatch/shared/domain/courier-app";
 import { timingView, type TimingTone } from "@dispatch/shared/domain/courier-timing";
 import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";
-import { AlertTriangle, ArrowUpDown, Banknote, Bike, CheckCircle2, Clock, CreditCard, MapPin, Moon, Store, Undo2, WifiOff } from "lucide-react";
+import { AlertTriangle, Banknote, Bike, CheckCircle2, Clock, CreditCard, MapPin, Moon, Route as RouteIcon, Store, Undo2, WifiOff } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { playStepDone } from "@/lib/sound";
@@ -15,7 +16,6 @@ import { useCourierApp } from "./CourierProvider";
 import { CopyPhone } from "./CopyPhone";
 import { HoldButton } from "./HoldButton";
 import { NavButtons } from "./NavButtons";
-import { RouteEditor } from "./RouteEditor";
 import { Card, ConfirmSheet } from "./ui";
 
 /**
@@ -26,8 +26,6 @@ import { Card, ConfirmSheet } from "./ui";
 export function OrdersScreen() {
   const { home, offline } = useCourierApp();
   const [toast, setToast] = useState<{ text: string; id: number; big: boolean } | null>(null);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -49,7 +47,6 @@ export function OrdersScreen() {
 
   // Entregar es lo grande: vibra y suena más, y el aviso sale verde. Lo demás, apenas un toque.
   const done = (text: string, big = false) => {
-    setSelectedKey(null);
     setToast({ text, id: Date.now(), big });
     playStepDone(big ? "big" : "soft");
   };
@@ -59,37 +56,22 @@ export function OrdersScreen() {
   const debtTurn = !turn && first?.kind === "B" ? (home.debts.find((d) => d.inRoute && d.canClose) ?? null) : null;
   const hasRoute = home.trips.length > 0 || home.steps.length > 0;
 
-  // Una parada de más adelante que toca para mirarla: solo lectura, el paso de ahora no cambia.
-  const previewStep = selectedKey && selectedKey !== first?.key ? (home.steps.find((st) => st.key === selectedKey) ?? null) : null;
-  const previewTrip = previewStep?.tripId ? (home.trips.find((t) => t.id === previewStep.tripId) ?? null) : null;
-  const previewing = previewStep && previewTrip && turn ? { step: previewStep, trip: previewTrip, turn } : null;
 
   return (
     <div className="flex flex-1 flex-col">
       <CourierHeader />
 
-      {home.trips.length >= 2 && (
-        <RouteStrip
-          steps={home.steps}
-          trips={home.trips}
-          debts={home.debts}
-          activeKey={previewing ? previewing.step.key : (first?.key ?? null)}
-          onSelect={(key) => setSelectedKey(key === first?.key ? null : key)}
-          edited={home.route.edited}
-          onEdit={home.steps.filter((st) => st.movable).length >= 2 ? () => setEditing(true) : null}
-        />
-      )}
-
-      {editing && (
-        <RouteEditor
-          steps={home.steps}
-          trips={home.trips}
-          onClose={() => setEditing(false)}
-          onSaved={(text) => {
-            setEditing(false);
-            done(text);
-          }}
-        />
+      {home.steps.length >= 2 && (
+        <Link
+          href="/m/ruta"
+          className="ease-ui mx-3 mt-2 flex items-center gap-2 rounded-xl bg-clapi-soft px-3 py-2 text-xs font-bold text-clapi active:scale-[0.99]"
+        >
+          <RouteIcon size={15} className="shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            Después: {home.steps[1].text}
+          </span>
+          <span className="shrink-0 font-extrabold">Ver ruta ({home.steps.length})</span>
+        </Link>
       )}
 
       {offline && (
@@ -99,16 +81,7 @@ export function OrdersScreen() {
         </div>
       )}
 
-      {previewing ? (
-        <StepPreview
-          trip={previewing.trip}
-          step={previewing.step}
-          currentCode={previewing.turn.code}
-          onBack={() => setSelectedKey(null)}
-          onReorder={() => setEditing(true)}
-          onDone={done}
-        />
-      ) : turn ? (
+      {turn ? (
         <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} moving={home.gps.moving} onDone={done} />
       ) : debtTurn ? (
         <DebtStep key={`debt:${debtTurn.id}`} debt={debtTurn} onDone={done} />
@@ -118,223 +91,6 @@ export function OrdersScreen() {
 
       {toast && <Toast key={toast.id} text={toast.text} big={toast.big} />}
     </div>
-  );
-}
-
-const STOP_LABEL: Record<AppStep["kind"], string> = { R: "Recoger", C: "Entregar", W: "Entregar", V: "Devolver", B: "Devolver" };
-
-/** Barra de la ruta, de izquierda a derecha y en su orden: «A-51 Recoger», «A-52 Recoger», «A-51 Entregar»… */
-function RouteStrip({
-  steps,
-  trips,
-  debts,
-  activeKey,
-  onSelect,
-  edited,
-  onEdit,
-}: {
-  steps: AppStep[];
-  trips: AppTrip[];
-  debts: AppDebt[];
-  activeKey: string | null;
-  onSelect: (key: string) => void;
-  edited: boolean;
-  onEdit: (() => void) | null;
-}) {
-  return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-1.5">
-      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Paradas de tu ruta">
-        {steps.map((st, i) => {
-          const selected = st.key === activeKey;
-          const code = st.tripId ? trips.find((t) => t.id === st.tripId)?.code : (debts.find((d) => d.inRoute)?.codes ?? null);
-          const first = i === 0;
-          return (
-            <button
-              key={st.key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => onSelect(st.key)}
-              className={`ease-ui flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-extrabold tracking-tight ${
-                selected ? "bg-clapi text-white shadow-[0_2px_6px_rgb(83_44_225/0.3)]" : "bg-sunken text-ink-2 hover:text-ink"
-              }`}
-            >
-              {first && <span className={`h-1.5 w-1.5 rounded-full ${selected ? "bg-gold" : "bg-clapi"}`} aria-hidden />}
-              {code && <span>{code}</span>}
-              <span className={`text-[11px] font-semibold ${selected ? "text-white/85" : "text-ink-3"}`}>{STOP_LABEL[st.kind]}</span>
-            </button>
-          );
-        })}
-      </div>
-      {onEdit && (
-        <button
-          type="button"
-          onClick={onEdit}
-          className="ease-ui flex h-7 shrink-0 items-center gap-1 rounded-full bg-clapi-soft px-2.5 text-xs font-extrabold text-clapi active:scale-95"
-          aria-label={edited ? "Mi ruta: estás siguiendo tu orden" : "Mi ruta: cambiar el orden"}
-        >
-          <ArrowUpDown size={13} aria-hidden />
-          {edited ? "Tu orden" : "Ordenar"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/**
- * Una parada de más adelante, para mirarla: lo fundamental del pedido y, si todavía no lo recogió,
- * «Cancelar pedido». Pasa mucho que miran el otro pedido y dicen «a ese no puedo»: pueden soltarlo
- * sin esperar a que les toque. El paso de ahora no cambia.
- */
-function StepPreview({
-  trip,
-  step,
-  currentCode,
-  onBack,
-  onReorder,
-  onDone,
-}: {
-  trip: AppTrip;
-  step: AppStep;
-  currentCode: string;
-  onBack: () => void;
-  onReorder: () => void;
-  onDone: (text: string, big?: boolean) => void;
-}) {
-  const kind = step.kind;
-  const { busy, run } = useCourierApp();
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const decline = trip.actions.find((a) => a.id === "decline") ?? null;
-  const readyAt = trip.pickup.readyAt ? new Date(trip.pickup.readyAt) : null;
-  // Sin recoger todavía: ve de dónde sale y a dónde va. Ya recogido, solo lo que le falta (entrega o devolución).
-  const unpicked = trip.delivery.address === null && trip.kind === "delivery";
-  const title = kind === "R" ? "Siguiente recogida" : kind === "V" ? "Siguiente devolución" : "Siguiente entrega";
-  const from = unpicked || kind === "R" || kind === "V" ? trip.pickup.address : null;
-  const to = unpicked || (kind !== "R" && kind !== "V") ? (trip.delivery.address ?? trip.delivery.place) : null;
-
-  async function cancel() {
-    setAsking(false);
-    setError(null);
-    const failed = await run({ action: "decline", tripId: trip.id });
-    if (failed) setError(failed);
-    else onDone(`Pedido ${trip.code} cancelado: se le pasa a otra moto`);
-  }
-
-  return (
-    <section className="animate-step-in flex flex-1 flex-col gap-2.5 p-3">
-      <Card className="flex flex-col gap-2.5 !p-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-bold text-clapi">{title}</p>
-            <h2 className="text-lg font-extrabold tracking-[-0.02em] text-ink">{trip.pickup.restaurant}</h2>
-          </div>
-          <CodeChip code={trip.code} />
-        </div>
-
-        {(from || to) && (
-          <div className="flex flex-col gap-1.5 rounded-xl bg-canvas p-2.5 ring-1 ring-line">
-            {from && (
-              <div className="flex items-start gap-2">
-                <Store size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden />
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-ink-3">Recoger en</p>
-                  <p className="text-sm font-semibold text-ink">{from}</p>
-                  {trip.pickup.detail && <p className="text-xs text-ink-3">{trip.pickup.detail}</p>}
-                </div>
-              </div>
-            )}
-            {to && (
-              <div className="flex items-start gap-2">
-                <MapPin size={15} className="mt-0.5 shrink-0 text-clapi" aria-hidden />
-                <div className="min-w-0">
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-ink-3">Entrega en</p>
-                  <p className="text-sm font-semibold text-ink">{to}</p>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-ink-2">
-          <span>
-            Domicilio: <strong className="font-extrabold tabular-nums text-clapi">{pesos(trip.money.fee)}</strong>
-          </span>
-          {trip.money.collect !== null && (
-            <span>
-              Cobro: <strong className="font-extrabold tabular-nums text-ink">{pesos(trip.money.collect)}</strong>
-            </span>
-          )}
-          {unpicked && readyAt && (
-            <span>
-              Listo: <strong className="font-bold tabular-nums text-ink">{clock(readyAt)}</strong>
-            </span>
-          )}
-          {step.eta && (
-            <span>
-              Llegarías: <strong className="font-bold tabular-nums text-ink">{clock(step.eta.arriveAt)}</strong>
-            </span>
-          )}
-        </div>
-
-        {unpicked && trip.pickup.phone && <ContactPhoneRow label="Restaurante" phone={trip.pickup.phone} name={trip.pickup.restaurant} />}
-
-        {unpicked && trip.money.needsDatafono && (
-          <div className="flex items-center gap-1.5 rounded-xl bg-gold-soft px-2.5 py-1.5 text-xs font-extrabold text-gold-ink ring-1 ring-gold/50">
-            <CreditCard size={14} className="shrink-0" aria-hidden />
-            Hay que pedir el datáfono en el restaurante.
-          </div>
-        )}
-
-        <p className="rounded-xl bg-sunken px-3 py-2 text-xs font-medium text-ink-2">
-          Ahora te toca <strong className="text-ink">{currentCode}</strong>. Si te conviene hacer esta parada antes, cámbiala de orden en tu ruta.
-        </p>
-
-        {step.movable && (
-          <button
-            type="button"
-            onClick={onReorder}
-            className="ease-ui flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-clapi-soft text-sm font-bold text-clapi active:scale-[0.98]"
-          >
-            <ArrowUpDown size={15} aria-hidden />
-            Cambiar el orden de mi ruta
-          </button>
-        )}
-
-        {error && (
-          <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger">
-            {error}
-          </p>
-        )}
-
-        <button type="button" onClick={onBack} className="ease-ui h-10 w-full rounded-xl bg-clapi text-sm font-bold text-white active:scale-[0.98]">
-          Volver a {currentCode}
-        </button>
-
-        {decline && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setAsking(true)}
-            className="ease-ui mx-auto h-8 rounded-xl px-4 text-xs font-semibold text-ink-3 hover:bg-danger-soft hover:text-danger active:opacity-75 disabled:opacity-50"
-          >
-            {decline.label}
-          </button>
-        )}
-      </Card>
-
-      {asking && decline && (
-        <ConfirmSheet
-          text={decline.confirm ?? decline.label}
-          confirmLabel="Sí, cancelarlo"
-          cancelLabel="No, lo hago"
-          danger
-          busy={busy}
-          onConfirm={() => void cancel()}
-          onCancel={() => setAsking(false)}
-        />
-      )}
-    </section>
   );
 }
 
@@ -368,7 +124,7 @@ function Idle({ waiting }: { waiting: boolean }) {
   );
 }
 
-function CodeChip({ code }: { code: string }) {
+export function CodeChip({ code }: { code: string }) {
   return (
     <span className="inline-flex shrink-0 items-center rounded-xl bg-gold px-2.5 py-1 text-base font-extrabold leading-none tracking-tight text-clapi-deep shadow-xs">
       {code}
@@ -629,7 +385,7 @@ function readablePhone(phone: string): string {
 }
 
 /** Teléfono compacto: nombre opcional sin dejar espacio vacío si no viene. */
-function ContactPhoneRow({ label, phone, name }: { label: string; phone: string; name: string | null }) {
+export function ContactPhoneRow({ label, phone, name }: { label: string; phone: string; name: string | null }) {
   return (
     <div className="flex items-center gap-2 rounded-2xl bg-canvas px-3 py-2 ring-1 ring-line">
       <div className="min-w-0 flex-1">

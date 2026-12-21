@@ -106,7 +106,9 @@
 
   html {
     -webkit-tap-highlight-color: transparent;
-    color-scheme: light;
+    /* Siempre claro: «only» le dice al celular que no oscurezca la página por su cuenta (el modo
+       oscuro para sitios de Chrome y de Samsung Internet invertía los colores de la app, 20/12). */
+    color-scheme: only light;
   }
 
   body {
