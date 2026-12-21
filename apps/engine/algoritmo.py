@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.9"
+ENGINE_VERSION = "2026.12.10"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -71,6 +71,10 @@ DEFAULTS = {
     # entrega, recoge otro» con 16,5 km donde había una de 10,5. No aplica si el domiciliario ordenó
     # su ruta a mano (`orden_fijo`) ni con regresos o esperas en la ruta.
     "REORDENAR_MAX_OPCIONES": 2520,
+    # Cómo se escoge entre las rutas posibles de una moto (`costo_ruta`): la suma de las horas de entrega
+    # de los clientes + PESO_FIN_RUTA × la hora en que la moto queda libre. Antes se escogía solo la que
+    # termina antes. Con un número muy grande vuelve a ese criterio.
+    "PESO_FIN_RUTA": 3.0,
     # Desvío máximo de una moto ocupada cuando hay otra libre o con menos desvío que esto: en demanda
     # baja la equidad pesa 60 % y podía dar una vuelta de 10 min teniendo una moto sin desvío al lado.
     # Si todas las elegibles se desvían más, se queda la mejor de ellas.
@@ -314,13 +318,30 @@ def max_en_maleta(secuencia, llegadas, en_maleta):
     return peor
 
 
+def costo_ruta(secuencia, llegadas, c=DEFAULTS):
+    """Qué tan buena es una ruta (menos es mejor): la suma de las horas en que se entrega cada pedido,
+    más la hora en que la moto queda libre (PESO_FIN_RUTA). Elegir solo la que termina antes dejaba
+    pasar rutas que ganaban 0,2 min al final pero atrasaban 3 min a un cliente con la comida ya encima
+    (20/12, N-60: iba por otro restaurante antes de entregar lo de Bochalema)."""
+    entregas = sum(t for p, t in zip(secuencia, llegadas) if p["tipo"] == "C")
+    return entregas + c["PESO_FIN_RUTA"] * llegadas[-1]
+
+
+def mejora_ruta(costo, fin, actual):
+    """La opción (costo, fin) le gana a la mejor que se lleva hasta ahora. Con el mismo costo, la que termina antes."""
+    if abs(costo - actual["costo"]) > 1e-6:
+        return costo < actual["costo"]
+    return fin < actual["fin"]
+
+
 def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=DEFAULTS, demanda="alta",
                     pendientes=(), restaurante_id=None, canje=True, reordenar=False):
     """Prueba el pedido nuevo en todas las posiciones de la ruta pendiente de la moto.
 
     paradas: lista ordenada de {"tipo": "R"|"C"|"B"…, "punto": [lat, lon], "pedido": id, "t_listo": min}.
     La recogida nueva va siempre antes que su entrega, y el orden de las paradas existentes se respeta.
-    Devuelve la opción factible que termina antes, o None si todas retrasan más de R_MAX_MIN alguna
+    Devuelve la opción factible de menor `costo_ruta` (lo que esperan los clientes y cuándo queda libre
+    la moto), o None si todas retrasan más de R_MAX_MIN alguna
     entrega que la moto ya tenía. La espera en restaurantes no cuenta como desvío (la penaliza F_tiempo).
 
     Regresos ("B"): ninguno se hace con comida de otro cliente encima, salvo en el mismo restaurante
@@ -399,11 +420,14 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
                for p, t in zip(secuencia, llegadas)):
             continue
         actual = mejor_flexible if flexible else mejor
-        if actual and llegadas[-1] >= actual["fin"]:
+        costo = costo_ruta(secuencia, llegadas, c)
+        # Las rutas que pasan el tope de la maleta (el canje) se siguen comparando por la hora final:
+        # el canje las mide contra esa misma hora, y mezclar los dos criterios lo descuadraba.
+        if actual and (llegadas[-1] >= actual["fin"] if flexible else not mejora_ruta(costo, llegadas[-1], actual)):
             continue
         if regresos_con_comida(secuencia, c) > malos_base:
             continue
-        opcion = {"fin": llegadas[-1], "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
+        opcion = {"fin": llegadas[-1], "costo": costo, "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
                   "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)],
                   "t_nueva": llegadas[secuencia.index(nueva_c)] if nueva_c else None}
         if flexible:
