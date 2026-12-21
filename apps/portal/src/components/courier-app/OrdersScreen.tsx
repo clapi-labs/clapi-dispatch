@@ -4,7 +4,7 @@ import type { AppDebt, AppStep, AppTrip } from "@dispatch/shared/db";
 import { type AppAction, clock, navigationLinks, pesos, telHref } from "@dispatch/shared/domain/courier-app";
 import { timingView, type TimingTone } from "@dispatch/shared/domain/courier-timing";
 import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";
-import { AlertTriangle, Banknote, Bike, CheckCircle2, Clock, CreditCard, MapPin, Moon, Store, Undo2, WifiOff } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Banknote, Bike, CheckCircle2, Clock, CreditCard, MapPin, Moon, Store, Undo2, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { playStepDone } from "@/lib/sound";
@@ -15,6 +15,7 @@ import { useCourierApp } from "./CourierProvider";
 import { CopyPhone } from "./CopyPhone";
 import { HoldButton } from "./HoldButton";
 import { NavButtons } from "./NavButtons";
+import { RouteEditor } from "./RouteEditor";
 import { Card, ConfirmSheet } from "./ui";
 
 /**
@@ -26,6 +27,7 @@ export function OrdersScreen() {
   const { home, offline } = useCourierApp();
   const [toast, setToast] = useState<{ text: string; id: number; big: boolean } | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -73,6 +75,20 @@ export function OrdersScreen() {
           debts={home.debts}
           activeKey={previewing ? previewing.step.key : (first?.key ?? null)}
           onSelect={(key) => setSelectedKey(key === first?.key ? null : key)}
+          edited={home.route.edited}
+          onEdit={home.steps.filter((st) => st.movable).length >= 2 ? () => setEditing(true) : null}
+        />
+      )}
+
+      {editing && (
+        <RouteEditor
+          steps={home.steps}
+          trips={home.trips}
+          onClose={() => setEditing(false)}
+          onSaved={(text) => {
+            setEditing(false);
+            done(text);
+          }}
         />
       )}
 
@@ -84,7 +100,14 @@ export function OrdersScreen() {
       )}
 
       {previewing ? (
-        <StepPreview trip={previewing.trip} kind={previewing.step.kind} currentCode={previewing.turn.code} onBack={() => setSelectedKey(null)} onDone={done} />
+        <StepPreview
+          trip={previewing.trip}
+          step={previewing.step}
+          currentCode={previewing.turn.code}
+          onBack={() => setSelectedKey(null)}
+          onReorder={() => setEditing(true)}
+          onDone={done}
+        />
       ) : turn ? (
         <OrderStep key={`${turn.id}:${turn.phase}`} trip={turn} moving={home.gps.moving} onDone={done} />
       ) : debtTurn ? (
@@ -101,10 +124,26 @@ export function OrdersScreen() {
 const STOP_LABEL: Record<AppStep["kind"], string> = { R: "Recoger", C: "Entregar", W: "Entregar", V: "Devolver", B: "Devolver" };
 
 /** Barra de la ruta, de izquierda a derecha y en su orden: «A-51 Recoger», «A-52 Recoger», «A-51 Entregar»… */
-function RouteStrip({ steps, trips, debts, activeKey, onSelect }: { steps: AppStep[]; trips: AppTrip[]; debts: AppDebt[]; activeKey: string | null; onSelect: (key: string) => void }) {
+function RouteStrip({
+  steps,
+  trips,
+  debts,
+  activeKey,
+  onSelect,
+  edited,
+  onEdit,
+}: {
+  steps: AppStep[];
+  trips: AppTrip[];
+  debts: AppDebt[];
+  activeKey: string | null;
+  onSelect: (key: string) => void;
+  edited: boolean;
+  onEdit: (() => void) | null;
+}) {
   return (
-    <div className="shrink-0 border-b border-line bg-surface px-3 py-1.5">
-      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Paradas de tu ruta">
+    <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface px-3 py-1.5">
+      <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="Paradas de tu ruta">
         {steps.map((st, i) => {
           const selected = st.key === activeKey;
           const code = st.tripId ? trips.find((t) => t.id === st.tripId)?.code : (debts.find((d) => d.inRoute)?.codes ?? null);
@@ -127,6 +166,17 @@ function RouteStrip({ steps, trips, debts, activeKey, onSelect }: { steps: AppSt
           );
         })}
       </div>
+      {onEdit && (
+        <button
+          type="button"
+          onClick={onEdit}
+          className="ease-ui flex h-7 shrink-0 items-center gap-1 rounded-full bg-clapi-soft px-2.5 text-xs font-extrabold text-clapi active:scale-95"
+          aria-label={edited ? "Mi ruta: estás siguiendo tu orden" : "Mi ruta: cambiar el orden"}
+        >
+          <ArrowUpDown size={13} aria-hidden />
+          {edited ? "Tu orden" : "Ordenar"}
+        </button>
+      )}
     </div>
   );
 }
@@ -136,7 +186,22 @@ function RouteStrip({ steps, trips, debts, activeKey, onSelect }: { steps: AppSt
  * «Cancelar pedido». Pasa mucho que miran el otro pedido y dicen «a ese no puedo»: pueden soltarlo
  * sin esperar a que les toque. El paso de ahora no cambia.
  */
-function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTrip; kind: AppStep["kind"]; currentCode: string; onBack: () => void; onDone: (text: string, big?: boolean) => void }) {
+function StepPreview({
+  trip,
+  step,
+  currentCode,
+  onBack,
+  onReorder,
+  onDone,
+}: {
+  trip: AppTrip;
+  step: AppStep;
+  currentCode: string;
+  onBack: () => void;
+  onReorder: () => void;
+  onDone: (text: string, big?: boolean) => void;
+}) {
+  const kind = step.kind;
   const { busy, run } = useCourierApp();
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -205,7 +270,14 @@ function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTri
               Listo: <strong className="font-bold tabular-nums text-ink">{clock(readyAt)}</strong>
             </span>
           )}
+          {step.eta && (
+            <span>
+              Llegarías: <strong className="font-bold tabular-nums text-ink">{clock(step.eta.arriveAt)}</strong>
+            </span>
+          )}
         </div>
+
+        {unpicked && trip.pickup.phone && <ContactPhoneRow label="Restaurante" phone={trip.pickup.phone} name={trip.pickup.restaurant} />}
 
         {unpicked && trip.money.needsDatafono && (
           <div className="flex items-center gap-1.5 rounded-xl bg-gold-soft px-2.5 py-1.5 text-xs font-extrabold text-gold-ink ring-1 ring-gold/50">
@@ -215,8 +287,19 @@ function StepPreview({ trip, kind, currentCode, onBack, onDone }: { trip: AppTri
         )}
 
         <p className="rounded-xl bg-sunken px-3 py-2 text-xs font-medium text-ink-2">
-          Primero completa <strong className="text-ink">{currentCode}</strong> para llegar a esta parada.
+          Ahora te toca <strong className="text-ink">{currentCode}</strong>. Si te conviene hacer esta parada antes, cámbiala de orden en tu ruta.
         </p>
+
+        {step.movable && (
+          <button
+            type="button"
+            onClick={onReorder}
+            className="ease-ui flex h-10 w-full items-center justify-center gap-1.5 rounded-xl bg-clapi-soft text-sm font-bold text-clapi active:scale-[0.98]"
+          >
+            <ArrowUpDown size={15} aria-hidden />
+            Cambiar el orden de mi ruta
+          </button>
+        )}
 
         {error && (
           <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger">
@@ -336,11 +419,14 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
     onDone(doneText(action.id, trip.code), action.id === "delivered" || action.id === "gate");
   }
 
-  // Solo el teléfono del cliente, y solo al entregar. El del restaurante no se le da al domiciliario:
-  // lo que necesite del restaurante se lo pasa la central.
-  const contactPhone = isPickupPlace ? null : trip.delivery.customerPhone;
+  // Al recoger, el del restaurante (para preguntar si ya está o avisar una demora); al entregar, el del cliente.
+  const contactPhone = isPickupPlace ? (errand ? null : trip.pickup.phone) : trip.delivery.customerPhone;
 
-  const readyText = !readyAt ? null : readyAt.getTime() > now ? `Listo ${clock(readyAt) ?? ""}` : `Listo desde ${clock(readyAt) ?? ""}`;
+  const readyText = !readyAt
+    ? null
+    : readyAt.getTime() > now
+      ? `Listo ${clock(readyAt) ?? ""} (en ${Math.max(1, Math.round((readyAt.getTime() - now) / 60_000))} min)`
+      : `Listo desde ${clock(readyAt) ?? ""}`;
 
   // Datos extra variables (sin duplicar dirección/zona)
   const extras: { label: string; value: string; highlight?: boolean }[] = [];
@@ -402,7 +488,9 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
         </div>
 
         {/* BLOQUE FIJO 2: Teléfono (nombre opcional, cero espacio vacío si no viene) */}
-        {contactPhone && <ContactPhoneRow label="Cliente" phone={contactPhone} name={trip.delivery.customerName} />}
+        {contactPhone && (
+          <ContactPhoneRow label={isPickupPlace ? "Restaurante" : "Cliente"} phone={contactPhone} name={isPickupPlace ? null : trip.delivery.customerName} />
+        )}
 
         {/* BLOQUE FIJO 3: Valor del domicilio (Recoger) o Cobro en efectivo (Entregar) */}
         {!errand && !giveBack && (
