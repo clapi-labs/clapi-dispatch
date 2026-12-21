@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 
 import { db, schema, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
+import { duesDeadline } from "@dispatch/shared/domain/weekly-dues";
 
 import { addDays, bogotaDate, dayStart, weekRange } from "@/lib/week";
 import { assignedTrip, botCalls, createCourier, installMocks, request, resetMocks, restoreMocks, setAssignment } from "@/test-support/portal-env";
@@ -172,7 +173,7 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
     const lastWeek = () => weekRange(addDays(bogotaDate(Date.now()), -7));
     const countFrom = (desde: string) => db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde } });
 
-    it("la semana ya terminada trae el cuadre de cada moto (no el de los admin), y «Pagó» lo marca y avisa al bot", async () => {
+    it("la semana ya terminada trae el cuadre de cada moto (también el de los admin), y «Pagó» lo marca y avisa al bot solo si el plazo ya venció", async () => {
       const week = lastWeek();
       await countFrom(week.start);
       const pedro = await createCourier({ name: "Pedro", status: "available" });
@@ -183,22 +184,24 @@ describe("arqueo del portal (Postgres)", { skip: integrationSkip }, () => {
       const before = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
       const status = Object.fromEntries(before.couriers.map((c) => [c.courierName, c.dues?.status ?? null]));
       assert.ok(status.Pedro === "pending" || status.Pedro === "overdue", `Pedro debe la semana pasada (${status.Pedro})`);
-      assert.equal(status.Admin, null, "el admin no cuadra");
+      assert.ok(status.Admin === "pending" || status.Admin === "overdue", `el admin también lleva el botón (${status.Admin})`);
       // En la vista de un día no sale.
       const day = (await (await get(`?semana=${week.start}&dia=${week.days[2].date}`)).json()) as { couriers: Dues[] };
       assert.ok(day.couriers.every((c) => c.dues === undefined));
 
       const res = await paid.POST(request("POST", "/api/settlement/paid", { body: { courierId: pedro.id, semana: week.days[4].date, paid: true } }));
       assert.equal(res.status, 200);
-      assert.deepEqual(botCalls.map((c) => c.body), [{ duesCleared: pedro.id }]);
+      const expired = Date.now() >= duesDeadline(week.start).getTime();
+      assert.deepEqual(botCalls.map((c) => c.body), expired ? [{ duesCleared: pedro.id }] : []);
       const after = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
       const row = after.couriers.find((c) => c.courierName === "Pedro");
       assert.equal(row?.dues?.status, "paid");
       assert.ok(row?.dues?.paidAt);
 
       // Quitarlo no le avisa nada.
+      const calls = botCalls.length;
       await paid.POST(request("POST", "/api/settlement/paid", { body: { courierId: pedro.id, semana: week.start, paid: false } }));
-      assert.equal(botCalls.length, 1);
+      assert.equal(botCalls.length, calls);
       const undone = (await (await get(`?semana=${week.start}`)).json()) as { couriers: Dues[] };
       assert.notEqual(undone.couriers.find((c) => c.courierName === "Pedro")?.dues?.status, "paid");
     });
