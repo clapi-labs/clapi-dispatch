@@ -10,7 +10,7 @@ import math
 
 import calles
 
-ENGINE_VERSION = "2026.12.10"
+ENGINE_VERSION = "2026.12.11"
 
 RADIO_TIERRA_KM = 6371.0
 
@@ -122,6 +122,27 @@ DEFAULTS = {
     },
     # Una libre «llega a tiempo» si la comida no la espera más que esto.
     "LIBRE_TARDE_MAX_MIN": 5.0,
+
+    # Reglas que pidió el cliente (21/12; docs/ALGORITMO.md, «Reglas del cliente»).
+    # Pedido cercano directo: si el cliente está a CERCANO_KM o menos (línea recta) del restaurante, el
+    # pedido se entrega apenas se recoge: no va en la maleta más de CERCANO_EXTRA_MIN por encima del viaje
+    # directo. Lo ya recogido cuenta como cercano si la moto ya está a CERCANO_KM de ese cliente. Entre las
+    # rutas de una moto se prefieren las que lo cumplen; si ninguna, se escoge como antes (nadie se queda
+    # sin moto por esto). Nulo: apagado.
+    "CERCANO_KM": 1.5,
+    "CERCANO_EXTRA_MIN": 2.0,
+    # Para entregar directo un cercano, la ruta puede llegar a otra recogida hasta tantos minutos después de
+    # lo prometido a ese restaurante (#161), no más. Sin tope, en 359 decisiones repetidas se pasaba 31 veces,
+    # 5,1 min en la mediana y hasta 10,2.
+    "CERCANO_PROMESA_MAX_MIN": 2.0,
+    # Y no atrasa más de tantos minutos la recogida del pedido nuevo: una moto que está en ese restaurante no
+    # se va a terminar lo otro y vuelve 15 o 35 min después (L-82, A-65 en la repetición de 359 decisiones).
+    "CERCANO_RECOGIDA_MAX_MIN": 5.0,
+    # La moto que ya está en el restaurante se lleva el pedido: si una elegible está a EN_RESTAURANTE_KM o
+    # menos, lo recoge en su próxima parada y la comida está lista o lo estará en EN_RESTAURANTE_LISTO_MIN,
+    # compiten solo las que están ahí: la equidad no se lo da a otra que viene en camino. Nulo: apagado.
+    "EN_RESTAURANTE_KM": 0.15,
+    "EN_RESTAURANTE_LISTO_MIN": 5.0,
 }
 
 # Si el cliente no contesta, se le espera esto y luego el pedido vuelve al restaurante. Lo usa
@@ -327,6 +348,37 @@ def costo_ruta(secuencia, llegadas, c=DEFAULTS):
     return entregas + c["PESO_FIN_RUTA"] * llegadas[-1]
 
 
+def id_pedido(p):
+    """El pedido de una parada; las dos del pedido nuevo traen pedido=None."""
+    return "nuevo" if p["pedido"] is None else p["pedido"]
+
+
+def cumple_cercanos(secuencia, llegadas, tiempo, c=DEFAULTS):
+    """(cumple, hay_cercano). Cumple si cada pedido cercano (CERCANO_KM) se entrega apenas se recoge: de
+    salir con él a entregarlo no pasan más de CERCANO_EXTRA_MIN minutos por encima del viaje directo. Solo
+    cuenta lo que se recoge en esta ruta: lo que ya va en la maleta tiene su límite (R_MAX_A_BORDO_MIN), y
+    así una moto que acaba de salir todavía puede devolverse por otro pedido del mismo restaurante.
+    Apagado (CERCANO_KM nulo): (True, False)."""
+    if c["CERCANO_KM"] is None:
+        return True, False
+    hay = False
+    salida = {id_pedido(p): (tuple(p["punto"]), max(t + c["T_PARADA_MIN"], p.get("t_listo", 0.0)))
+              for p, t in zip(secuencia, llegadas) if p["tipo"] == "R"}
+    for p, t in zip(secuencia, llegadas):
+        if p["tipo"] != "C":
+            continue
+        if id_pedido(p) not in salida:
+            continue
+        desde, sale = salida[id_pedido(p)]
+        cliente = tuple(p["punto"])
+        if haversine_km(desde, cliente) > c["CERCANO_KM"]:
+            continue
+        hay = True
+        if t - sale > tiempo(desde, cliente) + c["CERCANO_EXTRA_MIN"] + 1e-6:
+            return False, True
+    return True, hay
+
+
 def mejora_ruta(costo, fin, actual):
     """La opción (costo, fin) le gana a la mejor que se lleva hasta ahora. Con el mismo costo, la que termina antes."""
     if abs(costo - actual["costo"]) > 1e-6:
@@ -374,7 +426,9 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
     a_bordo = {p["pedido"] for p in paradas if p["tipo"] == "C"} - {p["pedido"] for p in paradas if p["tipo"] == "R"}
     t_b = tiempo(restaurante, cliente) if cliente else 0.0
 
-    mejor = mejor_flexible = None
+    # La mejor ruta y la mejor que usa el canje, entre todas (False) y entre las que entregan directo los
+    # pedidos cercanos (True).
+    mejores = {False: [None, None], True: [None, None]}
     # Mientras la moto espera a un cliente que no contesta ("W", siempre al inicio de la ruta),
     # no puede ir a otro lado: el pedido nuevo solo se puede insertar después de esa espera.
     fijas = next((k for k, p in enumerate(paradas) if p["tipo"] != "W"), len(paradas))
@@ -413,27 +467,37 @@ def mejor_insercion(pos, paradas, restaurante, cliente, t_listo, tiempo=None, c=
             continue
         if flexible and max_en_maleta(secuencia, llegadas, en_maleta) > c["CANJE_MALETA_MAX_MIN"]:
             continue
-        if any(p["tipo"] == "R" and p["pedido"] in tope_r and t > tope_r[p["pedido"]] + 1e-6
-               for p, t in zip(secuencia, llegadas)):
+        # Pasarse de la hora prometida a un restaurante solo se acepta para entregar directo un pedido cercano,
+        # y hasta CERCANO_PROMESA_MAX_MIN.
+        exceso_r = max((t - tope_r[p["pedido"]] for p, t in zip(secuencia, llegadas)
+                        if p["tipo"] == "R" and p["pedido"] in tope_r), default=0.0)
+        rompe_tope_r = exceso_r > 1e-6
+        cercanos_ok, hay_cercano = cumple_cercanos(secuencia, llegadas, tiempo, c)
+        if rompe_tope_r and not (cercanos_ok and hay_cercano and exceso_r <= c["CERCANO_PROMESA_MAX_MIN"] + 1e-6):
             continue
         if any(p["tipo"] == "C" and p["pedido"] in tope_c and t > tope_c[p["pedido"]] + 1e-6
                for p, t in zip(secuencia, llegadas)):
             continue
-        actual = mejor_flexible if flexible else mejor
-        costo = costo_ruta(secuencia, llegadas, c)
-        # Las rutas que pasan el tope de la maleta (el canje) se siguen comparando por la hora final:
-        # el canje las mide contra esa misma hora, y mezclar los dos criterios lo descuadraba.
-        if actual and (llegadas[-1] >= actual["fin"] if flexible else not mejora_ruta(costo, llegadas[-1], actual)):
-            continue
         if regresos_con_comida(secuencia, c) > malos_base:
             continue
+        costo = costo_ruta(secuencia, llegadas, c)
         opcion = {"fin": llegadas[-1], "costo": costo, "secuencia": secuencia, "retraso": retraso, "viaje": viaje,
                   "retraso_a_bordo": retraso_a_bordo, "t_a": llegadas[secuencia.index(nueva_r)],
                   "t_nueva": llegadas[secuencia.index(nueva_c)] if nueva_c else None}
-        if flexible:
-            mejor_flexible = opcion
-        else:
-            mejor = opcion
+        grupos = ((False,) if not rompe_tope_r else ()) + ((True,) if cercanos_ok and c["CERCANO_KM"] is not None else ())
+        for grupo in grupos:
+            actual = mejores[grupo][1 if flexible else 0]
+            # Las rutas que pasan el tope de la maleta (el canje) se siguen comparando por la hora final:
+            # el canje las mide contra esa misma hora, y mezclar los dos criterios lo descuadraba.
+            if actual and (llegadas[-1] >= actual["fin"] if flexible else not mejora_ruta(costo, llegadas[-1], actual)):
+                continue
+            mejores[grupo][1 if flexible else 0] = opcion
+    # Pedido cercano directo: se prefieren las rutas que lo cumplen; si ninguna sirve, cualquiera.
+    con_cercano, sin = mejores[True][0], mejores[False][0]
+    if con_cercano is not None and (sin is None or con_cercano["t_a"] <= sin["t_a"] + c["CERCANO_RECOGIDA_MAX_MIN"] + 1e-6):
+        mejor, mejor_flexible = mejores[True]
+    else:
+        mejor, mejor_flexible = mejores[False]
     if mejor is None:
         return None
     # Pasar el límite de lo que va en la maleta solo si se compara contra una opción que lo respeta y
@@ -644,6 +708,17 @@ def evaluar(motos, restaurante, cliente, radio_km, ahora, modo="pico", t_listo=0
                 r.update(motivo="comida_espera", motivo_texto=f"La comida la esperaría {t:.0f} min; "
                                                                f"otra moto llega {t - min(tarde):.0f} min antes")
         candidatas = [x for x, t in zip(candidatas, tarde) if t <= tope]
+
+    # La moto que ya está en el restaurante se lleva el pedido listo (EN_RESTAURANTE_KM): la equidad no se
+    # lo da a otra que viene en camino (L-80/L-82, 19/12).
+    if c["EN_RESTAURANTE_KM"] is not None and t_listo <= c["EN_RESTAURANTE_LISTO_MIN"]:
+        alli = [x for x in candidatas if haversine_km((x[0]["lat"], x[0]["lon"]), restaurante) <= c["EN_RESTAURANTE_KM"]
+                and x[2]["t_a"] <= c["T_PARADA_MIN"] + 1.0]
+        if alli and len(alli) < len(candidatas):
+            for m, r, ruta in candidatas:
+                if not any(m is x[0] for x in alli):
+                    r.update(motivo="en_restaurante", motivo_texto="Otra moto ya está en el restaurante y lo recoge ahora")
+            candidatas = alli
 
     # Asignación diferida: el pedido se despacha cuando a la primera moto libre le toca salir para
     # llegar con el margen de su viaje antes de que la comida esté lista. Las motos libres esperan

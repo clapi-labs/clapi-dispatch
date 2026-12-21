@@ -51,7 +51,8 @@ class RutaPorCosto(unittest.TestCase):
 
     def test_solo_por_la_hora_final_pasaba_a_atrasar_al_cliente(self):
         # Con un peso enorme se vuelve a elegir solo la que termina antes (2026.12.8).
-        r = ruta({"PESO_FIN_RUTA": 1e9})
+        # Sin la regla del pedido cercano (2026.12.11), que aquí también entregaría primero el 1371.
+        r = ruta({"PESO_FIN_RUTA": 1e9, "CERCANO_KM": None})
         self.assertEqual(r["secuencia"], "Recoge #1371 → Recoge nuevo → Entrega #1371 → Entrega nuevo")
         self.assertAlmostEqual(r["retraso_a_bordo_min"], 2.9, places=1)
 

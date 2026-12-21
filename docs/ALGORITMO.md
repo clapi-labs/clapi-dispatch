@@ -216,6 +216,16 @@ Medido antes de subirlo, con la `2026.12.9` como punto de partida:
 - **Escenarios al azar** (8.000, con 2 a 6 motos, de demanda baja a muy alta): 99 % salen idénticos. De los 77 que cambian, en 52 lo que va a bordo espera 2,2 min menos en promedio (hasta 8,7), y en 9 espera más (hasta 3 min). El pedido nuevo llega más tarde en 56 (0,9 min en promedio, 1,3 en el 90 % de ellos), y en un caso 11,9 min más tarde; en 2 la moto queda libre más de 3 min después. En un escenario de demanda muy alta una moto que era elegible deja de serlo (la ruta elegida ya no le queda «de camino») y el pedido espera en el restaurante, como manda esa regla.
 - **Pruebas:** `tests/test_ruta_por_costo.py` reproduce N-60 con los tiempos de calle de ese día (a mano, con los de 2026.12.8 antes de los sentidos únicos); los 34 casos siguen como se esperaba. El criterio se puede apagar sin redesplegar con `PESO_FIN_RUTA` muy grande en `config`.
 
+### Reglas del cliente (2026.12.11)
+
+Lo que pidió el cliente el 21/12, como lo haría la central. No es lo óptimo en minutos; se afina con lo prometido contra lo real.
+
+- **Pedido cercano directo** (`CERCANO_KM` = 1,5, `CERCANO_EXTRA_MIN` = 2): si el cliente está a 1,5 km o menos (línea recta) del restaurante, el pedido se entrega apenas se recoge: no va en la maleta más de 2 min por encima del viaje directo. Solo cuenta lo que se recoge en esa ruta: lo que ya va en la maleta tiene su límite de 4 min (`R_MAX_A_BORDO_MIN`), y así la moto que acaba de salir todavía se devuelve por otro pedido del mismo restaurante (caso 28). Entre las rutas de una moto se prefieren las que lo cumplen (`cumple_cercanos`) y, para eso, una puede llegar a otra recogida hasta 2 min después de lo prometido a ese restaurante (`CERCANO_PROMESA_MAX_MIN`; sin ese tope, en 359 decisiones repetidas se pasaba 31 veces, 5,1 min en la mediana y hasta 10,2), sin pasar el retraso máximo de 10 min a lo que ya lleva y sin atrasar más de 5 min la recogida del pedido nuevo (`CERCANO_RECOGIDA_MAX_MIN`: sin ese tope, una moto que estaba en el restaurante se iba a terminar lo otro y volvía 15 a 35 min después, como en L-82 y A-65). Si ninguna ruta lo cumple, se escoge como antes: nadie se queda sin moto por esto. Casos: el granizado de N-11 (20/12), que hizo el viaje largo, y los pedidos cercanos que pasaron más de 15 min en la maleta porque la moto entregó otro en medio.
+- **La moto que ya está en el restaurante se lleva el pedido** (`EN_RESTAURANTE_KM` = 0,15, `EN_RESTAURANTE_LISTO_MIN` = 5): si una elegible está a 150 m o menos, lo recoge en su próxima parada y la comida está lista o lo estará en 5 min, compiten solo las que están ahí (las demás salen con `motivo: en_restaurante`). La equidad no se lo da a otra que viene en camino. Caso L-80/L-82 (19/12): la equidad decidió un empate de 0,7 min, la moto elegida no llegó y el pedido esperó 20 min.
+- **Cuando no hay una moto buena**, el pedido va a una moto cargada, como antes.
+
+Con nulo en las constantes, cada regla se apaga. Pruebas: `tests/test_reglas_cliente.py`.
+
 ### Margen de despacho y tiempo por parada
 
 Issue #159, desde la versión `2026.12.2`.

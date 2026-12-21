@@ -107,7 +107,8 @@ class Compatibilidad(unittest.TestCase):
     def test_la_ventaja_se_configura(self):
         r = evaluar([moto("Normal"), moto("Admin", admin=True)], config={"VENTAJA_ADMIN": 0.0})
         self.assertEqual(r["ganador"], "Normal")
-        r = evaluar([moto("Normal", metros=100), moto("Admin", metros=1500, admin=True)], config={"VENTAJA_ADMIN": 50.0})
+        # A 200 m y no a 100: a 150 m o menos ya está en el restaurante y se lo lleva (2026.12.11).
+        r = evaluar([moto("Normal", metros=200), moto("Admin", metros=1500, admin=True)], config={"VENTAJA_ADMIN": 50.0})
         self.assertEqual(r["ganador"], "Admin")
 
     def test_el_default_es_3_5(self):
