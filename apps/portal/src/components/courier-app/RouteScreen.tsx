@@ -472,8 +472,8 @@ function StopSheet({ step, trip, onClose, onDone }: { step: AppStep; trip: AppTr
           </div>
         )}
 
-        {trip && unpicked && trip.pickup.phone && <ContactPhoneRow label="Restaurante" phone={trip.pickup.phone} name={null} />}
-        {trip && !unpicked && trip.delivery.customerPhone && <ContactPhoneRow label="Cliente" phone={trip.delivery.customerPhone} name={trip.delivery.customerName} />}
+        {trip && trip.pickup.phone && <ContactPhoneRow label="Restaurante" phone={trip.pickup.phone} name={null} />}
+        {trip && trip.delivery.customerPhone && <ContactPhoneRow label="Cliente" phone={trip.delivery.customerPhone} name={trip.delivery.customerName} />}
 
         {error && (
           <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-xs font-bold text-danger">

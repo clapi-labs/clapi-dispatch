@@ -379,7 +379,8 @@ function tripView(
       address: customer ? trip.deliveryAddress : null,
       location: customer ? (trip.deliveryLocation ?? null) : null,
       customerName: customer ? trip.customerName : null,
-      customerPhone: customer ? trip.customerPhone : null,
+      // El teléfono del cliente se ve siempre, también antes de recoger (para avisarle o confirmar la entrega).
+      customerPhone: trip.customerPhone,
       notes: customer ? trip.notes : null,
     },
     money: {
