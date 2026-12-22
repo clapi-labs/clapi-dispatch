@@ -134,7 +134,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
   }
 
   describe("teléfonos", () => {
-    it("el del restaurante lo tiene mientras el pedido está abierto (20/12); el del cliente, solo desde que recoge", async () => {
+    it("los dos teléfonos, el del restaurante y el del cliente, se ven mientras el pedido está abierto (22/12), antes y después de recoger", async () => {
       const courier = await withApp({ status: "busy" });
       const restaurant = await createRestaurant({ name: "La Esquina", phone: "573204445566" });
       await signIn("3001112233");
@@ -143,7 +143,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
 
       const before = await everything();
       assert.ok(before.includes("3204445566"), "el del restaurante, para llamarlo si se demora");
-      assert.ok(!before.includes("3110000000"), "ni el del cliente antes de recoger");
+      assert.ok(before.includes("3110000000"), "y el del cliente, también antes de recoger");
 
       await setAssignment(trip.id, { pickedUpAt: new Date() });
       const carrying = await everything();
