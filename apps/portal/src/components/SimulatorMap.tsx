@@ -112,6 +112,7 @@ const EXCLUSION: Record<string, string> = {
   retraso: "retrasaría otro pedido",
   desvio: "mucho desvío",
   comida_espera: "la comida esperaría",
+  en_restaurante: "otra ya está en el restaurante",
 };
 
 const STATUS_COLOR: Record<SimCourier["status"], string> = {
