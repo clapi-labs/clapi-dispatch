@@ -173,13 +173,13 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(trip.id, mine.id);
       assert.equal(trip.pickup.restaurant, "La Esquina");
       assert.equal(trip.delivery.zone, "San Fernando");
-      // Antes de recoger sabe a dónde va (dirección con barrio, solo texto), pero no ve al cliente ni el punto.
+      // Antes de recoger sabe a dónde va (dirección con barrio, solo texto) y el teléfono del cliente, pero no su nombre ni el punto.
       assert.equal(trip.delivery.place, "Cra 9 # 4-4, San Fernando");
       assert.equal(trip.delivery.address, null);
       assert.equal(trip.delivery.location, null);
       assert.equal(trip.delivery.notes, null);
       assert.equal(trip.delivery.customerName, null);
-      assert.equal(trip.delivery.customerPhone, null);
+      assert.equal(trip.delivery.customerPhone, "573110000000");
       assert.deepEqual(trip.actions.map((a: { id: string }) => a.id), ["picked", "decline"]);
       assert.equal(trip.current, true);
     });
