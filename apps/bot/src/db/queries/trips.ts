@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 
 import { db, nextTripCode, noteTripCreated, schema, tripCodesInText, type Restaurant } from "@dispatch/shared/db";
 import { fullAddress, requiresCashReturn, tripPhase, type DeliveryDraft, type FareSplit, type TripPhase } from "@dispatch/shared";
@@ -159,8 +159,13 @@ export async function quotedOwnOrder(
     .where(and(eq(schema.messages.conversationId, conversationId), eq(schema.messages.waMessageId, quotedWaMessageId)))
     .limit(1);
   // Con `throughBot`, un mensaje del bot sin pedido (una cotización) lleva al
-  // mensaje del restaurante al que respondía.
-  if (throughBot && row?.role === "bot" && !row.tripId && row.replyTo) return quotedOwnOrder(conversationId, row.replyTo, now);
+  // mensaje del restaurante al que respondía. El resumen que sale después de
+  // varios mensajes no cita ninguno: se busca por su dirección.
+  if (throughBot && row?.role === "bot" && !row.tripId) {
+    if (row.replyTo) return quotedOwnOrder(conversationId, row.replyTo, now);
+    const origin = await originByAddress(conversationId, row.text, row.at, now);
+    if (origin) return quotedOwnOrder(conversationId, origin, now);
+  }
   if (!row || row.role !== "restaurant" || row.tripId || !row.text?.trim()) return null;
   const since = new Date(now.getTime() - QUOTED_ORDER_HOURS * 60 * 60_000);
   if (row.at < since) return null;
@@ -181,6 +186,54 @@ export async function quotedOwnOrder(
   // Un pedido trae un teléfono o una dirección con número.
   if (!/\d{7,}/.test(row.text.replace(/[\s-]/g, "")) && !/(?:calle|cll?|carrera|cra|kr|av|avenida|diagonal|transversal)\b[^\n]*\d|#\s*\d/i.test(row.text)) return null;
   return { text: row.text, id: quotedWaMessageId };
+}
+
+/** Los números de una dirección, sin lo demás: «Cra 98E # 60-66, Casa 16» → «98-60-66». */
+function addressNumbers(address: string): string {
+  return (address.split(/[,·]/)[0].match(/\d+/g) ?? []).join("-");
+}
+
+/**
+ * La dirección de la que habla un mensaje del bot sobre un pedido sin crear: la
+ * línea 📍 del resumen, «hasta X» del precio o «Anotado ✅ para X».
+ */
+export function addressOfBotMessage(text: string): string | null {
+  const found =
+    text.match(/📍\s*([^\n]+)/)?.[1] ??
+    text.match(/\bhasta\s+(.+?)(?:\s+🛵|\s+el domicilio\b|\n|$)/i)?.[1] ??
+    text.match(/Anotado ✅ para\s+([^\n]+)/)?.[1] ??
+    null;
+  if (!found) return null;
+  const numbers = addressNumbers(found);
+  return numbers.split("-").length >= 2 ? numbers : null;
+}
+
+/**
+ * El mensaje del restaurante con los datos de un pedido, a partir de un mensaje
+ * del bot que no lo cita: el último suyo (sin pedido creado, de las últimas
+ * horas) cuya dirección lleva las mismas cifras.
+ */
+async function originByAddress(conversationId: number, botText: string, at: Date, now: Date): Promise<string | null> {
+  const wanted = addressOfBotMessage(botText);
+  if (!wanted) return null;
+  const since = new Date(now.getTime() - QUOTED_ORDER_HOURS * 60 * 60_000);
+  const rows = await db
+    .select({ text: schema.messages.text, waMessageId: schema.messages.waMessageId })
+    .from(schema.messages)
+    .where(
+      and(
+        eq(schema.messages.conversationId, conversationId),
+        eq(schema.messages.role, "restaurant"),
+        isNull(schema.messages.tripId),
+        gt(schema.messages.createdAt, since),
+        lt(schema.messages.createdAt, at),
+        isNotNull(schema.messages.waMessageId),
+      ),
+    )
+    .orderBy(desc(schema.messages.createdAt))
+    .limit(40);
+  const hit = rows.find((r) => `-${(r.text.match(/\d+/g) ?? []).join("-")}-`.includes(`-${wanted}-`));
+  return hit?.waMessageId ?? null;
 }
 
 /** La moto ya tiene el pedido en la mano. */

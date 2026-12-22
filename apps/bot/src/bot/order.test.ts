@@ -1167,9 +1167,10 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       const { first, second } = await keepsFirst(c);
-      // El modelo no ve nada en «Confirmado este también»; con el mensaje citado, lee ese pedido.
-      modelQueue.push(understood([]), understood([delivery(LUIS)], { intent: "pedir" }));
+      // Con el mensaje citado, el modelo lee ese pedido junto con lo que dice ahora (una sola lectura).
+      modelQueue.push(understood([delivery(LUIS)], { intent: "pedir" }));
       await c.raw((head) => ({ ...head, kind: "text", text: "Confirmado este también" }), { replyTo: second.message.waMessageId });
+      assert.match(modelCalls[modelCalls.length - 1].text, /^Luis Paz \/ 3007654321 \/ Carrera 8 # 9-10\nConfirmado este también$/);
       assert.equal((await allTrips()).length, 1, "todavía no se crea: falta el tiempo y confirmar");
       assert.match(c.reply, /¿En cuánto tiempo está listo/);
       const [still] = await allTrips();
@@ -1182,27 +1183,36 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await assertNotEscalated(c);
     });
 
-    it("si ya está armando otro pedido, no adivina: le pide los datos de nuevo, nombrando la dirección (16/12)", async () => {
+    it("si ya cotizó otro pedido, retoma el que señala: lo arma desde su mensaje y pide lo que falta, nombrando la dirección (16/12)", async () => {
       await registered();
       const c = chat();
       const { second } = await keepsFirst(c);
       await c.say("Calle 20 # 30-40", understood([delivery({ direccionEntrega: "Calle 20 # 30-40" })]));
-      await c.say("Confirmado este también", understood([]), { replyTo: second.message.waMessageId });
-      assert.match(c.reply, /^Ese pedido a Carrera 8 # 9-10 lo cotizaste antes y ya no lo tengo abierto\. Si quieres pedirlo, envíame todos los datos otra vez/);
-      assert.ok(!c.reply.includes("🙏"));
+      modelQueue.push(understood([delivery(LUIS)], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Confirmado este también" }), { replyTo: second.message.waMessageId });
+      assert.match(c.reply, /^Retomé el pedido a Carrera 8 # 9-10 ✅/);
+      assert.match(c.reply, /¿en cuánto tiempo está listo/i);
+      assert.ok(!/Calle 20/.test(c.reply), "no mezcla la otra cotización");
+      const draft = await c.draft();
+      assert.deepEqual(draft?.entregas.map((d) => d.direccionEntrega), ["Carrera 8 # 9-10"], "la cotización anterior se suelta: no se guarda");
+      assert.equal(draft?.entregas[0].mensajeOrigen, second.message.waMessageId, "queda ligado a su mensaje, para citarlo después");
       await assertNotEscalated(c);
       assert.equal((await allTrips()).length, 1);
     });
 
-    it("cotiza A sin datos, cotiza B, cita el precio de A y da el tiempo: no se lo aplica a B (16/12)", async () => {
+    it("cotiza A sin datos, cotiza B, cita el precio de A y da el tiempo: se lo da a A, no a B (16/12)", async () => {
       await registered();
       const c = chat();
       const a = await c.say("Cuánto a Calle 10 # 5-20", understood([delivery({ direccionEntrega: "Calle 10 # 5-20" })], { intent: "cotizar" }));
       await stored(c, a, "Cuánto a Calle 10 # 5-20");
       await c.say("Calle 20 # 30-40", understood([delivery({ direccionEntrega: "Calle 20 # 30-40" })]));
-      await c.say("en 10", understood([delivery({ listoEnMinutos: 10 })]), { replyTo: a.message.waMessageId });
-      assert.match(c.reply, /^Ese pedido a Calle 10 # 5-20 lo cotizaste antes/);
-      assert.match(c.reply, /teléfono del cliente y en cuánto tiempo está listo/);
+      modelQueue.push(understood([delivery({ direccionEntrega: "Calle 10 # 5-20", listoEnMinutos: 10 })], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "en 10" }), { replyTo: a.message.waMessageId });
+      assert.match(c.reply, /^Retomé el pedido a Calle 10 # 5-20 ✅/);
+      assert.match(c.reply, /teléfono del cliente/);
+      assert.ok(!/en cuánto tiempo está listo/.test(c.reply), "el tiempo ya lo dio");
+      const draft = await c.draft();
+      assert.deepEqual(draft?.entregas.map((d) => [d.direccionEntrega, d.listoEnMinutos]), [["Calle 10 # 5-20", 10]]);
       await assertNotEscalated(c);
       assert.equal((await allTrips()).length, 0);
     });
@@ -1242,7 +1252,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await registered();
       const c = chat();
       await quotedThenCleared(c);
-      modelQueue.push(understood([]), understood([delivery(LUIS)], { intent: "pedir" }));
+      modelQueue.push(understood([delivery(LUIS)], { intent: "pedir" }));
       await c.raw((head) => ({ ...head, kind: "text", text: "Ya esta" }), { replyTo: "wamid.bot.cotizacion" });
       assert.match(c.reply, /confírmame los datos/i);
       assert.match(c.reply, /Carrera 8 # 9-10/);
@@ -1284,6 +1294,209 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal((await allTrips())[0].readyAt?.getTime(), before);
       await assertEscalated(c, /cambiar la hora de lista del .*que el domiciliario ya recogió/, "cleared");
       assert.equal(c.reply, CANT_DO_MESSAGE);
+    });
+  });
+
+  describe("señalar un pedido de arriba: cotizar solo cotiza y el bot retoma el que señalan (22/12)", () => {
+    const A = { direccionEntrega: "Carrera 99A # 45-200", nombreCliente: "Cristhian", telefonoCliente: "3229004873" };
+    const B = { direccionEntrega: "Calle 60 # 98D-45", nombreCliente: "Paola", telefonoCliente: "3021043619" };
+    const textA = "Cristhian / 3229004873 / Carrera 99A #45-200 / Torta negra";
+    const textB = "Paola / 3021043619 / Calle 60 98D 45 / Torre 8";
+
+    /** Como el webhook: el mensaje del restaurante queda en el hilo, con su wamid. */
+    async function ask(c: ReturnType<typeof chat>, text: string, outcome: Outcome, extra: Extra = {}) {
+      const sent = await c.say(text, outcome, extra);
+      const row = await c.conversation();
+      await db.insert(schema.messages).values({ conversationId: row.id, role: "restaurant", text, waMessageId: sent.message.waMessageId });
+      return sent;
+    }
+    /** El wamid del último mensaje del bot (lo que el restaurante señala al tocar un botón o citar un precio). */
+    async function lastBotId(c: ReturnType<typeof chat>) {
+      const row = await c.conversation();
+      const bots = (await db.select().from(schema.messages).where(eq(schema.messages.conversationId, row.id))).filter((m) => m.role === "bot" && m.waMessageId);
+      return bots[bots.length - 1].waMessageId!;
+    }
+    const cite = (id: string) => ({ replyTo: id });
+
+    it("cotiza A con todos los datos menos el tiempo, cotiza B: no se juntan, y señalando A con el tiempo se arma A (Tortas del Gordo, 21/12)", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, textA, understood([delivery(A)]));
+      assert.match(c.reply, /¿En cuánto tiempo está listo/);
+      await ask(c, textB, understood([delivery(A), delivery(B)]));
+      assert.doesNotMatch(c.reply, /Serían 2 domicilios/, "cotizar B no suma a A");
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), [B.direccionEntrega]);
+      assert.ok(!outbox.some((m) => /quedó solo cotizado/.test(m.text)), "no se le dice nada de A: solo cotizó");
+
+      modelQueue.push(understood([delivery({ ...A, listoEnMinutos: 10 })], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "Por ahora solo este, en 10 minutos" }), cite(a.message.waMessageId));
+      assert.equal(modelCalls[modelCalls.length - 1].text, `${textA}\nPor ahora solo este, en 10 minutos`, "el modelo lee el mensaje de A junto con lo que dice ahora");
+      assert.match(c.reply, /^Retomé el pedido a Carrera 99A # 45-200 ✅/);
+      assert.match(c.reply, /confírmame los datos/i);
+      assert.equal(c.replyButtons[0]?.id, order.CONFIRM_BUTTON_ID);
+      assert.equal((await allTrips()).length, 0, "falta que confirme");
+
+      await c.press(order.CONFIRM_BUTTON_ID, cite(await lastBotId(c)));
+      const trips = await allTrips();
+      assert.equal(trips.length, 1);
+      assert.match(trips[0].deliveryAddress, /Carrera 99A # 45-200/);
+      assert.equal(trips[0].sourceWaMessageId, a.message.waMessageId, "el viaje queda ligado al mensaje de A");
+      await assertNotEscalated(c);
+    });
+
+    it("señala A y le falta un dato: lo pide nombrando la dirección, sin volver a cotizar (le dice cuál retomó)", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, "Carrera 99A #45-200 / Cristhian", understood([delivery({ direccionEntrega: A.direccionEntrega, nombreCliente: "Cristhian" })]));
+      await ask(c, textB, understood([delivery(B)]));
+      modelQueue.push(understood([delivery({ direccionEntrega: A.direccionEntrega, nombreCliente: "Cristhian", listoEnMinutos: 15 })], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "este en 15" }), cite(a.message.waMessageId));
+      assert.match(c.reply, /^Retomé el pedido a Carrera 99A # 45-200 ✅/);
+      assert.match(c.reply, /teléfono del cliente/);
+      assert.doesNotMatch(c.reply, /Serían \$|vale \$/, "no repite el precio mientras falten datos");
+      await assertNotEscalated(c);
+    });
+
+    it("A y B en el mismo mensaje sí van juntos", async () => {
+      await registered();
+      const c = chat();
+      await c.say(`${textA}\n${textB}`, understood([delivery(A), delivery(B)]));
+      assert.match(c.reply, /Serían 2 domicilios/);
+      assert.equal((await c.draft())?.entregas.length, 2);
+    });
+
+    it("«y otro a…» sí suma otro domicilio al que cotizó", async () => {
+      await registered();
+      const c = chat();
+      await ask(c, textA, understood([delivery(A)]));
+      await ask(c, `y otro: ${textB}`, understood([delivery(A), delivery(B)]));
+      assert.match(c.reply, /Serían 2 domicilios/);
+      assert.equal((await c.draft())?.entregas.length, 2);
+    });
+
+    it("con el resumen y el tiempo a la vista, un segundo pedido completo sí se junta (como siempre)", async () => {
+      await registered();
+      const c = chat();
+      await ask(c, `${textA} / en 10`, understood([delivery({ ...A, listoEnMinutos: 10 })]));
+      assert.match(c.reply, /confírmame los datos/i);
+      await ask(c, `${textB} / en 10`, understood([delivery({ ...A, listoEnMinutos: 10 }), delivery({ ...B, listoEnMinutos: 10 })]));
+      assert.match(c.reply, /Serían 2 domicilios/);
+      assert.equal(c.replyButtons[0]?.title, "Confirmar los 2");
+    });
+
+    it("señalar su propio mensaje del pedido que arma: sigue ese pedido, no se rinde ni escala (Súper Droguería, 20/12)", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, "Carrera 97 a #42-61 valle de Lili", understood([delivery({ direccionEntrega: "Carrera 97A # 42-61" })]));
+      await ask(c, "312 3961645 Laura", understood([delivery({ direccionEntrega: "Carrera 97A # 42-61", telefonoCliente: "3123961645", nombreCliente: "Laura" })]));
+      modelQueue.push(understood([delivery({ direccionEntrega: "Carrera 97A # 42-61", telefonoCliente: "3123961645", nombreCliente: "Laura", listoEnMinutos: 0 })]));
+      await c.raw((head) => ({ ...head, kind: "text", text: "ESTA" }), cite(a.message.waMessageId));
+      await assertNotEscalated(c);
+      assert.match(c.reply, /confírmame los datos/i);
+      assert.equal(modelCalls[modelCalls.length - 1].text, "ESTA", "es el pedido que arma: el modelo lee solo lo que dijo");
+    });
+
+    it("«ese ya no» señalando uno que no está abierto: no hay nada que soltar y lo que arma se queda", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, textA, understood([delivery(A)]));
+      await ask(c, textB, understood([delivery(B)]));
+      await c.say("este no", understood([]), cite(a.message.waMessageId));
+      assert.equal(c.reply, "Listo 👍 Cuando necesites un domi, aquí estoy.");
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), [B.direccionEntrega]);
+    });
+
+    it("señala uno y manda además una dirección nueva: es un pedido nuevo, no se retoma el señalado", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, textA, understood([delivery(A)]));
+      await ask(c, textB, understood([delivery(B)]));
+      await c.say("Marta / 3001112222 / Calle 10 # 5-20", understood([delivery({ direccionEntrega: "Calle 10 # 5-20", nombreCliente: "Marta", telefonoCliente: "3001112222" })]), cite(a.message.waMessageId));
+      assert.equal(modelCalls[modelCalls.length - 1].text, "Marta / 3001112222 / Calle 10 # 5-20");
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), ["Calle 10 # 5-20"]);
+    });
+
+    it("señala un mensaje que no es un pedido y no hay nada que retomar: sigue como siempre", async () => {
+      await registered();
+      const c = chat();
+      // El saludo no llega al modelo: no se prepara respuesta para él.
+      const hello = await c.raw((head) => ({ ...head, kind: "text", text: "hola buenas" }));
+      await db.insert(schema.messages).values({ conversationId: (await c.conversation()).id, role: "restaurant", text: "hola buenas", waMessageId: hello.message.waMessageId });
+      await ask(c, textB, understood([delivery(B)]));
+      await c.say("en 10", understood([delivery({ direccionEntrega: B.direccionEntrega, listoEnMinutos: 10 })]), cite(hello.message.waMessageId));
+      assert.equal((await c.draft())?.entregas[0].listoEnMinutos, 10, "se lo da a lo que arma, como siempre");
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), [B.direccionEntrega]);
+    });
+
+    it("lo que señala ya no trae datos de un pedido (el modelo no encuentra dirección): se le dice y lo que arma queda igual, sin escalar", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, textA, understood([delivery(A)]));
+      await ask(c, textB, understood([delivery(B)]));
+      modelQueue.push(understood([]));
+      await c.raw((head) => ({ ...head, kind: "text", text: "este" }), cite(a.message.waMessageId));
+      assert.match(c.reply, /No veo los datos de un pedido en el mensaje que señalaste/);
+      await assertNotEscalated(c);
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), [B.direccionEntrega], "lo que armaba no se pierde");
+    });
+
+    it("«solo este» señalando el primero de dos armados juntos se queda con ese, no con el último", async () => {
+      await registered();
+      const c = chat();
+      const a = await ask(c, textA, understood([delivery(A)]));
+      await ask(c, `y otro: ${textB}`, understood([delivery(A), delivery(B)]));
+      assert.equal((await c.draft())?.entregas.length, 2);
+      await c.say("solo este", understood([delivery(A), delivery(B)]), cite(a.message.waMessageId));
+      assert.deepEqual((await c.draft())?.entregas.map((d) => d.direccionEntrega), [A.direccionEntrega]);
+    });
+
+    it("tocar «Confirmar» en el resumen de otro pedido confirma ese, no el que arma ahora (y el que dejó se lo dice)", async () => {
+      await registered();
+      const c = chat();
+      const q = await ask(c, "Carrera 99A #45-200", understood([delivery({ direccionEntrega: A.direccionEntrega })]));
+      await ask(c, `${textB} / en 10`, understood([delivery({ ...B, listoEnMinutos: 10 })]));
+      const summaryB = await lastBotId(c);
+      assert.match(c.reply, /confírmame los datos/i);
+
+      // Señala la cotización de A y da el tiempo: se retoma A y B queda sin confirmar, con aviso.
+      modelQueue.push(understood([delivery({ ...A, listoEnMinutos: 10 })], { intent: "pedir" }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "este en 10" }), cite(q.message.waMessageId));
+      assert.ok(outbox.some((m) => /^Dejo sin confirmar el pedido a Calle 60 # 98D-45: no lo pedí/.test(plain(m.text))), "le dice cuál quedó sin pedir");
+      assert.match(c.reply, /^Retomé el pedido a Carrera 99A # 45-200 ✅/);
+
+      // Toca el botón del resumen de B: se retoma B desde su mensaje y se le vuelve a mostrar.
+      modelQueue.push(understood([delivery({ ...B, listoEnMinutos: 10 })], { intent: "pedir" }));
+      await c.press(order.CONFIRM_BUTTON_ID, cite(summaryB));
+      assert.equal((await allTrips()).length, 0, "no pide la moto sin que vea el resumen del pedido que retomó");
+      assert.match(c.reply, /^Retomé el pedido a Calle 60 # 98D-45 ✅/);
+      assert.match(c.reply, /confírmame los datos/i);
+      await c.press(order.CONFIRM_BUTTON_ID, cite(await lastBotId(c)));
+      const trips = await allTrips();
+      assert.equal(trips.length, 1);
+      assert.match(trips[0].deliveryAddress, /Calle 60 # 98D-45/);
+    });
+
+    it("el resumen que sale después de varios mensajes no cita el pedido: se encuentra por su dirección", async () => {
+      await registered();
+      const c = chat();
+      const { quotedOwnOrder } = await import("@/db/queries/trips");
+      await c.say("hola", understood([]));
+      const row = await c.conversation();
+      const [msg] = await db
+        .insert(schema.messages)
+        .values({ conversationId: row.id, role: "restaurant", text: "Calle 10 #5-20 apto 3 Marta 3001234567", waMessageId: "wamid.in.origen" })
+        .returning();
+      await db.insert(schema.messages).values({ conversationId: row.id, role: "restaurant", text: "hola", waMessageId: "wamid.in.otro" });
+      await db.insert(schema.messages).values({
+        conversationId: row.id,
+        role: "bot",
+        text: "Por favor confírmame los datos:\n\n📍 Calle 10 # 5-20 · Apto 3\n👤 Marta · 📞 300 123 4567\n⏱️ Lista en 10 min",
+        waMessageId: "wamid.out.resumen",
+        createdAt: new Date(msg.createdAt.getTime() + 60_000),
+      });
+      const found = await quotedOwnOrder(row.id, "wamid.out.resumen", new Date(msg.createdAt.getTime() + 120_000), { throughBot: true });
+      assert.deepEqual(found, { text: "Calle 10 #5-20 apto 3 Marta 3001234567", id: "wamid.in.origen" });
+      assert.equal(await quotedOwnOrder(row.id, "wamid.out.resumen", new Date(msg.createdAt.getTime() + 120_000)), null, "sin `throughBot` un mensaje del bot no lleva a ningún pedido");
     });
   });
 
@@ -3153,7 +3366,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       const draft = await c.draft();
       assert.equal(draft?.entregas.length, 1);
       assert.equal(draft?.entregas[0].direccionEntrega, "Calle 40 # 80-10, Los Cerezos");
-      assert.ok(outbox.some((m) => /quedó solo cotizado/.test(m.text)), "le avisa que la primera quedó solo cotizada");
+      assert.ok(!outbox.some((m) => /quedó solo cotizado/.test(m.text)), "cotizar solo cotiza: no se le dice nada de la anterior");
       assert.doesNotMatch(c.reply, /Serían 2 domicilios/);
     });
 
