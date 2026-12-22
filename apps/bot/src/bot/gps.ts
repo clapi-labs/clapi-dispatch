@@ -1,6 +1,6 @@
 import { and, eq, isNull, lt, or } from "drizzle-orm";
 
-import { db, getBotConfig, openTripCondition, schema, type BotConfig } from "@dispatch/shared/db";
+import { courierHasAppSession, db, getBotConfig, openTripCondition, schema, type BotConfig } from "@dispatch/shared/db";
 import { haversineKm, isBeforePickup, tripPhase } from "@dispatch/shared";
 
 import { notifyPicked } from "@/bot/notify";
@@ -10,6 +10,8 @@ import { notifyPicked } from "@/bot/notify";
  * que se pueden saber con solo verlo moverse: que salió, que llegó y que se fue.
  * La entrega no: llegar no prueba que se entregó, ni dice si quedó en
  * portería. Por eso se queda el botón, y si se va sin marcarla sale la alerta.
+ * La recogida tampoco a quien usa la app: la marca con «Ya recogí». Solo se le
+ * marca sola a quien sigue por WhatsApp, que no tiene ese botón.
  *
  * Cada marca es un UPDATE condicional: dos reportes seguidos no la repiten.
  */
@@ -86,6 +88,8 @@ async function checkTrip(trip: Trip, a: Assignment, position: Point, at: Date, c
       // necesita la dirección. Si no, solo pasó por ahí.
       const ready = !trip.readyAt || at.getTime() >= trip.readyAt.getTime() - READY_MARGIN_MS;
       if (stayed(a.atPickupAt) && ready) {
+        // Con la app la recogida la marca el domiciliario, no el GPS. La hora de llegada se conserva.
+        if (a.courierId && (await courierHasAppSession(a.courierId))) return;
         const [marked] = await update(trip.id, { pickedUpAt: at }, isNull(schema.assignments.pickedUpAt));
         // No pudo tocar «Llevo datáfono» ni «Quedé debiendo»: el mensaje 2 le
         // dice cómo declararlo por texto.
