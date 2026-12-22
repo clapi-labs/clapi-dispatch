@@ -134,7 +134,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
   }
 
   describe("teléfonos", () => {
-    it("el del restaurante lo tiene mientras el pedido está abierto (20/12); el del cliente, solo desde que recoge", async () => {
+    it("los dos teléfonos, el del restaurante y el del cliente, se ven mientras el pedido está abierto (22/12), antes y después de recoger", async () => {
       const courier = await withApp({ status: "busy" });
       const restaurant = await createRestaurant({ name: "La Esquina", phone: "573204445566" });
       await signIn("3001112233");
@@ -143,7 +143,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
 
       const before = await everything();
       assert.ok(before.includes("3204445566"), "el del restaurante, para llamarlo si se demora");
-      assert.ok(!before.includes("3110000000"), "ni el del cliente antes de recoger");
+      assert.ok(before.includes("3110000000"), "y el del cliente, también antes de recoger");
 
       await setAssignment(trip.id, { pickedUpAt: new Date() });
       const carrying = await everything();
@@ -173,13 +173,13 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(trip.id, mine.id);
       assert.equal(trip.pickup.restaurant, "La Esquina");
       assert.equal(trip.delivery.zone, "San Fernando");
-      // Antes de recoger sabe a dónde va (dirección con barrio, solo texto), pero no ve al cliente ni el punto.
+      // Antes de recoger sabe a dónde va (dirección con barrio, solo texto) y el teléfono del cliente, pero no su nombre ni el punto.
       assert.equal(trip.delivery.place, "Cra 9 # 4-4, San Fernando");
       assert.equal(trip.delivery.address, null);
       assert.equal(trip.delivery.location, null);
       assert.equal(trip.delivery.notes, null);
       assert.equal(trip.delivery.customerName, null);
-      assert.equal(trip.delivery.customerPhone, null);
+      assert.equal(trip.delivery.customerPhone, "573110000000");
       assert.deepEqual(trip.actions.map((a: { id: string }) => a.id), ["picked", "decline"]);
       assert.equal(trip.current, true);
     });

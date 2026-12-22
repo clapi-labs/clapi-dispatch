@@ -175,8 +175,12 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
     onDone(doneText(action.id, trip.code), action.id === "delivered" || action.id === "gate");
   }
 
-  // Al recoger, el del restaurante (para preguntar si ya está o avisar una demora); al entregar, el del cliente.
-  const contactPhone = isPickupPlace ? (errand ? null : trip.pickup.phone) : trip.delivery.customerPhone;
+  // Siempre los dos teléfonos, el del lugar donde está primero: el del restaurante (para preguntar si ya está o avisar una demora) y el del cliente.
+  const restaurantPhone = errand ? null : trip.pickup.phone;
+  const customerPhone = errand && isPickupPlace ? null : trip.delivery.customerPhone;
+  const restaurantContact = restaurantPhone ? [{ label: "Restaurante", phone: restaurantPhone, name: null }] : [];
+  const customerContact = customerPhone ? [{ label: "Cliente", phone: customerPhone, name: trip.delivery.customerName }] : [];
+  const contacts = isPickupPlace ? [...restaurantContact, ...customerContact] : [...customerContact, ...restaurantContact];
 
   const readyText = !readyAt
     ? null
@@ -243,10 +247,10 @@ function OrderStep({ trip, moving, onDone }: { trip: AppTrip; moving: boolean | 
           <NavButtons waze={links.waze} maps={links.maps} hasCoords={hasCoords} address={place.address} />
         </div>
 
-        {/* BLOQUE FIJO 2: Teléfono (nombre opcional, cero espacio vacío si no viene) */}
-        {contactPhone && (
-          <ContactPhoneRow label={isPickupPlace ? "Restaurante" : "Cliente"} phone={contactPhone} name={isPickupPlace ? null : trip.delivery.customerName} />
-        )}
+        {/* BLOQUE FIJO 2: Teléfonos del restaurante y del cliente (nombre opcional, cero espacio vacío si no viene) */}
+        {contacts.map((c) => (
+          <ContactPhoneRow key={c.label} label={c.label} phone={c.phone} name={c.name} />
+        ))}
 
         {/* BLOQUE FIJO 3: Valor del domicilio (Recoger) o Cobro en efectivo (Entregar) */}
         {!errand && !giveBack && (
