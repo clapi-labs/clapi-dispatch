@@ -1115,14 +1115,15 @@ export function dropLastOf(text: string | null | undefined, entregas: unknown[])
   return drops.test(t) ? [entregas.length] : [];
 }
 
-export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[]): number[] {
+export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[], cited: number | null = null): number[] {
   if (!text || entregas.length < 2) return [];
   const t = normalizeName(text);
   const others = (keep: number) => entregas.map((_, i) => i + 1).filter((p) => p !== keep + 1);
   // «no, solo este domicilio», «solo el último»: el que acaba de mandar, que es
   // el último que llegó (Succulentas, 10/12: el bot se quedó con el anterior).
-  if (/\bsolo\s+(?:(?:es|era|va|quiero|necesito|pido|mando)\s+)?(?:este|ese|esta|esa|el ultimo|la ultima|el nuevo|la nueva|el de ahora)(?:\s+(?:domicilio|domi|pedido|servicio))?$/.test(t)) {
-    return others(entregas.length - 1);
+  // Si citó el mensaje de uno («este», señalando el de arriba), ese es el que se queda.
+  if (/\bsolo\s+(?:(?:es|era|va|sale|quiero|necesito|pido|mando|hay|queda|tengo(?:\s+pendiente)?)\s+)?(?:este|ese|esta|esa|el ultimo|la ultima|el nuevo|la nueva|el de ahora)(?:\s+(?:domicilio|domi|pedido|servicio))?$/.test(t)) {
+    return others(cited ?? entregas.length - 1);
   }
   // «la 2», «el segundo»: de la lista numerada que se le mostró.
   const bare = t.match(/^(?:la|el)\s+(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|[123])$/);

@@ -128,6 +128,7 @@ import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage, parseDelivery } from "@/services/openai/extract";
 
+import { carriesAddress, citedDeliveryIndex, isLiveCitation } from "./cited-order";
 import { saysReadyNow } from "./ready-now";
 import { downloadImage, type DownloadedImage } from "@/services/whatsapp/client";
 import type { IncomingMessage, TurnPin } from "@/services/whatsapp/types";
@@ -283,20 +284,8 @@ async function save(ctx: Context, draft: OrderDraft | null, failedAttempts = 0) 
 /** El mensaje del turno con los datos del pedido: la foto, o el texto con la
  *  dirección, no el saludo que llegó antes en la misma ráfaga. */
 /** Las cifras de una dirección, para saber si dos escrituras son la misma. */
-function addressDigits(address: string): string {
-  return (address.match(/\d+/g) ?? []).join("-");
-}
-
-/** La dirección de un pedido viejo, como la escribió el restaurante. */
-function oldOrderLabel(text: string): string {
-  const address = text.match(/(?:calle|cll?|carrera|cra|kr|av\.?|avenida|diagonal|dg|transversal|tv)\b[^\n/·]*\d[^\n/·]*/i)?.[0] ?? text.split("\n").find((l) => l.trim()) ?? text;
-  return address.trim().slice(0, 50);
-}
-
-/** Cita una cotización o un pedido de antes que ya no está abierto. */
-function staleOrderText(label: string): string {
-  return `Ese pedido a ${label} lo cotizaste antes y ya no lo tengo abierto. Si quieres pedirlo, envíame todos los datos otra vez (dirección, teléfono del cliente y en cuánto tiempo está listo) y te lo armo para que lo confirmes.`;
-}
+/** Señaló un mensaje que no trae los datos de un pedido (un saludo, un aviso): no se adivina cuál es. */
+const NOT_AN_ORDER_TEXT = "No veo los datos de un pedido en el mensaje que señalaste 🤔 Señala el mensaje con la dirección o mándame los datos otra vez y te lo armo.";
 
 function dataMessageId(message: IncomingMessage): string {
   return (message.kind === "text" && message.dataMessageId) || message.waMessageId;
@@ -995,7 +984,7 @@ async function respond(ctx: Context) {
   const now = message.timestamp;
   const open = isOpen(now, hoursFor(restaurant, hours));
 
-  const known = stale ? emptyDraft() : rawKnown;
+  let known = stale ? emptyDraft() : rawKnown;
   if (abandoned) {
     const left = rawKnown.entregas.find((d) => d.direccionEntrega);
     await say(
@@ -1017,8 +1006,6 @@ async function respond(ctx: Context) {
   let intent: "cotizar" | "pedir" | null = null;
   /** Direcciones que la central no encontró y se dejaron por fuera al llegar otro pedido. */
   let leftOut: string[] = [];
-  /** Lo que se había mandado sin los datos del cliente y se soltó al llegar otra dirección. */
-  let quotedOnly: string[] = [];
   let droppedOrders: string[] = [];
   /** El mensaje de un pedido para otro día: se cotiza y se guarda para pasarlo a la central si lo pide. */
   let scheduled: string | null = null;
@@ -1185,7 +1172,48 @@ async function respond(ctx: Context) {
     for (const d of draft.entregas.filter((e) => missingFields(e, []).includes("detalleDireccion"))) Object.assign(d, { noEsUnidad: true, pideUnidad: null, esConjunto: false });
   }
 
-  if (!reads && !pins.length) {
+  // Citó («señaló») el mensaje de un pedido de arriba: «este confirmado en 10», «este
+  // ya está listo», el botón de un resumen viejo. Si es el pedido que arma ahora, sigue
+  // normal. Si es otro que cotizó antes, se retoma ese con lo que dice ahora, desde su
+  // mensaje, sin cotizar de nuevo ni pedirle lo que ya mandó; lo que armaba se suelta
+  // (cotizar solo cotiza: el bot no guarda cotizaciones). Si el mensaje citado no es un
+  // pedido, o trae su propia dirección, es un mensaje cualquiera.
+  let resume: { text: string; id: string } | null = null;
+  /** La entrega que señaló, de varias armadas juntas («solo este»). */
+  let liveCited: number | null = null;
+  /** El pedido con resumen a la vista que se soltó al retomar otro: se le dice. */
+  let leftBehind: string | null = null;
+  if (message.replyTo && !imageIds.length && !pins.length && (text.trim() || pressedConfirm)) {
+    const citedTrip = await tripFromQuote(conversation.id, message.replyTo);
+    const cited = citedTrip ? null : await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: true });
+    if (cited && "text" in cited && carriesAddress(cited.text)) {
+      if (isLiveCitation(draft, cited)) {
+        liveCited = draft.entregas.length > 1 ? citedDeliveryIndex(draft, cited) : null;
+      } else if (!carriesAddress(text) && !parseDebtClaim(text)) {
+        // «Ese ya no» señalando uno que no está abierto: no hay nada que soltar, y lo que
+        // arma ahora se queda como está.
+        if (looksLikeDropDraft(text) || looksLikeCancelRequest(text) || dropLastOf(text, [0, 0]).length) {
+          await say(conversation.id, message.phone, NOTHING_TO_DROP_TEXT);
+          return;
+        }
+        resume = { text: cited.text, id: cited.id };
+        const base = emptyDraft();
+        Object.assign(base, {
+          origenRestaurante: draft.origenRestaurante,
+          ubicacionRecogida: draft.ubicacionRecogida ?? null,
+          recogidaUbicada: draft.recogidaUbicada ?? null,
+          nombresRevisados: draft.nombresRevisados,
+          claveMedicion: newOrderKey(),
+        });
+        const left = draft.entregas.filter((d) => d.direccionEntrega);
+        if (draft.resumenMostrado && left.some((d) => d.telefonoCliente)) leftBehind = listEs(left.map((d) => d.direccionEntrega!));
+        known = structuredClone(base);
+        draft = structuredClone(base);
+      }
+    }
+  }
+
+  if (!reads && !resume && !pins.length) {
     // Confirmar pasada la hora límite: el pedido ya no se recibe (y el tick
     // pudo haberlo descartado), así que va el aviso de fuera de horario.
     if (pressedConfirm && !open) {
@@ -1210,7 +1238,7 @@ async function respond(ctx: Context) {
   // Contra esto se mide lo que cambió el texto.
   const before = structuredClone(draft);
 
-  if (reads) {
+  if (reads || resume) {
     // «ya no gracias», «olvídalo»: desiste de lo que se estaba armando o
     // cotizando. No hay viaje que cancelar: se borra y se le confirma, sin
     // pasar por el modelo. Si cita un pedido ya creado, es cancelar ese (abajo);
@@ -1266,7 +1294,9 @@ async function respond(ctx: Context) {
     // la dirección que solo habían preguntado). Si el ticket es de la misma
     // dirección, abajo se junta con la cotización como siempre.
     const photoOverQuote = images.length > 0 && before.entregas.length === 1 && !before.entregas[0].telefonoCliente;
-    const extraction = await interpretMessage(text, photoOverQuote ? emptyDraft() : draft, images);
+    // Retomando un pedido de arriba, el modelo lee su mensaje junto con lo que dice ahora.
+    const extraction = await interpretMessage(resume ? `${resume.text}\n${text}`.trim() : text, photoOverQuote ? emptyDraft() : draft, images);
+    if (resume) Object.assign(extraction, { confirms: false, cancel: null, query: null, intent: "pedir" as const });
     // Una foto de un ticket es un pedido de un cliente: los trozos de dirección
     // que el modelo haya partido vuelven a esa entrega (`foldTicket`). Con
     // varias fotos seguidas son varios pedidos, y uno sin nombre ni teléfono
@@ -1315,6 +1345,12 @@ async function respond(ctx: Context) {
       await say(conversation.id, message.phone, TECHNICAL_ERROR_MESSAGE);
       return;
     }
+    // Señaló algo que ya no trae los datos de un pedido: no se adivina ni se pasa a la
+    // central; se le dice y lo que armaba queda como estaba.
+    if (resume && !extraction.fields.entregas.some((e) => !!e.direccionEntrega)) {
+      await say(conversation.id, message.phone, NOT_AN_ORDER_TEXT);
+      return;
+    }
     // Un encargo (comprarle o traerle algo al restaurante) no se cotiza ni se
     // asigna solo: lo coordina la central. Va antes que todo lo demás, porque
     // sus «direcciones» son la tienda, no un cliente.
@@ -1327,7 +1363,7 @@ async function respond(ctx: Context) {
       await say(conversation.id, message.phone, ERRAND_RECEIVED_MESSAGE);
       return;
     }
-    if (extraction.confused && !claim) {
+    if (extraction.confused && !claim && !resume) {
       // Fuera de horario no pasa a la central, salvo que tenga un pedido en
       // curso: lo ya confirmado se atiende igual («el domi no ha llegado»).
       if (!open && !(await openTrips(conversation.id)).length) {
@@ -1382,7 +1418,7 @@ async function respond(ctx: Context) {
     // cotizó: «Intervenir» o «Devolver al bot» borran el borrador, y el «Ya
     // está» que responde a esa cotización igual es ese pedido (16/12).
     const quotedOwn =
-      message.replyTo && !images.length && !pins.length && !claim
+      message.replyTo && !images.length && !pins.length && !claim && !resume
         ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: !before.entregas.length })
         : null;
     const quoted =
@@ -1391,50 +1427,9 @@ async function respond(ctx: Context) {
       (await tripFromCodeInText(conversation.id, text));
 
     // Citó uno de sus mensajes con un pedido que no se creó (lo quitó o no lo
-    // confirmó): «confirmado este también», «este sí, en 15» es ese pedido.
-    // Se retoma con lo del mensaje citado y lo que dice ahora. Lo que no se
-    // puede retomar así pasa a la central: nunca se aplica a otro pedido
+    // confirmó): «confirmado este también», «este sí, en 15». Ese caso se resolvió
+    // arriba (`resume`): se retomó desde su mensaje, nunca se aplica a otro pedido
     // (15/12: «Pueden en 15?» le cambió la hora al que ya iba en la moto).
-    // Si sin borrador vuelve a mandar el pedido completo citando el que no se
-    // creó, es un pedido nuevo como cualquiera (16/12: lo reenvió y pasó a la central).
-    // Cita una cotización o un pedido de antes (16/12): el bot solo tiene abierto
-    // el último, así que no adivina a cuál se refiere ni lo retoma a medias. Si
-    // el mensaje citado no trae el teléfono del cliente, o ya está armando otro
-    // pedido, le dice cuál era y le pide los datos completos otra vez.
-    if (message.replyTo && !quoted && !claim && !images.length && !pins.length && !extraction.fields.entregas.some((e) => !!e.direccionEntrega)) {
-      const old = before.entregas.length ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: true }) : quotedOwn;
-      if (old && "text" in old && !extraction.cancel && !looksLikeDropDraft(text) && !dropLastOf(text, [0, 0]).length) {
-        const label = oldOrderLabel(old.text);
-        const live = (e: DeliveryDraft) => !!e.mensajeOrigen && e.mensajeOrigen === old.id;
-        const isLive = before.mensajeOrigen === old.id || before.entregas.some((e) => live(e) || (!!e.direccionEntrega && addressDigits(e.direccionEntrega) === addressDigits(label)));
-        const complete = /\d{7,}/.test(old.text.replace(/[\s-]/g, ""));
-        if (!isLive && (before.entregas.length || !complete)) {
-          await say(conversation.id, message.phone, staleOrderText(label), { replyTo: message.waMessageId });
-          return;
-        }
-      }
-    }
-    const resent = !before.entregas.length && extraction.fields.entregas.some((e) => !!e.direccionEntrega);
-    const quotedOrder = !quoted && !resent && quotedOwn && "text" in quotedOwn ? quotedOwn : null;
-    if (quotedOrder) {
-      // «ese ya no» (`dropLastOf`) también: el citado es el que no va.
-      if (extraction.cancel || looksLikeDropDraft(text) || dropLastOf(text, [0, 0]).length) {
-        await say(conversation.id, message.phone, NOTHING_TO_DROP_TEXT);
-        return;
-      }
-      const bringsAddress = extraction.fields.entregas.some((e) => !!e.direccionEntrega);
-      const again = before.entregas.length || bringsAddress ? null : await interpretMessage(`${quotedOrder.text}\n${text}`, draft);
-      if (!again || again.failed || !again.fields.entregas.some((e) => e.direccionEntrega)) {
-        await cantDo(ctx, `Citó un pedido suyo que no quedó registrado y escribió: «${text.trim().slice(0, 200)}»`);
-        return;
-      }
-      extraction.fields = again.fields;
-      if (saysReadyNow(text)) extraction.fields.entregas = extraction.fields.entregas.map((e) => (e.listoEnMinutos == null ? { ...e, listoEnMinutos: 0 } : e));
-      extraction.confirms = false;
-      extraction.cancel = null;
-      extraction.query = query = null;
-      extraction.intent = intent = "pedir";
-    }
 
     // Cancelar un pedido ya creado: lo cancela la central. Si se está armando
     // uno y no nombra un pedido creado, sigue abajo (quitar una entrega).
@@ -1589,7 +1584,14 @@ async function respond(ctx: Context) {
     let fields = extraction.fields;
     // «y otro a…», «también», «los dos», «y este»: sí quiere sumar otro domicilio.
     const addsAnother = /\b(?:y\s+otr[oa]|otr[oa]\s+(?:domi|domicilio|pedido|servicio|moto|direcci[oó]n)|tambi[eé]n|son\s+dos|los\s+dos|las\s+dos|ambos|y\s+(?:este|ese|esta|esa))\b/i.test(text);
-    const onlyQuoted = before.entregas.length > 0 && before.entregas.every((d) => !d.telefonoCliente) && !addsAnother;
+    // Una sola entrega armada y sin el resumen con el tiempo a la vista es solo una
+    // cotización, aunque traiga el teléfono del cliente: los restaurantes cotizan con
+    // todos los datos menos el tiempo, y el tiempo se da cuando de verdad lo quieren
+    // (64 de 70 «Serían 2 domicilios» salieron así y 26 se corrigieron con «solo este»).
+    // Con el resumen a la vista sí están pidiendo, con varias entregas ya juntas a
+    // propósito o con una dirección que la central no encontró: ahí se juntan, como antes.
+    const justQuoted = before.entregas.length === 1 && !before.resumenMostrado && !before.entregas[0].direccionRechazada && !before.consultaAsesor;
+    const onlyQuoted = before.entregas.length > 0 && (before.entregas.every((d) => !d.telefonoCliente) || justQuoted) && !addsAnother;
     if (before.soloPrecio || priceOnly || onlyQuoted) {
       // La misma dirección escrita de otra forma («Cra 97 #59-175 Magenta A» y
       // «Cra 97 # 59-175») tiene las mismas cifras: no es otra.
@@ -1599,13 +1601,15 @@ async function respond(ctx: Context) {
       const fresh = fields.entregas.filter((e) => e.direccionEntrega && !quotedAddress(e));
       // El tiempo solo («Listo» con la foto de otro pedido) no completa la cotizada:
       // el modelo se lo pega y la cotización quedaba junto al pedido (Delicias, 13/12).
-      const addsToQuoted = fields.entregas.some((e) => quotedAddress(e) && (e.nombreCliente || e.telefonoCliente));
+      // Solo cuenta lo que es nuevo: el modelo repite en su lista los datos de lo ya cotizado.
+      const knownOf = (e: Interpretation["entregas"][number]) => before.entregas.find((k) => !!k.direccionEntrega && !!e.direccionEntrega && sameAddress(k.direccionEntrega, e.direccionEntrega));
+      const addsToQuoted = fields.entregas.some((e) => {
+        const k = knownOf(e);
+        return !!k && ((!!e.nombreCliente && e.nombreCliente !== k.nombreCliente) || (!!e.telefonoCliente && e.telefonoCliente !== k.telefonoCliente));
+      });
       if (fresh.length && !addsToQuoted) {
         // Lo nuevo todavía no se le ha mostrado: no hay qué confirmar.
         extraction.confirms = false;
-        // Lo que se mandó como pedido (no como pregunta de precio) se le dice
-        // que quedó solo cotizado, para que no crea que va (Rock&Bacoa, 13/12).
-        if (!before.soloPrecio) quotedOnly = before.entregas.filter((d) => d.direccionEntrega).map(deliveryLabel);
         // La cotización anterior no terminó en pedido: lo que costó no es de esta.
         const again = before.entregas.length > 0;
         draft = { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, resumenMostrado: null, tiempoMostrado: null, ...(again ? { claveMedicion: newOrderKey() } : {}) };
@@ -1694,9 +1698,9 @@ async function respond(ctx: Context) {
     }
     const fresh = draft.entregas.filter((d, i) => !d.mensajeOrigen && before.entregas[i]?.direccionEntrega !== d.direccionEntrega);
     const onePerPhoto = photoIds.length > 1 && photoIds.length === fresh.length && images.length === photoIds.length;
-    fresh.forEach((d, i) => (d.mensajeOrigen = onePerPhoto ? photoIds[i] : dataMessageId(message)));
+    fresh.forEach((d, i) => (d.mensajeOrigen = onePerPhoto ? photoIds[i] : (resume?.id ?? dataMessageId(message))));
     fresh.forEach((d) => (d.deFoto = images.length > 0));
-    draft.entregas.forEach((d) => (d.mensajeOrigen ??= draft.mensajeOrigen ?? dataMessageId(message)));
+    draft.entregas.forEach((d) => (d.mensajeOrigen ??= draft.mensajeOrigen ?? resume?.id ?? dataMessageId(message)));
     draft.soloPrecio = priceOnly || (extraction.intent !== "pedir" && !!before.soloPrecio && draft.entregas.length > 0);
     draft.otroDia = scheduled ?? (draft.soloPrecio && draft.entregas.length ? (before.otroDia ?? null) : null);
     if (restaurant) draft.origenRestaurante = restaurant.name;
@@ -1711,7 +1715,7 @@ async function respond(ctx: Context) {
     // «nono, solo necesito el de la comuna 16»: además de lo que vio el modelo.
     // Si dice cuál se queda, eso manda sobre lo que el modelo quitó: con «solo
     // este domicilio» el modelo quitaba justo el que decía (10/12).
-    const keepOne = onlyOneOf(text, draft.entregas);
+    const keepOne = onlyOneOf(text, draft.entregas, liveCited);
     const drop = keepOne.length ? keepOne : [...new Set([...(fields.quitar ?? []), ...dropLastOf(text, draft.entregas)])];
     // Un pedido con su cliente que queda por fuera se le dice, y cómo retomarlo
     // (15/12: «Solo el de Ciudad 2000 por el momento» lo quitó en silencio).
@@ -1832,7 +1836,7 @@ async function respond(ctx: Context) {
   // El mensaje con los datos del pedido (la foto, el texto con la dirección):
   // se cita en la primera respuesta y en los avisos que llegan después (la
   // central, el cierre), para que al tocarlo el restaurante llegue al pedido.
-  if (!draft.mensajeOrigen) draft.mensajeOrigen = draft.entregas[0]?.mensajeOrigen ?? dataMessageId(message);
+  if (!draft.mensajeOrigen) draft.mensajeOrigen = draft.entregas[0]?.mensajeOrigen ?? resume?.id ?? dataMessageId(message);
   const replyTo = originQuote(ctx, draft);
 
   // Un ticket con dos direcciones para el mismo cliente: antes de ubicar
@@ -1888,8 +1892,8 @@ async function respond(ctx: Context) {
   if (leftOut.length) {
     await say(conversation.id, message.phone, `Dejo por fuera ${leftOut.map((a) => `«${a}»`).join(" y ")}: la central no la encontró. Si sí va, mándame la dirección corregida o la ubicación.`);
   }
-  if (quotedOnly.length) {
-    await say(conversation.id, message.phone, `${listEs(quotedOnly)} quedó solo cotizado. Si también va, mándamelo completo`);
+  if (leftBehind) {
+    await say(conversation.id, message.phone, `Dejo sin confirmar el pedido a ${leftBehind}: no lo pedí. Si va, toca su botón o cita su mensaje y dime *confirmado*.`);
   }
   if (droppedOrders.length) {
     await say(conversation.id, message.phone, `Listo, dejo por fuera ${droppedOrders.length > 1 ? "los domicilios a" : "el domicilio a"} ${listEs(droppedOrders)} 👍 Si después lo necesitas, cita ese mensaje y escríbeme *confirmado*.`);
@@ -2077,7 +2081,10 @@ async function respond(ctx: Context) {
       await save(ctx, draft);
       return;
     }
-    const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: priceChanged, again: !priceChanged && !progressed, intro: placeNote ?? undefined };
+    // Retomó un pedido de arriba: se le dice cuál, y sin repetir el precio si falta algo (ya lo vio).
+    const retaken = resume ? `Retomé el pedido a ${listEs(draft.entregas.map((d) => d.direccionEntrega ?? deliveryLabel(d)))} ✅` : null;
+    const intro = [placeNote, retaken].filter(Boolean).join("\n\n") || undefined;
+    const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: resume ? false : priceChanged, again: !priceChanged && !progressed, intro };
     let reply = quoteMessage(draft, quoteOpts);
     // Escribió otra vez: se cotiza ahora; si sigue sin motos, `rejectForDemand` lo marca de nuevo.
     draft.rechazoDemanda = null;
@@ -2111,7 +2118,7 @@ async function respond(ctx: Context) {
       !before.entregas[0].telefonoCliente &&
       draft.entregas[0].direccionEntrega === before.entregas[0].direccionEntrega;
     const quoteRef = onlyAddsToQuote ? ` para ${deliveryLabel(draft.entregas[0])}` : "";
-    const replyText = !priceChanged && !reply.summary && progressed ? `Anotado ✅${quoteRef}\n\n${reply.text}${onlyAddsToQuote ? "\n\n¿Era otra dirección? Cita el mensaje de su precio o mándame los datos de nuevo." : ""}` : reply.text;
+    const replyText = !priceChanged && !reply.summary && progressed ? `Anotado ✅${quoteRef}\n\n${reply.text}` : reply.text;
     await say(conversation.id, message.phone, replyText, { replyTo, buttons: reply.buttons });
     return;
   }

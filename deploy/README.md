@@ -9,6 +9,7 @@ Lo que hay en esta carpeta corre en el VPS, en `/opt/dispatch`:
 | `caddy/Caddyfile` | HTTPS y rutas. Solo se exponen el webhook y la salud del bot |
 | `env.example` | Plantilla del `.env` del servidor (sin valores reales) |
 | `backup-db.sh` | Respaldo nocturno de la base (`pg_dump`), ver «Respaldo de la base» |
+| `enviar-aviso.sh` | Manda un mismo aviso por WhatsApp a los restaurantes activos que escribieron en las últimas 24 h y lista a los que no. Sin `--enviar` solo muestra a quién le llegaría: `bash enviar-aviso.sh aviso.txt` |
 
 ## Primera vez en un servidor nuevo
 
