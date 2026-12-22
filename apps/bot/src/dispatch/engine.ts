@@ -101,6 +101,7 @@ const EXCLUSION: Record<string, string> = {
   reserva: "son las únicas que llegan a tiempo a otro pedido prometido",
   desvio: "con mucho desvío",
   comida_espera: "harían esperar la comida",
+  en_restaurante: "otra moto ya está en el restaurante",
 };
 
 /** "sin GPS: 4, lejos: 1": por qué ninguna moto fue elegible. Lo lee la central. */
