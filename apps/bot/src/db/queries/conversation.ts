@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 
 import { db, recordMessageUsage, schema } from "@dispatch/shared/db";
 
@@ -25,6 +25,21 @@ export async function upsertConversationOnInbound(phone: string, profileName: st
 
 export async function updateConversation(id: number, patch: Partial<Conversation>) {
   await db.update(schema.conversations).set(patch).where(eq(schema.conversations.id, id));
+}
+
+/**
+ * Se lleva el borrador, en un solo UPDATE: solo quien lo vació lo confirma.
+ * Si dos turnos confirman el mismo borrador a la vez (Mambas, 18/12: un solo
+ * «Confirmar servicio» creó K-67 y K-68 con 0,9 s de diferencia y mandó dos
+ * motos), el segundo ve el borrador ya vacío y no crea nada.
+ */
+export async function claimDraft(id: number): Promise<boolean> {
+  const claimed = await db
+    .update(schema.conversations)
+    .set({ draft: null, failedAttempts: 0 })
+    .where(and(eq(schema.conversations.id, id), isNotNull(schema.conversations.draft)))
+    .returning({ id: schema.conversations.id });
+  return claimed.length > 0;
 }
 
 /** Anota el mensaje en el hilo y en las métricas (docs/METRICAS-Y-COSTOS.md).

@@ -90,6 +90,10 @@ describe("customerPhoneDigits", () => {
   it("lo que no es un teléfono completo no pasa", () => {
     for (const phone of ["", "300123", "30012345671", "hola"]) assert.equal(customerPhoneDigits(phone), null, phone);
   });
+
+  it("un número de otro país con su indicativo se guarda completo", () => {
+    assert.equal(customerPhoneDigits("+49 1512 3456789"), "4915123456789");
+  });
 });
 
 describe("parseOrderText", () => {
@@ -133,6 +137,22 @@ Pago: Transferencia
     assert.equal(parseOrderText("ya pagó por nequi").payment, "transferencia");
     assert.equal(parseOrderText("cobra con datáfono").payment, "datafono");
     assert.equal(parseOrderText("paga en efectivo").payment, "efectivo");
+  });
+
+  it("la vía pegada al número: «CR12», «Cl5»", () => {
+    assert.equal(parseOrderText("CR12 # 34-56 · Apartamento 101 Torre A").address, "CR12 # 34-56 · Apartamento 101 Torre A");
+    assert.equal(parseOrderText("Cl5 # 40-12").address, "Cl5 # 40-12");
+  });
+
+  it("el tiempo: «en 10», «En 15 minutos está listo», «ya está»", () => {
+    assert.equal(parseOrderText("Carrera 8 9-10 torre A apto 101\nAna 3001234567\nen 10").readyInMinutes, 10);
+    assert.equal(parseOrderText("En 15 minutos está listo").readyInMinutes, 15);
+    assert.equal(parseOrderText("20 min").readyInMinutes, 20);
+    assert.equal(parseOrderText("Ya está listo").readyInMinutes, 0);
+    assert.equal(parseOrderText("Ya esta").readyInMinutes, 0);
+    // Los números de la dirección no son minutos.
+    assert.equal(parseOrderText("Calle 10 # 5-20").readyInMinutes, undefined);
+    assert.equal(parseOrderText("Cra 12 34 56 apto 101").readyInMinutes, undefined);
   });
 
   it("no inventa lo que no hay", () => {

@@ -312,6 +312,7 @@ describe("medición de costos por servicio (#154)", { skip: integrationSkip }, (
   it("un pedido cancelado aparece con quién lo canceló y lo que alcanzó a costar", async () => {
     const [byRestaurant] = await placeOrder(delivery());
     await says("cancela el pedido", { entregas: [], cancelar: true });
+    await presses(`cancelar:${byRestaurant.id}`);
     const [byCentral] = await placeOrder(delivery({ direccionEntrega: "Calle 20 # 8-30" }));
     assert.ok(await cancelTrip(byCentral.id, { reason: "Pedido duplicado o de prueba", charge: false }));
 
@@ -366,7 +367,7 @@ describe("medición de costos por servicio (#154)", { skip: integrationSkip }, (
   it("un cambio sin decir de qué pedido se carga al que se elige después", async () => {
     const [first] = await placeOrder(delivery());
     const [second] = await placeOrder(delivery({ direccionEntrega: "Calle 20 # 8-30", nombreCliente: "Cliente Dos" }));
-    await says("ya está listo", { entregas: [{ listoEnMinutos: 0 }] });
+    await says("el cliente paga en efectivo", { entregas: [{ metodoPago: "efectivo" }] });
     await presses(`pedido:${second.id}`);
     const list = await services();
     assert.equal(list.find((s) => s.tripId === first.id)!.service.openaiCalls, 1);

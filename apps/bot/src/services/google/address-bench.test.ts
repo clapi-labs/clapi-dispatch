@@ -121,8 +121,8 @@ describe("el juicio de cada caso", () => {
   });
 
   it("la cobertura: avisa si con el punto real la central decidiría y el bot lo deja pasar", () => {
-    // Una zona que llega hasta 100 m al sur del punto real: el real queda cerca del borde.
-    const edge = ref.lat - 100 / 111_195;
+    // Una zona que llega hasta 20 m al sur del punto real: el real queda cerca del borde.
+    const edge = ref.lat - 20 / 111_195;
     const zone = { id: 1, name: "Prueba", ring: [{ lat: edge - 0.01, lng: -76.53 }, { lat: edge - 0.01, lng: -76.51 }, { lat: edge, lng: -76.51 }, { lat: edge, lng: -76.53 }] };
     const r = judgeCase(standard, north(ref, -150), { barrios: BARRIOS, zones: [zone] });
     assert.deepEqual(r.coverage, { sistema: "dentro", referencia: "cerca" });

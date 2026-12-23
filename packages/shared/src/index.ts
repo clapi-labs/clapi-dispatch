@@ -1,5 +1,6 @@
 export * from "./domain/dispatch";
 export * from "./domain/extraction";
+export * from "./domain/door";
 export * from "./domain/client-card";
 export * from "./domain/gps";
 export * from "./domain/coordinates";
@@ -29,3 +30,6 @@ export * from "./domain/metering";
 export * from "./domain/usage-stats";
 export * from "./domain/system-health";
 export * from "./domain/weekly-dues";
+export * from "./domain/courier-app";
+export * from "./domain/courier-timing";
+export * from "./domain/route-edit";

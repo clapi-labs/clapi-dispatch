@@ -1,28 +1,33 @@
 /**
- * La demanda de la operación (docs/ALGORITMO.md, «Demanda»): alta o baja,
- * medida con lo que está pasando y no con el reloj. Decide el modo del
- * algoritmo (alta = pico, baja = valle) y la pueden consultar el bot y el
- * portal. Es una sola para toda la operación.
+ * La demanda de la operación (docs/ALGORITMO.md, «Demanda»): cuatro niveles,
+ * medidos con la foto de este momento (motos libres, pedidos por moto, pedidos
+ * en el aire) y no con el reloj ni con lo que entró hace un rato. Es como la
+ * mide la central a mano: con motos sentadas es baja, con todas ocupadas es
+ * normal, con todas cargadas y siguen saliendo es alta, y con todas en tres y
+ * muchos en el aire es muy alta. Decide las reglas con que el algoritmo
+ * asigna; es una sola para toda la operación.
  *
  * Aquí solo está el cálculo, puro: la medición sale de la base en
  * `db/demand.ts` y el tick la corre cada pocos segundos.
  */
 
-export type DemandLevel = "alta" | "baja";
+export type DemandLevel = "baja" | "normal" | "alta" | "muy_alta";
 
-/** Lo que dice la medición de este momento, antes de esperar a que se mantenga:
- *  `alta` pasa algún umbral de subida, `baja` está por debajo de la mitad de
- *  los dos, y `media` está entre medio y no mueve nada. El ritmo de pedidos
- *  solo cuenta con pocas motos libres (`FEW_FREE_FRACTION`). */
-export type DemandSignal = "alta" | "media" | "baja";
+/** De menos a más. */
+export const DEMAND_LEVELS: readonly DemandLevel[] = ["baja", "normal", "alta", "muy_alta"];
+
+const rank = (level: DemandLevel) => DEMAND_LEVELS.indexOf(level);
+
+/** El nivel que pide la foto de este momento, antes de esperar a que se mantenga. */
+export type DemandSignal = DemandLevel;
 
 /** Los números de un momento. Son los que se muestran y se guardan con cada cambio. */
 export type DemandMetrics = {
-  /** Pendientes sin moto cuya comida está lista o lo estará dentro del horizonte. */
+  /** En el aire: pendientes sin moto cuya comida está lista o lo estará dentro del horizonte. */
   waiting: number;
   /** Pendientes con la comida para más tarde: no cuentan todavía. */
   scheduled: number;
-  /** Pedidos que entraron en la ventana (sin los cancelados). */
+  /** Pedidos que entraron en la ventana (sin los cancelados). Solo se muestra: no decide el nivel. */
   arrivals: number;
   windowMin: number;
   /** Conectadas: disponibles u ocupadas, activas. */
@@ -34,89 +39,91 @@ export type DemandMetrics = {
   counted: number;
   /** De las que cuentan, las que no llevan ningún pedido. */
   free: number;
+  /** Los pedidos abiertos que llevan las que cuentan, entre todas. Las mediciones
+   *  de antes de los cuatro niveles no lo tienen. */
+  carried?: number;
 };
 
 /** Los umbrales. Se cambian desde el portal; el siguiente cálculo ya los usa. */
 export type DemandConfig = {
-  /** Sube si los pedidos esperando llegan a esto por cada moto libre… */
-  waitingPerFree: number;
-  /** …y como mínimo a esto: un pedido suelto no la sube. */
-  minWaiting: number;
-  /** O si los pedidos que entraron en la ventana llegan a esto por cada moto que cuenta… */
-  arrivalsPerCourier: number;
-  /** …y como mínimo a esto. */
-  minArrivals: number;
-  /** La ventana para contar los pedidos que entran, en minutos. */
+  /** Alta: las motos llevan esto en promedio, o hay más pedidos en el aire que motos. */
+  highLoad: number;
+  /** Muy alta: las motos llevan esto en promedio… */
+  veryHighLoad: number;
+  /** …y hay en el aire esto por cada moto… */
+  veryHighWaitingPerCourier: number;
+  /** …y como mínimo esto (con pocas motos, unos pocos en el aire no son muy alta). */
+  veryHighMinWaiting: number;
+  /** La ventana para contar los pedidos que entran, en minutos (solo se muestra). */
   windowMin: number;
-  /** Un pendiente cuenta como esperando si su comida está lista dentro de estos minutos. */
+  /** Un pendiente cuenta como en el aire si su comida está lista dentro de estos minutos. */
   horizonMin: number;
-  /** Minutos seguidos en alta para subir. */
+  /** Minutos seguidos pidiendo un nivel más alto para subir. Sube directo al que pide. */
   riseMin: number;
-  /** Minutos seguidos en baja para bajar. */
+  /** Minutos seguidos pidiendo uno más bajo para bajar. Baja de a un nivel. */
   fallMin: number;
 };
 
 export const DEFAULT_DEMAND_CONFIG: DemandConfig = {
-  waitingPerFree: 2,
-  minWaiting: 3,
-  arrivalsPerCourier: 1,
-  minArrivals: 4,
+  highLoad: 2,
+  veryHighLoad: 2.5,
+  veryHighWaitingPerCourier: 1,
+  veryHighMinWaiting: 8,
   windowMin: 15,
   horizonMin: 10,
-  riseMin: 3,
-  fallMin: 10,
+  riseMin: 1,
+  fallMin: 3,
 };
-
-/** Para bajar, las dos señales tienen que estar por debajo de esta parte del
- *  umbral de subida. El hueco entre las dos es lo que evita que cambie a cada rato. */
-export const FALL_FRACTION = 0.5;
 
 /** Si el tick deja de medir más que esto, lo que venía acumulando no cuenta:
  *  no se sabe qué pasó en el hueco. */
 export const MAX_GAP_MS = 60_000;
 
-/** Los umbrales de subida con los números de este momento. */
-export function demandThresholds(m: Pick<DemandMetrics, "free" | "counted">, c: DemandConfig) {
-  return {
-    waiting: Math.max(c.minWaiting, c.waitingPerFree * m.free),
-    arrivals: Math.max(c.minArrivals, c.arrivalsPerCourier * Math.max(1, m.counted)),
-  };
-}
+/** Pedidos por moto en promedio, entre las que cuentan. */
+export const demandLoad = (m: Pick<DemandMetrics, "counted" | "carried">) => (m.counted ? (m.carried ?? 0) / m.counted : 0);
 
-/** El ritmo de pedidos solo pesa con pocas motos libres: esta parte de las que
- *  cuentan, o menos. Con muchas libres los pedidos que entran se atienden en
- *  seguida, aunque la ventana todavía los cuente. */
-export const FEW_FREE_FRACTION = 0.5;
+/** Desde cuántos en el aire es muy alta, con las motos de ahora. */
+export const veryHighWaiting = (m: Pick<DemandMetrics, "counted">, c: DemandConfig) =>
+  Math.max(c.veryHighMinWaiting, Math.ceil(c.veryHighWaitingPerCourier * m.counted));
 
-const fewFree = (m: Pick<DemandMetrics, "free" | "counted">) => m.free <= m.counted * FEW_FREE_FRACTION;
-
+/**
+ * El nivel de la foto de ahora:
+ * - muy alta: llevan `veryHighLoad` o más en promedio y hay muchos en el aire;
+ * - baja: hay motos sentadas (libres) para lo que está en el aire, y las demás no van cargadas;
+ * - alta: más en el aire que motos, o llevan `highLoad` o más en promedio;
+ * - normal: lo demás (casi todas ocupadas, con lo que está en el aire cubierto).
+ */
 export function demandSignal(m: DemandMetrics, c: DemandConfig): DemandSignal {
-  const up = demandThresholds(m, c);
-  const busyRate = fewFree(m) && m.arrivals >= up.arrivals;
-  if (m.waiting >= up.waiting || busyRate) return "alta";
-  const calmRate = !fewFree(m) || m.arrivals < up.arrivals * FALL_FRACTION;
-  if (m.waiting < up.waiting * FALL_FRACTION && calmRate) return "baja";
-  return "media";
+  if (!m.counted) return m.waiting >= c.veryHighMinWaiting ? "muy_alta" : m.waiting ? "alta" : "baja";
+  const load = demandLoad(m);
+  if (load >= c.veryHighLoad && m.waiting >= veryHighWaiting(m, c)) return "muy_alta";
+  if (m.free >= 1 && m.waiting <= m.free && load < c.highLoad) return "baja";
+  if (m.waiting > m.counted || load >= c.highLoad) return "alta";
+  return "normal";
 }
 
 export type DemandState = {
   level: DemandLevel;
   /** Desde cuándo está en este nivel. */
   since: Date;
-  /** Desde cuándo la medición pide el otro nivel, sin cortarse. Nulo si no lo pide. */
+  /** Desde cuándo la medición pide otro nivel hacia el mismo lado, sin cortarse. Nulo si no lo pide. */
   candidateSince: Date | null;
   /** La última medición: si quedó muy atrás, lo acumulado no cuenta. */
   measuredAt: Date | null;
+  /** Lo que pidió la última medición: dice hacia qué lado va la cuenta. */
+  signal?: DemandSignal | null;
 };
 
-export const INITIAL_DEMAND_STATE = (now: Date): DemandState => ({ level: "baja", since: now, candidateSince: null, measuredAt: null });
+export const INITIAL_DEMAND_STATE = (now: Date): DemandState => ({ level: "baja", since: now, candidateSince: null, measuredAt: null, signal: null });
 
-const other = (level: DemandLevel): DemandLevel => (level === "alta" ? "baja" : "alta");
+const side = (level: DemandLevel, signal: DemandSignal | null | undefined) => (signal ? Math.sign(rank(signal) - rank(level)) : 0);
 
 /**
- * Un paso: con la medición de ahora, el estado que sigue. Cambia de nivel solo
- * si la medición pidió el otro sin cortarse durante `riseMin` (para subir) o
- * `fallMin` (para bajar). Un momento en el que no lo pide vuelve a empezar la cuenta.
+ * Un paso: con la medición de ahora, el estado que sigue. Sube si la medición
+ * pide un nivel más alto sin cortarse durante `riseMin`, y sube directo al que
+ * pide; baja si pide uno más bajo durante `fallMin`, y baja de a uno. Un
+ * momento en el que no lo pide, o que pide hacia el otro lado, vuelve a
+ * empezar la cuenta.
  */
 export function stepDemand(
   state: DemandState,
@@ -125,48 +132,67 @@ export function stepDemand(
   now: Date,
 ): { state: DemandState; signal: DemandSignal; changed: boolean } {
   const signal = demandSignal(metrics, config);
-  const wanted = other(state.level);
+  const way = side(state.level, signal);
   const gap = state.measuredAt ? now.getTime() - state.measuredAt.getTime() : Infinity;
 
-  if (signal !== wanted) return { state: { ...state, candidateSince: null, measuredAt: now }, signal, changed: false };
+  if (!way) return { state: { ...state, candidateSince: null, measuredAt: now, signal }, signal, changed: false };
 
-  const candidateSince = state.candidateSince && gap <= MAX_GAP_MS ? state.candidateSince : now;
-  const needMs = (wanted === "alta" ? config.riseMin : config.fallMin) * 60_000;
+  const sameWay = side(state.level, state.signal) === way;
+  const candidateSince = state.candidateSince && sameWay && gap <= MAX_GAP_MS ? state.candidateSince : now;
+  const needMs = (way > 0 ? config.riseMin : config.fallMin) * 60_000;
   if (now.getTime() - candidateSince.getTime() >= needMs) {
-    return { state: { level: wanted, since: now, candidateSince: null, measuredAt: now }, signal, changed: true };
+    const level = way > 0 ? signal : DEMAND_LEVELS[rank(state.level) - 1];
+    return { state: { level, since: now, candidateSince: null, measuredAt: now, signal }, signal, changed: true };
   }
-  return { state: { ...state, candidateSince, measuredAt: now }, signal, changed: false };
+  return { state: { ...state, candidateSince, measuredAt: now, signal }, signal, changed: false };
 }
 
-/** Si la medición viene pidiendo el otro nivel: cuál y cuántos minutos le faltan. */
-export function pendingDemandChange(state: Pick<DemandState, "level" | "candidateSince">, config: DemandConfig, now: Date) {
-  if (!state.candidateSince) return null;
-  const to = other(state.level);
-  const needMs = (to === "alta" ? config.riseMin : config.fallMin) * 60_000;
+/** Si la medición viene pidiendo otro nivel: a cuál pasa y cuántos minutos le faltan. */
+export function pendingDemandChange(state: Pick<DemandState, "level" | "candidateSince" | "signal">, config: DemandConfig, now: Date) {
+  const way = side(state.level, state.signal);
+  if (!state.candidateSince || !way || !state.signal) return null;
+  const to = way > 0 ? state.signal : DEMAND_LEVELS[rank(state.level) - 1];
+  const needMs = (way > 0 ? config.riseMin : config.fallMin) * 60_000;
   const leftMs = Math.max(0, needMs - (now.getTime() - state.candidateSince.getTime()));
   return { to, minutesLeft: Math.ceil(leftMs / 60_000) };
 }
 
-/** El modo del algoritmo que corresponde a cada nivel. */
-export const modeForDemand = (level: DemandLevel): "pico" | "valle" => (level === "alta" ? "pico" : "valle");
+/** Alta o muy alta: hay que darse prisa. Es lo que mira lo que solo distingue dos
+ *  casos (cuándo se vuelve al restaurante, quién atiende un reclamo). */
+export const isBusyDemand = (level: DemandLevel) => level === "alta" || level === "muy_alta";
+
+/** Los regresos al restaurante y los reclamos conocen dos casos: baja y normal van como baja. */
+export const returnsDemand = (level: DemandLevel): "alta" | "baja" => (isBusyDemand(level) ? "alta" : "baja");
+
+/** Los pesos del algoritmo para cada nivel: valle reparte parejo, pico va por la rapidez. */
+export const modeForDemand = (level: DemandLevel): "pico" | "normal" | "valle" =>
+  isBusyDemand(level) ? "pico" : level === "normal" ? "normal" : "valle";
+
+export const DEMAND_LABEL: Record<DemandLevel, string> = {
+  baja: "Demanda baja",
+  normal: "Demanda normal",
+  alta: "Demanda alta",
+  muy_alta: "Demanda muy alta",
+};
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** El porqué, como lo lee la central: «5 pedidos esperando, 1 moto libre · 7 entraron en 15 min con 3 motos». */
+/** El porqué, como lo lee la central: «3 motos libres de 10 · 1 pedido en el aire · 1,2 pedidos por moto». */
 export function demandSummary(m: DemandMetrics) {
-  const waiting = `${plural(m.waiting, "pedido esperando", "pedidos esperando")}, ${plural(m.free, "moto libre", "motos libres")}`;
-  const arrivals = `${plural(m.arrivals, "entró", "entraron")} en ${m.windowMin} min con ${plural(m.counted, "moto", "motos")}`;
-  return `${waiting} · ${arrivals}`;
+  const free = `${plural(m.free, "moto libre", "motos libres")} de ${m.counted}`;
+  const waiting = plural(m.waiting, "pedido en el aire", "pedidos en el aire");
+  const load = `${demandLoad(m).toFixed(1).replace(".", ",")} pedidos por moto`;
+  return `${free} · ${waiting} · ${load}`;
 }
 
 /** Revisa los umbrales que manda el portal. */
 export function validateDemandConfig(body: unknown): { config: DemandConfig } | { error: string } {
   const b = (body ?? {}) as Record<string, unknown>;
   const fields: { key: keyof DemandConfig; label: string; min: number; max: number; integer: boolean }[] = [
-    { key: "waitingPerFree", label: "Pedidos esperando por moto libre", min: 0.5, max: 20, integer: false },
-    { key: "minWaiting", label: "Mínimo de pedidos esperando", min: 1, max: 100, integer: true },
-    { key: "arrivalsPerCourier", label: "Pedidos que entran por moto", min: 0.5, max: 20, integer: false },
-    { key: "minArrivals", label: "Mínimo de pedidos que entran", min: 1, max: 200, integer: true },
+    { key: "highLoad", label: "Pedidos por moto para alta", min: 0.5, max: 10, integer: false },
+    { key: "veryHighLoad", label: "Pedidos por moto para muy alta", min: 0.5, max: 10, integer: false },
+    { key: "veryHighWaitingPerCourier", label: "En el aire por moto para muy alta", min: 0.1, max: 10, integer: false },
+    { key: "veryHighMinWaiting", label: "Mínimo en el aire para muy alta", min: 1, max: 200, integer: true },
     { key: "windowMin", label: "Ventana de pedidos que entran", min: 5, max: 60, integer: true },
     { key: "horizonMin", label: "Horizonte de comida lista", min: 0, max: 60, integer: true },
     { key: "riseMin", label: "Minutos para subir", min: 0, max: 60, integer: true },
@@ -180,10 +206,12 @@ export function validateDemandConfig(body: unknown): { config: DemandConfig } | 
     if (value < f.min || value > f.max) return { error: `${f.label}: entre ${f.min} y ${f.max}` };
     config[f.key] = value;
   }
+  if (config.veryHighLoad < config.highLoad) return { error: "Pedidos por moto para muy alta: no puede ser menos que para alta" };
   return { config };
 }
 
-/** Lo guardado, con los valores por defecto en lo que falte o no sirva. */
+/** Lo guardado, con los valores por defecto en lo que falte o no sirva. Los
+ *  umbrales de antes de los cuatro niveles no se usan. */
 export function normalizeDemandConfig(saved: unknown): DemandConfig {
   const config = { ...DEFAULT_DEMAND_CONFIG };
   const values = (saved ?? {}) as Record<string, unknown>;

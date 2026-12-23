@@ -38,11 +38,15 @@ const ceil5 = (n: number) => Math.ceil(n / 5) * 5;
  * - `readyInMin`: minutos hasta que la comida esté lista (0 si ya lo está).
  */
 export function pickupPromise({ arrivalMin, free, readyInMin }: { arrivalMin: number; free: boolean; readyInMin: number }): PickupPromise {
-  if (arrivalMin > MAX_PICKUP_MIN) {
-    // Un pedido que entre en X min espera lo mismo menos X: la moto sigue su ruta igual.
-    return { kind: "full", retryMin: Math.min(RETRY_MAX, Math.max(RETRY_MIN, ceil5(arrivalMin - MAX_PICKUP_MIN))) };
-  }
   const ready = Math.max(0, Math.ceil(readyInMin));
+  // Con la comida lista en más de 40 min, la moto tiene hasta entonces: solo no
+  // se recibe si llega después (16/12: lista en 90, la moto
+  // llegaba en 74 y se rechazó por demanda).
+  const limit = Math.max(MAX_PICKUP_MIN, ready);
+  if (arrivalMin > limit) {
+    // Un pedido que entre en X min espera lo mismo menos X: la moto sigue su ruta igual.
+    return { kind: "full", retryMin: Math.min(RETRY_MAX, Math.max(RETRY_MIN, ceil5(arrivalMin - limit))) };
+  }
   // La comida tarda más que la moto: llega para cuando esté lista. No es una demora nuestra.
   if (ready > STANDARD_PICKUP_MIN && ready >= arrivalMin) return { kind: "ok", minutes: ready, food: true };
   const t = Math.max(arrivalMin, ready);
@@ -70,4 +74,26 @@ export function promiseGotWorse(shown: PickupPromise, now: PickupPromise): boole
   if (now.kind === "full") return true;
   if (shown.kind === "full") return false;
   return now.minutes > shown.minutes;
+}
+
+// ---------------------------------------------------------------------------
+// La promesa como hora, y qué tan tarde va (docs/TIEMPOS-Y-RUTA.md)
+// ---------------------------------------------------------------------------
+
+/** Desde cuántos minutos entre «comida lista» y «llega la moto» se le dice al restaurante la hora real y por qué, antes de que confirme. */
+export const FRANK_GAP_MIN = 10;
+
+/** Cuánto se puede pasar de la hora prometida sin decir que va tarde. */
+export const LATE_GRACE_MIN = 5;
+
+/** Cuántos minutos se pasa `expectedAt` de la hora prometida, contando el margen: 0 mientras no pase de `LATE_GRACE_MIN`. */
+export function minutesPastPromise(promisedAt: Date, expectedAt: Date): number {
+  const over = Math.ceil((expectedAt.getTime() - promisedAt.getTime()) / 60_000);
+  return over > LATE_GRACE_MIN ? over : 0;
+}
+
+/** La hora, redondeada hacia arriba de a 5 minutos: «llega a las 19:45» y no «a las 19:43», que suena a cálculo. */
+export function ceilToFiveMin(at: Date): Date {
+  const step = 5 * 60_000;
+  return new Date(Math.ceil(at.getTime() / step) * step);
 }

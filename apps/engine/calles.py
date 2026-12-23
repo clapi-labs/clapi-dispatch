@@ -78,8 +78,19 @@ def tabla_km(puntos, url=None, abrir=None, reloj=time.monotonic):
             metros = distancias[i][j]
             if i in fuera or j in fuera or metros is None:
                 continue
-            km[(a, b)] = metros / 1000
+            vuelta = distancias[j][i]
+            km[(a, b)] = tramo_km(metros / 1000, None if vuelta is None else vuelta / 1000)
     return km, None
+
+
+def tramo_km(ida, vuelta):
+    """El tramo por calle, sin la vuelta de una vía de un solo sentido: el mapa a veces da un rodeo
+    largo en un sentido (3,1 km) donde de vuelta son 0,5 (20/12, Salsa y Ají → Bochalema). En moto
+    ese rodeo no se hace: si la ida es mucho más larga que la vuelta, se toma la vuelta. Es la misma
+    regla de la app del domiciliario (`legKm` en packages/shared/src/domain/route-edit.ts)."""
+    if vuelta is not None and ida > vuelta * 1.5 and ida - vuelta > 0.8:
+        return vuelta
+    return ida
 
 
 def tiempo_por_calle(km, respaldo, velocidad_kmh):

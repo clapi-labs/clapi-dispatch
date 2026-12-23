@@ -5,7 +5,7 @@ import { hasZoneHours, serviceVerdictAt, zoneOpen, type LatLngPoint, type Servic
  * «Zonas de servicio en el bot»). Cuenta dónde se entrega:
  *
  * - dentro de una zona, o sin ninguna zona marcada → el pedido sigue normal;
- * - cerca del borde (100 m o menos) → no decide el bot: lo pregunta a la central;
+ * - cerca del borde (30 m o menos) → no decide el bot: lo pregunta a la central;
  * - fuera y lejos → no hay servicio y esa entrega no se pide.
  *
  * Aquí están la decisión y los textos, sin base ni WhatsApp, para probarlos
@@ -32,12 +32,12 @@ function joinNames(names: string[]) {
 /** Al restaurante, por las entregas fuera de las zonas: no se piden. */
 export function noServiceText(labels: string[]): string | null {
   if (!labels.length) return null;
-  return `Qué pena, pero hasta ${joinNames(labels)} no manejamos domicilio 🙏`;
+  return `Qué pena, pero hasta ${joinNames(labels)} no manejamos domicilio`;
 }
 
 /** Al restaurante, mientras la central decide si se llega hasta allá. */
 export function nearEdgeText(labels: string[]): string {
-  return `Déjame confirmar con la central si llegamos hasta ${joinNames(labels)} 🙏 Te aviso en un momento.`;
+  return `Déjame confirmar con la central si llegamos hasta ${joinNames(labels)}. Te aviso en un momento.`;
 }
 
 /** Empieza así el motivo de una conversación pausada porque la entrega quedó

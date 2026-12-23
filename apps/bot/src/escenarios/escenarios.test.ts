@@ -306,7 +306,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en máximo 10 minutos/);
+      assert.match(c.last, /estaría ahí a más tardar a las \d{2}:\d{2} \(máximo 10 minutos\)/);
       assert.equal(c.lastButtons.length, 1, "con el botón de confirmar");
       await c.confirma();
       await runTick();
@@ -324,7 +324,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en 10 - 15 minutos/);
+      assert.match(c.last, /estaría ahí a más tardar a las \d{2}:\d{2} \(10 - 15 minutos\)/);
     }));
 
   it("flota ocupada, la mejor llega en unos 27 min: «unos 30 minutos» y mucha demanda", () =>
@@ -337,14 +337,14 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       const c = chat(r);
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
-      assert.match(c.last, /estaría ahí en unos 30 minutos\. Tenemos mucha demanda/);
+      assert.match(c.last, /llegaría a las \d{2}:\d{2}, en unos 30 minutos, porque tenemos alta demanda\. Si no te sirve, no confirmes/);
       await c.confirma();
       const [trip] = await tripsOf(r.id);
       assert.equal(trip.promisedPickupMin, 30, "lo que se le dijo queda como promesa");
     }));
 
-  it("ninguna moto llega en 40 min: no se recibe y se le dice en cuánto volver", () =>
-    scenario("Más de 40 min → no se recibe, «vuelve en 15»", async (log) => {
+  it("ninguna moto llega en 40 min: no se recibe y se le avisa cuando haya", () =>
+    scenario("Más de 40 min → no se recibe, «te escribo apenas se libere uno»", async (log) => {
       const r = await restaurant("Arepas Cuatro", BASE);
       const otro = await restaurant("Sushi Lejos", km(3));
       const m = await moto("Dani", km(3));
@@ -353,7 +353,7 @@ describe(`escenarios del bot con el engine de verdad${withOpenAI ? " y OpenAI" :
       await c.pide(CLIENTE, 0);
       log.push(...c.log);
       assert.match(c.last, /mucha demanda/);
-      assert.match(c.last, /Debería bajar en unos 15 minutos/);
+      assert.match(c.last, /Apenas se libere uno te escribo por aquí/);
       assert.equal(c.lastButtons.length, 0, "sin botón");
       assert.equal((await tripsOf(r.id)).length, 0);
       assert.equal((await db.select().from(schema.demandRejections)).length, 1, "queda para la central");

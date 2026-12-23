@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 
 import { cancelTrip, db, declareReturnDebt, deliverTrip, getReturnDebt, openDebtClaims, openReturnDebts, recordDebtClaim, saveCourierRoute, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { DUES_CLEARED_TEXT, DUES_DISCONNECTED_TEXT } from "@dispatch/shared";
-import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
+import { addDays, bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createCourier, createRestaurant, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
@@ -458,10 +458,13 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
   });
 
   describe("el pedido en el momento justo", () => {
-    /** Ya lleva uno; el segundo va después de entregarlo (ruta en serie) y su comida está en `readyIn` min. */
-    async function inSeries(w: World, readyIn: number) {
+    /** Ya lleva uno; el segundo, de otro restaurante, va después de entregarlo (ruta en serie) y su comida está en `readyIn` min. */
+    async function inSeries(w: World, readyIn: number, opts: { sameRestaurant?: boolean } = {}) {
       const first = await ticketed(w);
-      const second = await assignedTrip(w, { readyAt: new Date(Date.now() + readyIn * 60_000) });
+      const elsewhere = opts.sameRestaurant
+        ? {}
+        : { restaurantId: (await createRestaurant({ name: "La Brasa", knownPickupAddress: "Cra 1 # 2-3", knownPickupLocation: { lat: 3.44, lng: -76.52 } })).id, originRestaurantName: "La Brasa", pickupAddress: "Cra 1 # 2-3", pickupLocation: { lat: 3.44, lng: -76.52 } };
+      const second = await assignedTrip(w, { readyAt: new Date(Date.now() + readyIn * 60_000), ...elsewhere });
       await saveCourierRoute(w.courier.id, [
         { tipo: "R", pedido: first.trip.id },
         { tipo: "C", pedido: first.trip.id },
@@ -499,6 +502,22 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const { second } = await inSeries(w, 3);
       assert.match(toCourier(w)[0].text, new RegExp(`tienes un nuevo pedido ${second.trip.code}`));
       assert.ok((await getAssignment(second.trip.id))?.notifiedAt);
+    });
+
+    it("si antes recoge otro en el mismo restaurante, se le manda ya aunque la ruta entregue en medio", async () => {
+      const w = await world();
+      const { second } = await inSeries(w, 40, { sameRestaurant: true });
+      assert.match(toCourier(w)[0].text, new RegExp(`tienes un nuevo pedido ${second.trip.code}`));
+      assert.ok((await getAssignment(second.trip.id))?.notifiedAt);
+    });
+
+    it("si ya llegó a ese restaurante, el tick se lo manda aunque le falte entregar otro", async () => {
+      const w = await world();
+      const { second } = await inSeries(w, 40);
+      assert.deepEqual(await notify.sendDeferredTickets(), []);
+      await setAssignment(second.trip.id, { atPickupAt: new Date() });
+      assert.deepEqual(await notify.sendDeferredTickets(), [second.trip.id]);
+      assert.deepEqual(await notify.sendDeferredTickets(), [], "una sola vez");
     });
 
     it("recoger los dos y luego entregar los dos: se le mandan de una vez, con la ruta", async () => {
@@ -616,7 +635,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const w = await world();
       const { trip: t } = await ticketed(w);
       await notify.notifyUnassigned(t.id, w.courier.id);
-      assert.equal(toCourier(w)[0].text, `📢 El pedido ${t.code} ya no está a tu nombre, no vayas a recogerlo 🙏`);
+      assert.equal(toCourier(w)[0].text, `📢 El pedido ${t.code} ya no está a tu nombre, no vayas a recogerlo`);
       outbox.length = 0;
       await notify.notifyUnassigned(99_999, w.courier.id);
       await notify.notifyUnassigned(t.id, 99_999);
@@ -648,6 +667,51 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       await send({ ...assignment, seenAt: minutesAgo(5), pickedUpAt: minutesAgo(3), customerWaitAt: minutesAgo(2), undeliveredAt: minutesAgo(1) });
       assert.match(plain(toCourier(w)[0].text), /no contestó\. Devuélvelo a Pizza Nona/);
       assert.deepEqual(toCourier(w)[0].buttons.map((b) => b.id), [`returned:${t.id}`]);
+    });
+  });
+
+  describe("noticeLateRestaurants(): la moto se va a pasar de la hora prometida", () => {
+    const NOW = new Date("2026-12-10T20:00:00Z"); // 15:00 en Cali
+    const setup = async (promisedInMin: number, courierLat: number) => {
+      const w = await world();
+      const { trip } = await assignedTrip(w, { promisedPickupAt: new Date(NOW.getTime() + promisedInMin * 60_000), pickupLocation: { lat: 3.45, lng: -76.53 } });
+      await db.update(schema.couriers).set({ lat: courierLat, lng: -76.53, locationUpdatedAt: new Date(NOW.getTime() - 20_000) }).where(eq(schema.couriers.id, w.courier.id));
+      return { w, trip };
+    };
+
+    it("le avisa al restaurante una sola vez, con la hora nueva y la disculpa", async () => {
+      const { w, trip } = await setup(5, 3.2); // a ~28 km: no llega en 5 min
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), [trip.id]);
+      const [msg] = toRestaurant(w);
+      assert.match(msg.text, new RegExp(`^⏱️ Pedido ${trip.code}: Pedro Gómez va un poco tarde\\. Llegará a las \\d{2}:\\d{2}, unos \\d+ min después de lo que te dijimos \\(15:05\\)\\. Disculpa la demora\\.$`));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), [], "no lo repite");
+      assert.equal(toRestaurant(w).length, 1);
+    });
+
+    it("a tiempo no avisa nada", async () => {
+      const { w } = await setup(25, 3.45);
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(w).length, 0);
+    });
+
+    it("sin GPS al día no se inventa una demora", async () => {
+      const { w } = await setup(5, 3.2);
+      await db.update(schema.couriers).set({ locationUpdatedAt: new Date(NOW.getTime() - 30 * 60_000) }).where(eq(schema.couriers.id, w.courier.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+    });
+
+    it("con la central al frente del chat, o con el pedido ya recogido, no se mete", async () => {
+      const paused = await setup(5, 3.2);
+      await db.update(schema.conversations).set({ botPaused: true }).where(eq(schema.conversations.id, paused.w.restaurantConversation.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(paused.w).length, 0);
+    });
+
+    it("un pedido ya recogido no se avisa", async () => {
+      const { w, trip } = await setup(5, 3.2);
+      await db.update(schema.assignments).set({ pickedUpAt: NOW }).where(eq(schema.assignments.tripId, trip.id));
+      assert.deepEqual(await notify.noticeLateRestaurants(NOW), []);
+      assert.equal(toRestaurant(w).length, 0);
     });
   });
 
@@ -696,6 +760,30 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [], "12 min quieta: no es un GPS perdido");
       await lastReport(w.courier.id, before(31));
       assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id], "31 min sin ningún reporte sí");
+    });
+
+    it("si sigue sin arreglarlo, se le recuerda a los 15, 30 y 60 minutos, con cuánto lleva", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(7));
+      await notify.noticeLostGps(AFTERNOON);
+      outbox.length = 0;
+      await lastReport(w.courier.id, before(16));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.match(toCourier(w)[0].text, /llevas más de 15 min sin ubicación/);
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [], "una sola vez por tramo");
+      await lastReport(w.courier.id, before(31));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.match(toCourier(w).at(-1)!.text, /más de 30 min/);
+      await lastReport(w.courier.id, before(61));
+      await notify.noticeLostGps(AFTERNOON);
+      assert.match(toCourier(w).at(-1)!.text, /más de 1 h/);
+    });
+
+    it("quien se entera por primera vez a los 40 minutos recibe un solo mensaje, no tres", async () => {
+      const w = await world();
+      await lastReport(w.courier.id, before(40));
+      assert.deepEqual(await notify.noticeLostGps(AFTERNOON), [w.courier.id]);
+      assert.equal(toCourier(w).length, 1);
     });
 
     it("antes de 5 minutos, desconectada o con todo cerrado, no escribe", async () => {
@@ -1133,7 +1221,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
         const [row] = await claims();
         assert.deepEqual([row.restaurantName, row.restaurantId, row.reason, row.closing, row.conversationId, row.handledAt], ["Pizza Nona", w.restaurant.id, "datafono", false, w.restaurantConversation.id, null]);
         assert.equal(row.why, "No hay ningún datáfono pendiente registrado (el domiciliario no lo declaró).");
-        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando 🙏");
+        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando");
         assert.equal(toRestaurant(w)[0].replyTo, "wamid.claim.1");
         assert.equal(toCourier(w).length, 0);
       });
@@ -1195,7 +1283,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
         const again = await claimFor(w, { reason: "datafono", closing: false });
         assert.deepEqual(again, { kind: "central", why: "Ya se le había avisado a Pedro Gómez y el restaurante volvió a reclamar." });
         assert.equal(toCourier(w).length, 0, "no se le insiste al motorizado");
-        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando 🙏");
+        assert.equal(toRestaurant(w)[0].text, "La central ya lo está gestionando");
         assert.equal((await claims()).length, 1);
       });
 
@@ -1368,7 +1456,7 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
       const ticket = (await db.select().from(schema.messages).where(eq(schema.messages.tripId, t.id))).find((m) => m.role === "bot");
       await cancelTrip(t.id, { reason: "Lo pidió el restaurante", charge: false });
       await notify.notifyCancelled(t.id, w.courier.id);
-      assert.equal(toCourier(w)[0].text, `❌ Cancelaron el ${t.code}: ya no lo llevas, no vayas a recogerlo 🙏`);
+      assert.equal(toCourier(w)[0].text, `❌ Cancelaron el ${t.code}: ya no lo llevas, no vayas a recogerlo`);
       assert.equal(toCourier(w)[0].replyTo, ticket?.waMessageId ?? null);
       assert.deepEqual(toRestaurant(w).map((m) => m.text), [`❌ Tu pedido ${t.code} quedó cancelado.`]);
     });
@@ -1436,7 +1524,8 @@ describe("notify.ts: avisos y tick (Postgres)", { skip: integrationSkip }, () =>
     async function owesOldWeek(w: World) {
       await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
       const { trip } = await assignedTrip(w);
-      const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+      // Al mediodía de hace tres semanas: entre la medianoche y la 1:30 la jornada todavía es la del día anterior.
+      const at = new Date(`${addDays(bogotaDate(new Date()), -21)}T12:00:00-05:00`);
       await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
       await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
       await db.update(schema.couriers).set({ status: "available" }).where(eq(schema.couriers.id, w.courier.id));

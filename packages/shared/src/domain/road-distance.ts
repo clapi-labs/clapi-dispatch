@@ -135,7 +135,37 @@ export function createRoadRouter(options: RoadRouterOptions) {
     });
   }
 
+  /** Los km por calle entre todos los puntos, de cada uno a cada uno: `km[i][j]`. */
+  async function matrix(points: GeoPoint[]): Promise<(number | null)[][]> {
+    const coords = points.map((p) => `${p.lng},${p.lat}`).join(";");
+    const response = await doFetch(`${base}/table/v1/driving/${coords}?annotations=distance`, { signal: AbortSignal.timeout(PATH_TIMEOUT_MS) });
+    const body = (await response.json().catch(() => null)) as { code?: string; message?: string; distances?: (number | null)[][] } | null;
+    if (!response.ok || body?.code !== "Ok" || !Array.isArray(body.distances)) throw new Error(`HTTP ${response.status} ${body?.code ?? ""} ${body?.message ?? ""}`.trim());
+    return body.distances.map((row) => row.map((m) => (typeof m === "number" && Number.isFinite(m) ? m / 1000 : null)));
+  }
+
   return {
+    /**
+     * Los km por calle entre todos los puntos (`km[i][j]`, de i a j), para saber a qué hora
+     * llega a cada parada. `null` si OSRM no responde: quien llama usa la línea recta × 1,3.
+     * Nunca llama a Google.
+     */
+    async table(points: GeoPoint[]): Promise<(number | null)[][] | null> {
+      if (points.length < 2 || !base || now() < downUntil) return null;
+      try {
+        const km = await matrix(points);
+        if (down) log("[calles] OSRM volvió a responder: se cotiza otra vez por calle.");
+        down = false;
+        return km;
+      } catch (error) {
+        const reason = error instanceof Error ? (error.name === "TimeoutError" ? `no respondió en ${PATH_TIMEOUT_MS} ms` : error.message) : String(error);
+        if (!down) log(`[calles] OSRM falló (${reason}): se usa línea recta × ${ROUTE_FACTOR} y se reintenta en ${retryAfterMs / 1000} s.`);
+        down = true;
+        downUntil = now() + retryAfterMs;
+        return null;
+      }
+    },
+
     /**
      * Por dónde va una ruta con varias paradas, para dibujarla en el mapa. Si
      * OSRM no responde, o no tiene ruta para esos puntos, son líneas rectas

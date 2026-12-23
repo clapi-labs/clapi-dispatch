@@ -25,6 +25,8 @@ export const viewport: Viewport = {
   userScalable: false,
   viewportFit: "cover",
   themeColor: "#0d0b14",
+  // Siempre claro, aunque el celular tenga el modo oscuro (ver globals.css).
+  colorScheme: "only light",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

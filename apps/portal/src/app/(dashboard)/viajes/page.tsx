@@ -41,6 +41,23 @@ function columnOf(trip: Trip): ColumnKey {
   return isTripOpen(trip) ? "route" : "done";
 }
 
+/** «j39», «J-49», «j 50», «J - 59», «d10b»: letras, número y letra final opcional, sin importar espacios, guion ni mayúsculas. */
+function parseCode(text: string) {
+  const m = text.trim().match(/^([a-zA-ZñÑ]*)[\s\-_.]*(\d{1,5})([a-zA-Z]?)$/);
+  return m ? { letters: m[1].toUpperCase(), number: Number(m[2]), digits: m[2].length, suffix: m[3].toUpperCase() } : null;
+}
+
+/** El viaje que se busca por código; si hay varios (sin letra, o repetido en otro día) el más reciente. */
+function findByCode(trips: Trip[], want: NonNullable<ReturnType<typeof parseCode>>) {
+  const matches = trips.filter((t) => {
+    const have = parseCode(t.code);
+    return have && have.number === want.number && (want.letters === "" || have.letters === want.letters) && (want.suffix === "" || have.suffix === want.suffix);
+  });
+  const newest = (a: Trip, b: Trip) => b.createdAt.localeCompare(a.createdAt);
+  // «D-10» y «D-10B» son dos viajes: sin letra final gana el que no la tiene.
+  return matches.filter((t) => parseCode(t.code)?.suffix === want.suffix).sort(newest)[0] ?? matches.sort(newest)[0] ?? null;
+}
+
 /** El viaje que pide la dirección (#pedido=123): así abre el portal una alerta del celular. */
 function tripFromHash(hash: string) {
   const id = hash.match(/^#pedido=(\d+)$/)?.[1];
@@ -108,6 +125,20 @@ export default function ViajesPage() {
     return () => timers.forEach(clearTimeout);
   }, [focused]);
 
+  // Buscador por código: apenas el código tiene número de dos cifras (los códigos van con dos: J-05) busca solo,
+  // lleva al viaje (columna y tarjeta marcada) sin tocar los demás y se limpia. Con una cifra espera al Enter.
+  const [query, setQuery] = useState("");
+  const [missing, setMissing] = useState(false);
+  const search = (text: string, force = false) => {
+    const want = parseCode(text);
+    if (!want || (!force && want.digits < 2)) return;
+    const trip = findByCode(trips, want);
+    setMissing(!trip);
+    if (!trip) return;
+    setQuery("");
+    setWanted(trip.id);
+  };
+
   const groups = Object.fromEntries(COLUMNS.map((c) => [c.key, bucket(trips, c.key)])) as Record<ColumnKey, Trip[]>;
 
   return (
@@ -131,6 +162,33 @@ export default function ViajesPage() {
           <MapIcon size={17} />
           <span className="hidden xs:inline">Mapa</span>
         </button>
+        {/* Buscador por código: pequeño, sin botón. Se escribe «j49» y lleva al viaje. */}
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setMissing(false);
+            search(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") search(query, true);
+          }}
+          maxLength={6}
+          // 16 px: en iPhone menos que eso hace zoom al tocar el campo.
+          className={`card h-10 w-[4.5rem] shrink-0 bg-surface px-2 text-center text-base font-semibold uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-ink-3 focus:ring-2 focus:ring-clapi/40 ${
+            missing ? "ring-2 ring-danger/60" : ""
+          }`}
+          placeholder="J-49"
+          aria-label="Buscar viaje por código"
+          aria-invalid={missing}
+          title={missing ? "No hay un viaje con ese código hoy" : "Buscar viaje por código"}
+          enterKeyHint="search"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          autoComplete="off"
+          spellCheck={false}
+        />
       </div>
 
       {mapOpen && (

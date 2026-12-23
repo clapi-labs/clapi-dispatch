@@ -3,3 +3,6 @@
 
 # SESSION_SECRET inventado de las pruebas del portal (test-support/portal-env.ts), no es una llave real.
 54cda765a4d879f1f869900c0958be3ffc36f65f:apps/portal/src/test-support/portal-env.ts:generic-api-key:26
+
+# SESSION_SECRET inventado de la prueba de la cookie de la app del domiciliario (lib/courier-session.test.ts), no es una llave real.
+d40f1bbe7c8e1ecb4c1cb272e74d0ca291781b0d:apps/portal/src/lib/courier-session.test.ts:generic-api-key:7

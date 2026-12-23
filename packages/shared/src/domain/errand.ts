@@ -28,6 +28,9 @@ const PATTERNS: RegExp[] = [
   /\b(?:me|nos)\s+(?:compra[ns]?|compre[ns]?|consigue[ns]?|consiga[ns]?)\b/,
   // «cómprame», «cómprenme», «comprarme», «comprarnos», «conseguirme»
   /\bcompr(?:ame|enme|anos|ennos|arme|arnos)\b|\bconseguir(?:me|nos)\b/,
+  // «Recoger en Segovia 404H / y traer acá»: ir a otra parte y traer algo al restaurante (Burguer licious, 17/12: se creó
+  // como un domicilio al revés). «Recoger en 15 minutos, Calle 45…» no trae nada, así que no entra.
+  /\brecog\w*\s+en\b[\s\S]{0,80}?\btrae\w*\s+(?:aca|aqui|al local|al restaurante)\b/,
   // «ir al Ara a comprar», «vayan al D1 a comprar», «pase por el supermercado a comprar»
   /\b(?:ir|vaya[ns]?|vas|pase[ns]?|pasar)\s+(?:a|al|a la|por|donde)\b.{0,40}?\ba\s+comprar\b/,
   // «es para comprar», «de ir a comprar», «favor de comprar», «que compren»
@@ -78,7 +81,7 @@ export function isErrandReason(reason: string | null | undefined): boolean {
 }
 
 /** Lo que se le responde al restaurante: la central coordina el encargo. */
-export const ERRAND_RECEIVED_MESSAGE = "Recibido 🛍️ Le paso tu encargo a la central para coordinarlo. Ya te confirmamos 🙏";
+export const ERRAND_RECEIVED_MESSAGE = "Recibido 🛍️ Le paso tu encargo a la central para coordinarlo. Ya te confirmamos";
 
 /** Lo que pidió el restaurante, sacado del motivo del escalado: es lo que
  *  guarda el encargo y lo que lee el domiciliario. `null` si el motivo no es de

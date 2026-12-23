@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, notLike } from "drizzle-orm";
 
 import {
   claimControl,
   courierRoute,
+  courierUsesApp,
   db,
   disconnectOwing,
   getBotConfig,
@@ -19,6 +20,9 @@ import {
   markReturnDebtsReminded,
   newlyIn,
   noteTrips,
+  pushNewOrder,
+  pushCourier,
+  courierNoticePush,
   openGroupOf,
   openReturnDebts,
   openReturnDebtsOfTrip,
@@ -36,6 +40,9 @@ import {
 } from "@dispatch/shared/db";
 import {
   aboardBefore,
+  appPingText,
+  isBusyDemand,
+  returnsDemand,
   courierCancelledText,
   courierRemovedText,
   customerWaitEndsAt,
@@ -56,6 +63,8 @@ import {
   haversineKm,
   idlePayText,
   isBeforePickup,
+  ceilToFiveMin,
+  minutesPastPromise,
   isOpen,
   joinCodes,
   matchRestaurant,
@@ -74,13 +83,14 @@ import {
   type ClaimGroupCandidate,
   type DebtClaim,
   type PhaseInput,
+  type TripPhase,
   type PickupPromise,
 } from "@dispatch/shared";
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
-import { confirmedText, courierAssignedText, estimatePickup } from "@/bot/status";
-import { conversationForOutbound } from "@/db/queries/conversation";
+import { ARRIVING_MIN, confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
+import { conversationForOutbound, recordMessage } from "@/db/queries/conversation";
 import { dispatchTrip } from "@/dispatch/engine";
 import { env } from "@/env";
 import type { SendResult } from "@/services/whatsapp/client";
@@ -135,11 +145,29 @@ const conversationOf = conversationForOutbound;
 
 type SayOptions = Parameters<typeof say>[3];
 
-/** Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`). */
-export async function courierSay(_courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions): Promise<SendResult> {
+/** El aviso en la app, además del WhatsApp: llega aunque su ventana de 24 h esté cerrada. */
+const alertCourier = (courierId: number, title: string, text: string, tag: string) => pushCourier(courierId, courierNoticePush(title, text, tag));
+
+/**
+ * Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`).
+ *
+ * `inApp` es lo que pasa si usa la app con «reemplaza a WhatsApp» (docs/APP-MOTORIZADOS.md):
+ * un texto, y en vez del mensaje sale esa línea (sin botones); `null`, y no sale
+ * nada porque la app ya se lo muestra; sin él, el mensaje sale igual (cancelaciones,
+ * avisos de la central, el cuadre…: lo que no puede perderse).
+ */
+export async function courierSay(courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions, inApp?: string | null): Promise<SendResult> {
+  if (inApp !== undefined && courierId && (await courierUsesApp(courierId))) {
+    if (inApp === null) return { ok: true, messageId: null };
+    const conversation = await conversationOf(phone);
+    return say(conversation.id, phone, inApp, { tripId: opts?.tripId });
+  }
   const conversation = await conversationOf(phone);
   return say(conversation.id, phone, text, opts);
 }
+
+/** La app del domiciliario en el portal; sin el dominio, solo se le dice que la abra. */
+const appUrl = () => (env.appHost ? `https://${env.appHost}/m` : "");
 
 /**
  * «🧭 Tu ruta recomendada», en un mensaje aparte (docs/FLUJO-DOMICILIARIO.md,
@@ -162,7 +190,7 @@ export async function sendCourierRoute(courierId: number): Promise<boolean> {
   const text = routeMessage(lines, { updated: !!sent && sent.some((k) => keys.includes(k)) });
   if (!text) return false;
   await db.update(schema.couriers).set({ routeSentStops: keys }).where(eq(schema.couriers.id, courierId));
-  await courierSay(courierId, courier.phone, text);
+  await courierSay(courierId, courier.phone, text, undefined, null);
   return true;
 }
 
@@ -177,15 +205,34 @@ function deliveriesBefore(route: CourierRouteStop[], tripId: number): CourierRou
   return route.slice(0, k).filter((s) => (s.tipo === "C" || s.tipo === "W") && s.pedido !== tripId);
 }
 
+/** Hasta dónde dos recogidas con el mismo nombre son el mismo local (no otra sede). */
+const SAME_PICKUP_KM = 0.15;
+
+/** La ruta ya lo lleva a ese restaurante antes de esta recogida (recoge otro ahí). */
+function pickupThereBefore(route: CourierRouteStop[], trip: Trip): boolean {
+  const k = route.findIndex((s) => s.tipo === "R" && s.pedido === trip.id);
+  const here = { restaurantId: null, restaurantName: trip.originRestaurantName };
+  return route.slice(0, Math.max(k, 0)).some(
+    (s) =>
+      s.tipo === "R" &&
+      s.line.tipo === "R" &&
+      sameRestaurant({ restaurantId: null, restaurantName: s.line.restaurant }, here) &&
+      (!s.point || !trip.pickupLocation || haversineKm(s.point, trip.pickupLocation) <= SAME_PICKUP_KM),
+  );
+}
+
 /**
  * Si el pedido se le avisa ya o espera (docs/FLUJO-DOMICILIARIO.md, «El pedido
  * en el momento justo»): espera mientras la ruta lo ponga a entregar otro antes
  * de recogerlo, salvo que ya le toque salir para llegar cuando la comida esté
- * lista (5 min de margen, contando el viaje desde la parada anterior).
+ * lista (5 min de margen, contando el viaje desde la parada anterior). Nunca
+ * espera si ya está en ese restaurante o va a recoger otro ahí: escondido en la
+ * app, se iba sin saber que también tenía ese.
  */
-function shouldWait(route: CourierRouteStop[], trip: Trip, now = Date.now()): boolean {
+function shouldWait(route: CourierRouteStop[], trip: Trip, assignment: { atPickupAt: Date | null } | null, now = Date.now()): boolean {
   if (!deliveriesBefore(route, trip.id).length) return false;
   if (!trip.readyAt) return false;
+  if (assignment?.atPickupAt || pickupThereBefore(route, trip)) return false;
   const k = route.findIndex((s) => s.tipo === "R" && s.pedido === trip.id);
   const from = route[k - 1]?.point;
   const to = trip.pickupLocation;
@@ -195,7 +242,7 @@ function shouldWait(route: CourierRouteStop[], trip: Trip, now = Date.now()): bo
 
 /** «📌 Después de entregar A-07 tienes otro pedido cerca…»: que no se desconecte ni se aleje. */
 export function nextOrderNoteText(codes: string[]) {
-  return `📌 Después de entregar ${joinCodes(codes)} tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏`;
+  return `📌 Después de entregar ${joinCodes(codes)} tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes`;
 }
 
 /** Lo que tiene pendiente en el restaurante donde recoge este pedido. */
@@ -422,13 +469,30 @@ export async function sendCourierTicket(
   trip: Trip,
   courierName: string | null | undefined,
   assignment: Omit<PhaseInput, "status"> & { courierId?: number | null },
+  opts: { pushed?: boolean } = {},
 ): Promise<SendResult> {
   const courierId = assignment.courierId ?? null;
-  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) });
+  // A quien usa la app, el aviso ya le llegó al celular (`pushed`): no se gasta el WhatsApp, solo queda anotado
+  // en el chat. Si el aviso no sale o no abre el pedido en un rato, lo manda `sendMissedOrderPointers`.
+  const ping = (phase: TripPhase) => (opts.pushed ? null : appPingText(trip, phase, appUrl()));
+  const pointer = async (inApp: string | null | undefined) => {
+    if (inApp === null && opts.pushed && courierId && (await courierUsesApp(courierId))) await noteAppPing(phone, trip);
+    return inApp;
+  };
+  if (trip.kind === "errand") return courierSay(courierId, phone, errandTicket(trip, courierName), { tripId: trip.id, buttons: errandButtons(trip.id) }, await pointer(ping("unread")));
   const phase = tripPhase({ ...assignment, status: trip.status });
-  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] });
+  if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] }, await pointer(ping(phase)));
   // Un solo mensaje en cualquier fase: ya no hay «Recogí» ni segundo mensaje.
-  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) });
+  return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) }, await pointer(ping(phase)));
+}
+
+/** Con qué empieza lo que queda anotado en el chat cuando el aviso fue solo por la app. */
+export const APP_PING_NOTE = "🔔 Aviso en la app";
+
+/** Deja en el chat que a la moto se le avisó por la app (no sale por WhatsApp): así se ve en el portal y se sabe que se le avisó. */
+async function noteAppPing(phone: string, trip: Trip) {
+  const conversation = await conversationOf(phone);
+  await recordMessage(conversation.id, "bot", `${APP_PING_NOTE}: ${trip.kind === "errand" ? "encargo" : "pedido nuevo"} ${trip.code}`, { tripId: trip.id, sent: false });
 }
 
 /** Moto asignada: mensaje 1 al motorizado + aviso al restaurante, citando el
@@ -437,7 +501,7 @@ export async function sendCourierTicket(
  *  se le dijo antes de confirmar, `timeShown`, #160); si se
  *  asignó después, el restaurante ya tiene su confirmación y solo se le
  *  dice quién va. */
-export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean; promised?: Extract<PickupPromise, { kind: "ok" }> | null } = {}) {
+export async function notifyAssigned(tripId: number, opts: { atConfirmation?: boolean; timeShown?: boolean; promised?: Extract<PickupPromise, { kind: "ok" }> | null; promisedAt?: Date | null } = {}) {
   const row = await loadTrip(tripId);
   if (!row?.courier || !row.assignment) return;
   if (row.trip.kind === "errand") {
@@ -452,9 +516,9 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
   for (const r of await returnsAt(row.courier.id, row.trip)) if (!r.inRoute) await routeReturnDebts(r.debtIds);
   // En serie (entrega otro antes de recogerlo): se le avisa en el momento justo.
   const route = await courierRoute(row.courier.id);
-  if (!control?.taken && shouldWait(route, row.trip)) {
+  if (!control?.taken && shouldWait(route, row.trip, row.assignment)) {
     const codes = deliveriesBefore(route, row.trip.id).flatMap((s) => (s.line.tipo === "B" ? [] : [s.line.code]));
-    await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]));
+    await courierSay(row.courier.id, row.courier.phone, nextOrderNoteText([...new Set(codes)]), undefined, null);
   } else {
     await sendTicketNow(row.courier, row.trip, row.assignment);
   }
@@ -479,9 +543,15 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
           opts.timeShown ? null : estimatePickup({ readyAt: row.trip.readyAt, pickup: row.trip.pickupLocation ?? null, courier: row.courier }),
           row.courier.name,
           cop(row.trip.deliveryFee),
-          { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress, promised: opts.timeShown ? (opts.promised ?? null) : null },
+          { unlocated: !row.trip.deliveryLocation, address: row.trip.deliveryAddress, promised: opts.timeShown ? (opts.promised ?? null) : null, promisedAt: opts.promisedAt ?? row.trip.promisedPickupAt ?? null },
         )
-      : courierAssignedText(row.trip.code, row.courier.name);
+      : courierAssignedText(
+          row.trip.code,
+          row.courier.name,
+          row.trip.promisedPickupAt
+            ? { promisedAt: row.trip.promisedPickupAt, expectedAt: expectedPickupAt({ courier: row.courier, pickup: row.trip.pickupLocation ?? null, readyAt: row.trip.readyAt }) }
+            : null,
+        );
     await say(restaurant.id, restaurant.phone, text, { replyTo: row.trip.sourceWaMessageId, tripId });
   }
 }
@@ -490,7 +560,9 @@ export async function notifyAssigned(tripId: number, opts: { atConfirmation?: bo
 async function sendTicketNow(courier: typeof schema.couriers.$inferSelect, trip: Trip, assignment: typeof schema.assignments.$inferSelect) {
   // Si el tick ya se lo mandó (`sendDeferredTickets`), no va dos veces.
   if (!(await claimNotice(trip.id, courier.id))) return;
-  await sendCourierTicket(courier.phone, trip, courier.name, assignment);
+  // El aviso de la app va aparte de WhatsApp: llega aunque su ventana de 24 h esté cerrada.
+  const pushed = (await pushNewOrder(courier.id, trip)).includes("sent");
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment, { pushed });
   await sendCourierRoute(courier.id);
 }
 
@@ -520,13 +592,64 @@ export async function sendDeferredTickets(now = new Date()): Promise<number[]> {
   const sent: number[] = [];
   for (const row of rows) {
     const route = await courierRoute(row.courier.id);
-    if (shouldWait(route, row.trip, now.getTime())) continue;
+    if (shouldWait(route, row.trip, row.assignment, now.getTime())) continue;
     if (!(await claimNotice(row.trip.id, row.courier.id, now))) continue;
-    await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment);
+    const pushed = (await pushNewOrder(row.courier.id, row.trip)).includes("sent");
+    await sendCourierTicket(row.courier.phone, row.trip, row.courier.name, row.assignment, { pushed });
     await sendCourierRoute(row.courier.id);
     sent.push(row.trip.id);
   }
   return sent;
+}
+
+/** Cuánto se espera a que la app abra el pedido antes de mandarle el aviso por WhatsApp. */
+export const MISSED_ORDER_AFTER_MS = 90_000;
+
+/**
+ * Respaldo del aviso por la app: a quien usa la app y se le avisó solo por ahí, si a los 90 s la app no ha abierto
+ * el pedido (no llegó el aviso, o tiene el celular apagado o sin datos), se le manda la línea por WhatsApp, una sola
+ * vez. Sin esto, dejar de escribirle por WhatsApp podía dejar un pedido sin que lo supiera. Devuelve los viajes avisados.
+ */
+export async function sendMissedOrderPointers(now = new Date()): Promise<number[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
+    .from(schema.assignments)
+    .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
+    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
+    .where(
+      and(
+        openTripCondition(),
+        isNotNull(schema.assignments.notifiedAt),
+        isNull(schema.assignments.readAt),
+        isNull(schema.assignments.seenAt),
+        isNull(schema.assignments.atPickupAt),
+        isNull(schema.assignments.pickedUpAt),
+        lt(schema.assignments.notifiedAt, new Date(now.getTime() - MISSED_ORDER_AFTER_MS)),
+        gt(schema.assignments.notifiedAt, new Date(now.getTime() - 20 * 60_000)),
+      ),
+    );
+  const candidates: typeof rows = [];
+  for (const r of rows) {
+    if (!(await courierUsesApp(r.courier.id))) continue;
+    // Si ya se le escribió por WhatsApp de este pedido, no se repite.
+    const [wa] = await db
+      .select({ id: schema.messages.id })
+      .from(schema.messages)
+      .innerJoin(schema.conversations, eq(schema.conversations.id, schema.messages.conversationId))
+      .where(and(eq(schema.messages.tripId, r.trip.id), eq(schema.messages.role, "bot"), eq(schema.conversations.phone, r.courier.phone), notLike(schema.messages.text, `${APP_PING_NOTE}%`)))
+      .limit(1);
+    if (!wa) candidates.push(r);
+  }
+  const entered = await newlyIn("courier_pointer_fallback", candidates.map((r) => r.trip.id));
+  const told: number[] = [];
+  for (const r of candidates) {
+    if (!entered.has(r.trip.id)) continue;
+    const phase = tripPhase({ ...r.assignment, status: r.trip.status });
+    const conversation = await conversationOf(r.courier.phone);
+    await say(conversation.id, r.courier.phone, appPingText(r.trip, r.trip.kind === "errand" ? "unread" : phase, appUrl()), { tripId: r.trip.id });
+    told.push(r.trip.id);
+  }
+  return told;
 }
 
 /** Si a la moto ya se le mandó algo de este pedido: al que espera su turno no se le avisa que se lo quitaron. */
@@ -548,7 +671,8 @@ async function courierWasTold(tripId: number, phone: string): Promise<boolean> {
  */
 async function notifyErrandAssigned(trip: Trip, courier: typeof schema.couriers.$inferSelect, assignment: typeof schema.assignments.$inferSelect) {
   await claimNotice(trip.id, courier.id);
-  await sendCourierTicket(courier.phone, trip, courier.name, assignment);
+  const pushed = (await pushNewOrder(courier.id, trip)).includes("sent");
+  await sendCourierTicket(courier.phone, trip, courier.name, assignment, { pushed });
   const restaurant = await restaurantConversation(trip.conversationId);
   if (restaurant) await say(restaurant.id, restaurant.phone, errandAssignedText(trip.code, courier.name), { replyTo: trip.sourceWaMessageId, tripId: trip.id });
 }
@@ -608,7 +732,7 @@ export async function notifyGoing(tripId: number, opts: { old?: boolean } = {}) 
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
     buttons: pickupButtons(tripId),
-  });
+  }, null);
 }
 
 /**
@@ -640,10 +764,75 @@ export async function noticeLostGps(now = new Date()): Promise<number[]> {
   const told: number[] = [];
   for (const c of lost) {
     if (!entered.has(c.id)) continue;
-    await say((await conversationOf(c.phone)).id, c.phone, lostGpsText(c.name, caliClock(c.lastReport), c.codes.length > 0));
+    const text = lostGpsText(c.name, caliClock(c.lastReport), c.codes.length > 0);
+    await alertCourier(c.id, "Sin ubicación", text, "gps");
+    await say((await conversationOf(c.phone)).id, c.phone, text);
     told.push(c.id);
   }
+  // Y si sigue sin arreglarlo, se le recuerda a los 15, 30 y 60 minutos, diciéndole cuánto lleva.
+  // Al que se le acaba de escribir por primera vez no se le repite en el mismo tick.
+  for (const minutes of GPS_LOST_REMINDER_MIN) {
+    const due = lost.filter((c) => now.getTime() - c.lastReport.getTime() >= minutes * 60_000);
+    const reminded = await newlyIn(`courier_gps_lost_${minutes}`, due.map((c) => c.id));
+    for (const c of due) {
+      if (!reminded.has(c.id) || entered.has(c.id)) continue;
+      const text = lostGpsReminderText(c.name, minutes);
+      await alertCourier(c.id, "Sigues sin GPS", text, "gps");
+      await say((await conversationOf(c.phone)).id, c.phone, text);
+      told.push(c.id);
+    }
+  }
   return told;
+}
+
+/** Lo que se le dice al restaurante cuando la moto se va a pasar de la hora que se le prometió. */
+export function lateRestaurantText(code: string, courierName: string, promisedAt: Date, expectedAt: Date): string {
+  const late = minutesPastPromise(promisedAt, expectedAt);
+  return `⏱️ Pedido ${code}: ${courierName} va un poco tarde. Llegará a las ${caliClock(ceilToFiveMin(expectedAt))}, unos ${late} min después de lo que te dijimos (${caliClock(promisedAt)}). Disculpa la demora.`;
+}
+
+/**
+ * Al restaurante cuyo pedido ya tiene moto y esta se va a pasar de la hora prometida, se le avisa una
+ * sola vez, con la hora nueva: la misma que le daría «¿cómo va?» (`expectedPickupAt`). Sin esperar a que
+ * pregunte (docs/TIEMPOS-Y-RUTA.md, decisión 6). Solo antes de que la moto llegue, y con el GPS al día.
+ * Con la central al frente del chat no se mete. Devuelve los pedidos avisados.
+ */
+export async function noticeLateRestaurants(now = new Date()): Promise<number[]> {
+  const rows = await db
+    .select({ trip: schema.trips, assignment: schema.assignments, courier: schema.couriers })
+    .from(schema.trips)
+    .innerJoin(schema.assignments, eq(schema.assignments.tripId, schema.trips.id))
+    .innerJoin(schema.couriers, eq(schema.couriers.id, schema.assignments.courierId))
+    .where(and(inArray(schema.trips.status, ["assigned", "en_route"]), eq(schema.trips.kind, "delivery"), isNotNull(schema.trips.promisedPickupAt), isNotNull(schema.trips.conversationId), isNull(schema.assignments.pickedUpAt)));
+  const late = rows.flatMap((r) => {
+    const phase = tripPhase({ ...r.assignment, status: r.trip.status });
+    // Con la moto ya en el restaurante (esperando la comida) o a 2 min o menos, «va un poco tarde» no dice nada
+    // (Insane, 18/12: el aviso salió con la moto en la puerta).
+    if (!r.trip.promisedPickupAt || !isBeforePickup(phase) || phase === "at_pickup") return [];
+    const expectedAt = expectedPickupAt({ courier: r.courier, pickup: r.trip.pickupLocation ?? null, readyAt: r.trip.readyAt, now });
+    if (expectedAt && expectedAt.getTime() - now.getTime() <= ARRIVING_MIN * 60_000) return [];
+    return expectedAt && minutesPastPromise(r.trip.promisedPickupAt, expectedAt) > 0 ? [{ ...r, promisedAt: r.trip.promisedPickupAt, expectedAt }] : [];
+  });
+  // Una sola vez por pedido mientras siga yendo tarde: si vuelve a la hora y se atrasa otra vez, se avisa de nuevo.
+  const entered = await newlyIn("restaurant_late_notice", late.map((r) => r.trip.id));
+  const told: number[] = [];
+  for (const r of late) {
+    if (!entered.has(r.trip.id)) continue;
+    const restaurant = await restaurantConversation(r.trip.conversationId);
+    if (!restaurant || restaurant.botPaused) continue;
+    await say(restaurant.id, restaurant.phone, lateRestaurantText(r.trip.code, r.courier.name, r.promisedAt, r.expectedAt), { replyTo: r.trip.sourceWaMessageId, tripId: r.trip.id });
+    told.push(r.trip.id);
+  }
+  return told;
+}
+
+/** A los cuántos minutos sin GPS se le vuelve a recordar. */
+export const GPS_LOST_REMINDER_MIN = [15, 30, 60];
+
+export function lostGpsReminderText(name: string, minutes: number) {
+  const first = name.trim().split(/\s+/)[0];
+  const lapse = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h`;
+  return `📍 ${first}, llevas más de ${lapse} sin ubicación: mientras tanto no te llegan pedidos nuevos. Abre Traccar Client y revisa que esté en *Start*. Si no lo puedes arreglar, escríbele a la central.`;
 }
 
 /** Lo que se le dice a la moto que perdió el GPS: qué pasa, qué hacer y por qué importa. */
@@ -669,7 +858,7 @@ export async function notifyCustomerNoAnswer(tripId: number) {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
     buttons: deliveryButtons(row.trip, { waiting: true }),
-  });
+  }, null);
 }
 
 /**
@@ -696,6 +885,7 @@ export async function notifyCustomerComing(tripId: number): Promise<{ courierNam
       .returning({ tripId: schema.assignments.tripId });
     if (!restarted) return { courierName, undelivered: true };
   }
+  await alertCourier(row.courier.id, `${row.trip.code} ya sale`, "El restaurante habló con el cliente. Espéralo y marca la entrega.", `pedido-${tripId}`);
   await courierSay(
     row.courier.id,
     row.courier.phone,
@@ -715,8 +905,9 @@ export async function notifyUnassigned(tripId: number, courierId: number, { pick
   if (!(await courierWasTold(tripId, courier.phone))) return;
   // Ya lo llevaba recogido: la central lo pasó a otra moto y le dice qué hacer con él.
   const text = pickedUp
-    ? `📢 El pedido ${trip.code} ya no está a tu nombre: la central lo pasó a otra moto. Si ya lo tienes contigo, espera la indicación de la central 🙏`
-    : `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo 🙏`;
+    ? `📢 El pedido ${trip.code} ya no está a tu nombre: la central lo pasó a otra moto. Si ya lo tienes contigo, espera la indicación de la central`
+    : `📢 El pedido ${trip.code} ya no está a tu nombre, no vayas a recogerlo`;
+  await alertCourier(courier.id, `${trip.code} quitado`, text, `pedido-${tripId}`);
   await courierSay(courier.id, courier.phone, text, {
     replyTo: await lastBotMessageAbout(tripId, courier.phone),
     tripId,
@@ -750,6 +941,7 @@ export async function notifyCancelled(tripId: number, courierId: number | null, 
       restaurant: row.trip.originRestaurantName,
       datafono: debts.some((d) => d.reason === "datafono"),
     });
+    await alertCourier(courier.id, `${row.trip.code} cancelado`, text, `pedido-${tripId}`);
     await courierSay(courier.id, courier.phone, text, {
       replyTo: await lastBotMessageAbout(tripId, courier.phone),
       tripId,
@@ -809,12 +1001,12 @@ export async function notifyFinished(tripId: number, word: "terminado" | "devuel
   const replyTo = await lastBotMessageAbout(tripId, row.courier.phone);
   const done = `✅ ${row.trip.code} ${word}.`;
   if (!debts.length) {
-    await courierSay(row.courier.id, row.courier.phone, done, { replyTo, tripId });
+    await courierSay(row.courier.id, row.courier.phone, done, { replyTo, tripId }, null);
     return;
   }
-  // Con demanda baja y libre, la plata no se anota y ya: que aproveche y pase
+  // Con demanda baja o normal y libre, la plata no se anota y ya: que aproveche y pase
   // a pagar (entra en su ruta). Así no le llegan dos mensajes seguidos.
-  const idle = (await getDemandLevel()) === "baja" && !(await hasOpenTrips(row.courier.id));
+  const idle = !isBusyDemand(await getDemandLevel()) && !(await hasOpenTrips(row.courier.id));
   for (const [i, debt] of debts.entries()) {
     const text = idle && debt.reason === "plata" ? await idlePayReminder(debt) : await debtReminder(debt);
     if (!text) continue;
@@ -851,7 +1043,7 @@ async function idlePayReminder(debt: ReturnDebtView) {
  * alta la plata nunca genera un regreso. Devuelve los pendientes que avisó.
  */
 export async function nudgeIdlePayments(): Promise<number[]> {
-  if ((await getDemandLevel()) !== "baja") return [];
+  if (isBusyDemand(await getDemandLevel())) return [];
   const idle = await db
     .select({ id: schema.couriers.id, phone: schema.couriers.phone })
     .from(schema.couriers)
@@ -865,6 +1057,7 @@ export async function nudgeIdlePayments(): Promise<number[]> {
       const debt = await getReturnDebt(stop.id);
       const text = debt && (await idlePayReminder(debt));
       if (!debt || !text) continue;
+      await alertCourier(courier.id, "Pendiente", text.text, `pendiente-${debt.id}`);
       await courierSay(courier.id, courier.phone, text.text, { tripId: debt.tripId, buttons: [debtButton(debt.id, debt.reason)] });
       await markReturnDebtsReminded(text.ids);
       nudged.push(...text.ids);
@@ -896,6 +1089,7 @@ export async function notifyDebtNudge(debtId: number): Promise<boolean> {
   if (!reminder) return false;
   // La central pidió que vaya: la plata entra en su ruta.
   if (debt.reason === "plata") await routeReturnDebts(await returnGroupDebtIds(debt.id));
+  await alertCourier(debt.courierId, "Central", reminder.text, `pendiente-${debt.id}`);
   await courierSay(debt.courierId, debt.courierPhone, reminder.text, { tripId: debt.tripId, buttons: [debtButton(debt.id, debt.reason)] });
   await markReturnDebtsReminded(reminder.ids);
   await resolveDebtClaimsOfRestaurant({ restaurantId: debt.restaurantId, restaurantName: debt.restaurantName });
@@ -910,7 +1104,7 @@ export async function notifyDebtNudge(debtId: number): Promise<boolean> {
  *   al domiciliario, mete el regreso en su ruta y le responde al restaurante
  *   «Ya le avisamos a X, va para allá 🛵».
  * - Cualquier otro caso: registra el reclamo para la central y le responde al
- *   restaurante «La central ya lo está gestionando 🙏».
+ *   restaurante «La central ya lo está gestionando».
  */
 export async function handleRestaurantDebtClaim(
   input: {
@@ -950,7 +1144,7 @@ export async function handleRestaurantDebtClaim(
     };
   });
 
-  const decision = decideDebtClaim(input.claim, candidates, demand);
+  const decision = decideDebtClaim(input.claim, candidates, returnsDemand(demand));
   if (decision.kind === "auto") {
     const targetGroups = groups.filter(
       (g) => g.courierId === decision.courierId && (!input.claim.reason || g.reason === input.claim.reason),
@@ -965,6 +1159,7 @@ export async function handleRestaurantDebtClaim(
         g.debts.map((d) => d.tripCode),
         { closing: input.claim.closing, busy: decision.busy },
       );
+      await alertCourier(g.courierId, "Te esperan", text, `pendiente-${g.debts[0].id}`);
       await courierSay(g.courierId, g.debts[0].courierPhone, text, {
         tripId: g.debts[0].tripId,
         buttons: [debtButton(g.debts[0].id, g.reason)],
@@ -1038,7 +1233,7 @@ export async function remindClosingDebts(now = new Date()): Promise<number[]> {
         busy: await hasOpenTrips(p.courierId),
       });
     }
-    const decision = decideDebtClaim({ reason: g.reason, closing: true }, candidates, demand);
+    const decision = decideDebtClaim({ reason: g.reason, closing: true }, candidates, returnsDemand(demand));
     if (decision.kind !== "auto" || decision.courierId !== g.courierId) continue;
 
     const ids = g.debts.map((d) => d.id);
@@ -1051,6 +1246,7 @@ export async function remindClosingDebts(now = new Date()): Promise<number[]> {
       g.debts.map((d) => d.tripCode),
       { busy: decision.busy },
     );
+    await alertCourier(g.courierId, "Cierran pronto", text, `pendiente-${g.debts[0].id}`);
     await courierSay(g.courierId, g.debts[0].courierPhone, text, {
       tripId: g.debts[0].tripId,
       buttons: [debtButton(g.debts[0].id, g.reason)],
@@ -1079,6 +1275,7 @@ export async function notifyTripUpdated(tripId: number, change: string) {
   const row = await loadTrip(tripId);
   // Al que todavía no se le avisó el pedido, le llega ya con el cambio.
   if (!row?.courier || !row.assignment?.notifiedAt) return;
+  await alertCourier(row.courier.id, `${row.trip.code} cambió`, change, `pedido-${tripId}`);
   await courierSay(row.courier.id, row.courier.phone, `📢 ${row.trip.code}: ${change}`, {
     replyTo: await lastBotMessageAbout(tripId, row.courier.phone),
     tripId,
@@ -1095,6 +1292,7 @@ export async function notifyCourierRemoved(courierId: number) {
   const [courier] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1);
   if (!courier || courier.active || courier.simulated) return;
   const conversation = await conversationOf(courier.phone);
+  await alertCourier(courier.id, "Sin flota", courierRemovedText(courier.name), "flota");
   await say(conversation.id, courier.phone, courierRemovedText(courier.name));
 }
 
@@ -1107,6 +1305,7 @@ export async function disconnectOwingCouriers(now = new Date()): Promise<number[
   const disconnected = await disconnectOwing(now);
   for (const c of disconnected) {
     const conversation = await conversationOf(c.phone);
+    await alertCourier(c.id, "Desconectado", DUES_DISCONNECTED_TEXT, "cuadre");
     await say(conversation.id, c.phone, DUES_DISCONNECTED_TEXT);
   }
   return disconnected.map((c) => c.id);
@@ -1118,6 +1317,7 @@ export async function notifyDuesCleared(courierId: number) {
   if (!courier || !courier.active || courier.simulated || courier.status !== "offline") return;
   if (await owesDues(courierId)) return;
   const conversation = await conversationOf(courier.phone);
+  await alertCourier(courier.id, "Cuadre", DUES_CLEARED_TEXT, "cuadre");
   await say(conversation.id, courier.phone, DUES_CLEARED_TEXT);
 }
 

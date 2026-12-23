@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  cleanCustomerName,
+  isAbandonedSummary,
+  notADeliveryAddress,
   dropLastOf,
   notResidential,
   saysNotAUnit,
@@ -10,6 +13,7 @@ import {
   emptyDelivery,
   foldPieces,
   missingFields,
+  isUsablePhone,
   DEFAULT_REQUIRED_FIELDS,
   emptyDraft,
   fixPaymentMethod,
@@ -347,5 +351,66 @@ describe("foldPieces: un pedido de texto partido en dos (12/12)", () => {
       2,
     );
     assert.equal(foldPieces([fields({ direccionEntrega: "Calle 5 # 10-20", barrio: "San Fernando" }), fields({ direccionEntrega: "Pance" })]).length, 2);
+  });
+});
+
+describe("isUsablePhone", () => {
+  it("acepta un celular de Colombia completo y uno de otro país con su indicativo", () => {
+    for (const phone of ["3001234567", "573001234567", "4915123456789", "+49 1512 3456789", "13055550101"]) assert.equal(isUsablePhone(phone), true, phone);
+  });
+
+  it("rechaza lo que le falta o le sobra un dígito", () => {
+    for (const phone of ["300123456", "30012345671", "123", "57300123"]) assert.equal(isUsablePhone(phone), false, phone);
+  });
+
+  it("un pedido con teléfono extranjero ya no pide el teléfono completo", () => {
+    const d = { ...emptyDelivery(), direccionEntrega: "Calle 13b # 85c-9", telefonoCliente: "4915123456789", listoEnMinutos: 20 };
+    assert.deepEqual(missingFields(d, ["direccionEntrega", "telefonoCliente", "listoEnMinutos"]), []);
+  });
+});
+
+describe("cleanCustomerName: una palabra suelta no es un nombre", () => {
+  it("«Esta» (de «Esta en 10 minutos») y «Ayuda» no son nombres", () => {
+    for (const name of ["Esta", "esta", "Está", "Ayuda", "listo", "Ya", "Efectivo", "Nequi", "Datáfono", "Pagado", "Ya pagado", "Hola"]) {
+      assert.equal(cleanCustomerName(name), null, name);
+    }
+  });
+  it("un nombre de verdad se queda", () => {
+    for (const name of ["Marta Ríos", "Estafany", "Ayala", "Lorena", "Juan José Rueda", "Yaneth"]) {
+      assert.equal(cleanCustomerName(name), name, name);
+    }
+  });
+  it("vacío es sin nombre", () => {
+    assert.equal(cleanCustomerName(null), null);
+    assert.equal(cleanCustomerName("  "), null);
+  });
+});
+
+describe("notADeliveryAddress: la puerta o «recoger en el punto» no se busca en el mapa", () => {
+  it("portería y recoger en el local no son direcciones", () => {
+    assert.deepEqual(notADeliveryAddress("Portería"), { not: true, door: "Portería" });
+    assert.deepEqual(notADeliveryAddress("Es para portería"), { not: true, door: "Portería" });
+    assert.deepEqual(notADeliveryAddress("recepción"), { not: true, door: "Recepción" });
+    assert.deepEqual(notADeliveryAddress("Recoger en el Punto"), { not: true, door: null });
+    assert.deepEqual(notADeliveryAddress("para llevar"), { not: true, door: null });
+  });
+  it("una dirección de verdad no", () => {
+    for (const a of ["Calle 10 # 5-20", "Conjunto Portería Real", "Casa Blanca", "Cra 5 # 4-3 portería", null, ""]) assert.equal(notADeliveryAddress(a).not, false, String(a));
+  });
+});
+
+describe("isAbandonedSummary: el resumen que nadie confirmó (Corner, 18/12)", () => {
+  const at = (iso: string) => new Date(`2026-12-18T${iso}:00-05:00`);
+  const shown = { ...emptyDraft(), etapa: "cotizado" as const, resumenMostrado: "Por favor confírmame…", actualizadoEn: at("21:43").toISOString(), entregas: [emptyDelivery()] };
+  it("a los 10 min sin confirmar, sí", () => {
+    assert.equal(isAbandonedSummary(shown, at("22:23")), true);
+    assert.equal(isAbandonedSummary(shown, at("21:55")), true);
+  });
+  it("recién mostrado, no: el restaurante puede estar mandando otro pedido seguido", () => {
+    assert.equal(isAbandonedSummary(shown, at("21:46")), false);
+  });
+  it("sin resumen mostrado o con una consulta a la central abierta, no", () => {
+    assert.equal(isAbandonedSummary({ ...shown, resumenMostrado: null }, at("22:23")), false);
+    assert.equal(isAbandonedSummary({ ...shown, consultaAsesor: { entregas: [0], desde: at("21:44").toISOString(), razon: "x" } }, at("22:23")), false);
   });
 });

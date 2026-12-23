@@ -3,7 +3,7 @@ import type { Trip } from "@/lib/types";
 /**
  * Qué bloqueos de viaje son críticos (🔴 en el celular): la moto no recoge, o
  * la entrega o la devolución se estancó. «Cliente no contesta» es naranja y no
- * hace sonar el timbre del portal.
+ * hace sonar la alarma del portal.
  */
 const CRITICAL = new Set(["pickup_late", "delivery_late", "return_late"]);
 

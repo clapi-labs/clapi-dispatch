@@ -1,10 +1,10 @@
 "use client";
 
-import { Check, MapPin, PackagePlus, Pencil, Plus, Undo2, X } from "lucide-react";
+import { Check, MapPin, PackagePlus, Pencil, Plus, Sparkles, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { parseOrderText, type ParsedOrderText } from "@dispatch/shared/domain/manual-service";
+import { customerPhoneDigits, parseOrderText, type ParsedOrderText } from "@dispatch/shared/domain/manual-service";
 
 import type { ServiceQuote } from "@/lib/service-quote";
 
@@ -40,6 +40,20 @@ const asMoney = (text: string) => (digitsOf(text) ? money(Number(digitsOf(text))
 /** El teléfono tal cual lo escribió el restaurante, sin 57 ni espacios. */
 const tenDigits = (text: string) => digitsOf(text).replace(/^57(?=\d{10}$)/, "");
 const showPhone = (digits: string) => (digits.length === 10 ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}` : digits);
+
+/** Lo que devuelve el bot al leer los mensajes señalados (texto e imágenes). */
+type BotRead = {
+  address: string | null;
+  detail: string | null;
+  phone: string | null;
+  name: string | null;
+  payment: Payment | null;
+  collect: number | null;
+  notes: string | null;
+  readyInMinutes: number | null;
+  deliveries: number;
+  images: number;
+};
 
 /** Lo que dicen varios mensajes juntos: de cada dato vale el último que aparece. */
 function readMessages(texts: string[]): ParsedOrderText {
@@ -93,6 +107,9 @@ function Line({
  * La central ya señaló en el chat los mensajes donde el restaurante dio los
  * datos (`texts`, en orden). Esta hoja los lee y arma el resumen: lo que
  * encontró sale en una línea cada dato, y solo lo que falta queda como campo.
+ * Primero los lee aquí mismo (al instante) y después el bot los lee con su
+ * mismo lector, que entiende frases sueltas y fotos: lo que el bot encuentra
+ * completa o corrige lo que la central no ha tocado.
  * La dirección se ubica sola y trae el valor de la tabla, que se cambia.
  * Al crear, el servicio queda confirmado, el restaurante recibe su
  * confirmación y el chat vuelve al bot.
@@ -101,6 +118,7 @@ export function ManualServiceDialog({
   conversationId,
   restaurantName,
   texts,
+  messageIds,
   onBack,
   onClose,
   onDone,
@@ -108,6 +126,8 @@ export function ManualServiceDialog({
   conversationId: number;
   restaurantName: string;
   texts: string[];
+  /** Los mensajes señalados, para que el bot los lea (también las fotos). */
+  messageIds: number[];
   /** Volver al chat a señalar otros mensajes; lo elegido se conserva. */
   onBack: () => void;
   onClose: () => void;
@@ -122,7 +142,7 @@ export function ManualServiceDialog({
   const [notes, setNotes] = useState("");
   const [payment, setPayment] = useState<Payment | null>(read.payment ?? null);
   const [collect, setCollect] = useState("");
-  const [ready, setReady] = useState<number | null>(null);
+  const [ready, setReady] = useState<number | null>(read.readyInMinutes ?? null);
   const [price, setPrice] = useState("");
 
   // Qué dato se está corrigiendo, y qué datos opcionales se abrieron con «+».
@@ -134,6 +154,10 @@ export function ManualServiceDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const priceTouchedRef = useRef(false);
+  // Lo que la central ya escribió o eligió: lo que lea el bot no lo pisa.
+  const touched = useRef(new Set<string>());
+  const [reading, setReading] = useState(messageIds.length > 0);
+  const [readNote, setReadNote] = useState<string | null>(null);
   // La dirección que se ubicó por última vez: corregirla a otra la vuelve a ubicar.
   const locatedFor = useRef(read.address?.trim() ?? "");
   const typing = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -147,7 +171,8 @@ export function ManualServiceDialog({
   }, [onClose]);
 
   const phoneDigits = tenDigits(phone);
-  const phoneOk = phoneDigits.length === 10;
+  // 10 dígitos, o completo con indicativo si es de otro país (+49…).
+  const phoneOk = customerPhoneDigits(phoneDigits) !== null;
   const amount = Number(digitsOf(price));
   const missing = [address.trim() ? null : "la dirección", phoneOk ? null : "el teléfono", ready === null ? "en cuánto está lista la comida" : null, amount > 0 ? null : "el valor"].filter(Boolean);
   const canCreate = missing.length === 0 && !busy;
@@ -183,8 +208,41 @@ export function ManualServiceDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // El bot lee los mismos mensajes (frases sueltas, fotos) y completa lo que falta.
+  useEffect(() => {
+    if (!messageIds.length) return;
+    let alive = true;
+    void (async () => {
+      const res = await fetch(`/api/conversations/${conversationId}`, { method: "POST", body: JSON.stringify({ action: "read", messageIds }) }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as BotRead | null;
+      if (!alive) return;
+      setReading(false);
+      if (!res?.ok || !data) return setReadNote("No se pudieron leer los mensajes con el bot: revisa los datos.");
+      const free = (key: string) => !touched.current.has(key);
+      if (data.address && free("address") && data.address.trim() !== locatedFor.current) {
+        setAddress(data.address);
+        locate(data.address);
+      }
+      if (data.detail && free("detail")) setDetail(data.detail);
+      const botPhone = data.phone ? tenDigits(data.phone) : "";
+      if (botPhone.length === 10 && free("phone")) setPhone(botPhone);
+      if (data.name && free("name")) setName(data.name);
+      if (data.notes && free("notes")) setNotes(data.notes);
+      if (data.payment && free("payment")) setPayment(data.payment);
+      if (data.collect && free("collect")) setCollect(money(data.collect));
+      if (data.readyInMinutes != null && free("ready")) setReady(data.readyInMinutes);
+      if (data.deliveries > 1) setReadNote(`Los mensajes traen ${data.deliveries} domicilios: este resumen es del primero. Crea los otros aparte.`);
+    })();
+    return () => {
+      alive = false;
+    };
+    // Solo al abrir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /** Una dirección corregida o escrita a mano se ubica y cotiza sola al dejar de teclear. */
   function typeAddress(next: string) {
+    touched.current.add("address");
     setAddress(next);
     if (typing.current) clearTimeout(typing.current);
     typing.current = setTimeout(() => {
@@ -255,10 +313,18 @@ export function ManualServiceDialog({
         </div>
 
         <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-4 pb-3 pt-2">
+          {(reading || readNote) && (
+            <p className="flex items-start gap-1.5 rounded-xl bg-sunken px-3 py-2 text-xs leading-snug text-ink-2" aria-live="polite">
+              <Sparkles size={13} className="mt-px shrink-0 text-clapi" />
+              <span>{reading ? "Leyendo los mensajes (también las fotos)…" : readNote}</span>
+            </p>
+          )}
           <Line label="Dirección" required filled={address.trim() !== "" && editing !== "address"} display={address} onEdit={() => setEditing("address")}>
             <input
               value={address}
               onChange={(e) => typeAddress(e.target.value)}
+              // Mientras escribe, sigue siendo el campo: si no, la primera letra lo volvía línea y se cerraba el teclado.
+              onFocus={() => setEditing("address")}
               onBlur={finishAddress}
               autoFocus={editing === "address"}
               placeholder="Cra 8 # 20-30, Caserío de Lili"
@@ -269,14 +335,26 @@ export function ManualServiceDialog({
 
           {open("detail") && (
             <Line label="Torre / apto" filled={detail.trim() !== "" && editing !== "detail"} display={detail} onEdit={() => setEditing("detail")}>
-              <input value={detail} onChange={(e) => setDetail(e.target.value)} onBlur={() => setEditing(null)} autoFocus placeholder="Torre 3 apto 702" autoComplete="off" className={FIELD} />
+              <input
+                value={detail}
+                onChange={(e) => {
+                  touched.current.add("detail");
+                  setDetail(e.target.value);
+                }}
+                onFocus={() => setEditing("detail")}
+                onBlur={() => setEditing(null)}
+                autoFocus placeholder="Torre 3 apto 702" autoComplete="off" className={FIELD} />
             </Line>
           )}
 
           <Line label="Teléfono" required filled={phoneOk && editing !== "phone"} display={showPhone(phoneDigits)} onEdit={() => setEditing("phone")}>
             <input
               value={phone}
-              onChange={(e) => setPhone(e.target.value)}
+              onChange={(e) => {
+                touched.current.add("phone");
+                setPhone(e.target.value);
+              }}
+              onFocus={() => setEditing("phone")}
               onBlur={() => setEditing(null)}
               autoFocus={editing === "phone"}
               inputMode="tel"
@@ -285,18 +363,34 @@ export function ManualServiceDialog({
               aria-invalid={phone !== "" && !phoneOk}
               className={`${FIELD} ${phone !== "" && !phoneOk ? "ring-2 ring-danger/50" : ""}`}
             />
-            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos.</p>}
+            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos, o completo con el indicativo si es de otro país.</p>}
           </Line>
 
           {open("name") && (
             <Line label="Cliente" filled={name.trim() !== "" && editing !== "name"} display={name} onEdit={() => setEditing("name")}>
-              <input value={name} onChange={(e) => setName(e.target.value)} onBlur={() => setEditing(null)} autoFocus placeholder="Nombre del cliente" autoComplete="off" className={FIELD} />
+              <input
+                value={name}
+                onChange={(e) => {
+                  touched.current.add("name");
+                  setName(e.target.value);
+                }}
+                onFocus={() => setEditing("name")}
+                onBlur={() => setEditing(null)}
+                autoFocus placeholder="Nombre del cliente" autoComplete="off" className={FIELD} />
             </Line>
           )}
 
           {open("notes") && (
             <Line label="Nota" filled={notes.trim() !== "" && editing !== "notes"} display={notes} onEdit={() => setEditing("notes")}>
-              <input value={notes} onChange={(e) => setNotes(e.target.value)} onBlur={() => setEditing(null)} autoFocus placeholder="Casa blanca, billete de 100 mil…" autoComplete="off" className={FIELD} />
+              <input
+                value={notes}
+                onChange={(e) => {
+                  touched.current.add("notes");
+                  setNotes(e.target.value);
+                }}
+                onFocus={() => setEditing("notes")}
+                onBlur={() => setEditing(null)}
+                autoFocus placeholder="Casa blanca, billete de 100 mil…" autoComplete="off" className={FIELD} />
             </Line>
           )}
 
@@ -322,7 +416,10 @@ export function ManualServiceDialog({
             <p className={LABEL}>Pago del cliente</p>
             <div className="flex gap-2">
               {PAYMENTS.map((p) => (
-                <button key={p.key} type="button" aria-pressed={payment === p.key} onClick={() => setPayment(payment === p.key ? null : p.key)} className={`${CHIP} ${payment === p.key ? "bg-clapi text-white" : "bg-sunken text-ink"}`}>
+                <button key={p.key} type="button" aria-pressed={payment === p.key} onClick={() => {
+                    touched.current.add("payment");
+                    setPayment(payment === p.key ? null : p.key);
+                  }} className={`${CHIP} ${payment === p.key ? "bg-clapi text-white" : "bg-sunken text-ink"}`}>
                   {p.label}
                 </button>
               ))}
@@ -330,7 +427,10 @@ export function ManualServiceDialog({
             {(payment === "efectivo" || payment === "datafono") && (
               <input
                 value={collect}
-                onChange={(e) => setCollect(asMoney(e.target.value))}
+                onChange={(e) => {
+                  touched.current.add("collect");
+                  setCollect(asMoney(e.target.value));
+                }}
                 inputMode="numeric"
                 autoComplete="off"
                 placeholder="Valor que cobra el domiciliario ($), opcional"
@@ -346,8 +446,16 @@ export function ManualServiceDialog({
               {ready === null && <span className="font-medium text-warn"> · falta</span>}
             </p>
             <div className="flex gap-2">
-              {READY.map((r) => (
-                <button key={r.minutes} type="button" aria-pressed={ready === r.minutes} onClick={() => setReady(r.minutes)} className={`${CHIP} ${ready === r.minutes ? "bg-clapi text-white" : "bg-sunken text-ink"}`}>
+              {/* Lo que dijo el restaurante aunque no sea una de las fichas («en 25», «en 4»). */}
+              {(ready !== null && !READY.some((r) => r.minutes === ready) ? [...READY, { minutes: ready, label: String(ready) }].sort((a, b) => a.minutes - b.minutes) : READY).map((r) => (
+                <button
+                  key={r.minutes}
+                  type="button"
+                  aria-pressed={ready === r.minutes}
+                  onClick={() => {
+                    touched.current.add("ready");
+                    setReady(r.minutes);
+                  }} className={`${CHIP} ${ready === r.minutes ? "bg-clapi text-white" : "bg-sunken text-ink"}`}>
                   {r.label}
                 </button>
               ))}

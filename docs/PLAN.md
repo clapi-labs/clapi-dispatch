@@ -51,6 +51,28 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 7. Demora del restaurante: ¿los 10 minutos de tolerancia cuentan desde la hora acordada? ¿Liberar al domiciliario es automático o lo decide la central?
 8. ¿Le sirven los 30 minutos del aviso del datáfono, y el texto del aviso de portería?
 
+## Rutas del algoritmo (20/12, siguiente después de la pestaña «Ruta»)
+
+El 20/12 hubo 10 rutas ilógicas de 135 decisiones (1 a 4 los días anteriores): rutas al menos 1,2 km y 25 % más largas que el mejor orden posible, medidas por calle. Lo que hay que cambiar:
+
+- **Reorganizar toda la ruta, no solo meter el pedido nuevo en un hueco** (`mejor_insercion` respeta el orden de lo que ya tiene): N-30 quedó «recoge, entrega, recoge el nuevo, lo entrega, recoge otro» con 16,5 km donde había una de 10,5. Si el domiciliario ordenó la suya en «Ruta», respetarla.
+- **El canje de la maleta (2026.12.8) se acumula:** cada pedido nuevo compara contra la ruta de ese momento, y N-73 (Franco) quedó 41 min en la maleta con dos canjes seguidos. Contar lo que ya se retrasó a ese cliente y poner un tope al tiempo en la maleta.
+- **Las vías de un solo sentido del OSRM:** Salsa y Ají → Bochalema da 3,1 km de ida y 0,5 de vuelta (N-60, Juan). En la app ya se corrige (`legKm`); falta en el engine (`apps/engine/calles.py`).
+- **Medir cada versión contra las decisiones reales** de los días anteriores, por calle, antes de subirla (el análisis del 20/12 está hecho a mano; volverlo un script).
+
+## App de los domiciliarios
+
+La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Desde el 20/12 el domiciliario puede cambiar el orden de su ruta (pestaña «Ruta», arrastrando) y ve el teléfono del restaurante. Falta:
+
+- **Mandar el enlace a los 19 domiciliarios** el día de la salida: escriben «hola» o «app» (así la ventana de 24 h de WhatsApp está abierta), o la central lo manda desde Flota a quien haya escrito hoy.
+- **El reloj, de la pantalla a los avisos** ([APP-MOTORIZADOS](APP-MOTORIZADOS.md), «A tiempo o atrasado»): recordarle por WhatsApp o push cuando le toca salir y no se ha movido en 5 min; contar en el engine lo que se demora en cada parada (la entrega o la recogida que tarda más de lo calculado retrasa lo que sigue); y, con pruebas, avisar al restaurante que la moto llega más tarde. Calibrar los márgenes (`TIMING`) y medir el viaje con OSRM como el engine en producción.
+- **Probarla con un domiciliario real** en staging antes de prender «reemplaza a WhatsApp» en producción: ver si el aviso corto y el sonido bastan para enterarse de un pedido con el celular bloqueado.
+- **Alertas push a su celular** (hoy solo vibra y suena con la app abierta; el aviso con la app cerrada es la línea de WhatsApp).
+- **Pendientes del turno** (la cuarta pestaña del diseño: devolver el datáfono a la central, entregar el efectivo): la central no tiene dónde crearlos todavía.
+- **GPS desde la app**, para no depender de Traccar Client (en segundo plano un navegador no reporta bien).
+- **Ver en Flota quién está «terminando»** el turno (`couriers.shift_ending_at`): hoy la central lo ve como ocupado hasta que cierra lo último.
+- **Medir el tiempo del paso** en la calle: la app espera la respuesta del bot antes de refrescar (hasta 15 s).
+
 ## 4. Después de salir
 
 - **Mes de prueba:** al cerrarlo, volumen real, costo real por servicio y la lista de mejoras.
@@ -79,6 +101,13 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Detalles de texto: quedan «¡!» en algunos mensajes; una dirección de un barrio con zona que salió sin cobertura (¿falta zona?).
 - Sin confirmación para restaurantes de confianza, y registro de restaurantes nuevos con botones.
 - Direcciones que el mapa no ubica: guardar las que la central aprobó sin punto para que alguien las marque en el mapa con calma, y la próxima vez se cotice sola.
+- Pendientes del 16/12 (fallas del piloto), sin hacer:
+  - Consulta de demora o estado con 2 o más pedidos: preguntar siempre «¿por cuál pedido?» con botones, también cuando viene como reclamo (hoy con reclamo responde el estado de cada uno).
+  - Reclamos sueltos («???», «¿y?») y quejas: pasarlos a la central con un motivo claro antes del «Te transferiré», en vez de insistir con la misma pregunta.
+  - Doble respuesta a una misma ráfaga (el precio y 8 s después otro «Anotado» con la misma pregunta): no se logró reproducir; revisar con los registros de un caso real.
+  - Respuesta inmediata cuando la confirmación llega escrita («confirmo») y no con el botón: hoy espera los 6 s.
+  - Mensajes automáticos a domiciliarios que molestan («terminado», «entregado», «tienes otro pedido cerca», «ya no está a tu nombre», avisos de conexión): falta que la central diga cuáles quitar.
+  - Frases de portería con negación («no hay portería», «sin portería») no se probaron contra el lector de puertas.
 
 **Despacho**
 - Cuota justa: la equidad usa el promedio de entregas del grupo; debería usar la cuota 1/N del turno y la hora real desde la que cada moto está disponible (`cuota`, `disponible_desde_ts` en `apps/bot/src/dispatch/engine-request.ts`).
@@ -93,6 +122,9 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Desactivar un usuario del portal desde la pantalla (hoy solo en la base, [SEGURIDAD](SEGURIDAD.md)).
 - Buscador y «cargar más» en Conversaciones; buscar por restaurante en Viajes.
 - «Pedir ubicación» en Flota a una moto sin señal (fuera de 24 h necesita una plantilla aprobada por Meta).
+
+- **Sin WhatsApp al domiciliario** (fase 1 hecha: el aviso de pedido nuevo va por la app con respaldo a los 90 s; ver docs/APP-MOTORIZADOS.md). Fases siguientes: (2) cancelaciones, pedidos quitados, cambios y «la comida ya está lista» solo por la app, con respaldo por WhatsApp si no se abre en 60 s; (3) el cierre del día: hecho, va como aviso «Mira tu reporte de hoy» que abre Finanzas en la app (docs/FLUJO-DOMICILIARIO.md); (4) avisos de GPS y de conexión por la app. Medir antes: cuántos avisos salen por push y cuántos caen al respaldo.
+- App Android nativa (envoltura de la app del domiciliario) para el aviso fuerte de pedido nuevo con la app cerrada: tono largo propio, vibración y pantalla completa sobre el bloqueo, y un servicio activo que ayude al GPS. Una notificación web no puede hacerlo (docs/APP-MOTORIZADOS.md, «Avisos en el celular»). 19 de 20 domiciliarios usan Android.
 
 **Mantenimiento**
 - PR de Dependabot pendientes (#123, #124, #137 a #140).

@@ -28,7 +28,9 @@ function Timer({ trip }: { trip: Trip }) {
   const pill = "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums";
   if (trip.status === "pending") {
     const s = (now - new Date(trip.createdAt).getTime()) / 1000;
-    const tone = s > 120 ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn";
+    // Con un plan del engine (moto elegida que espera su hora), el rojo cuenta desde esa hora: antes no es demora (K-05, 18/12).
+    const since = Math.max(new Date(trip.createdAt).getTime(), trip.dispatchAt && trip.dispatchCourierName ? Date.parse(trip.dispatchAt) : 0);
+    const tone = (now - since) / 1000 > 120 ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn";
     return <span className={`${pill} ${tone}`}>{clock(s)}</span>;
   }
   if (trip.status === "en_route" && trip.assignedAt) {
@@ -469,7 +471,7 @@ export const TripCard = memo(function TripCard({
                 final no tiene chat con el bot: su número solo llama. */}
             <div className="flex w-full flex-wrap items-center gap-2">
               {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call className="h-8! rounded-xl! px-3! text-xs!" />}
-              {/* Siempre se puede pasar a otra moto, también con el pedido ya recogido: sin botón «Recogí», el GPS marca solo la recogida. */}
+              {/* Siempre se puede pasar a otra moto, también con el pedido ya recogido: a quien sigue por WhatsApp, sin botón «Recogí», el GPS le marca solo la recogida. */}
               {trip.status === "en_route" && (
                 <button
                   type="button"

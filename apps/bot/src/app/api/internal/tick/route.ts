@@ -2,7 +2,8 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
-import { disconnectOwingCouriers, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets } from "@/bot/notify";
+import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets, sendMissedOrderPointers } from "@/bot/notify";
+import { offerFreedCapacity, remindUnconfirmed } from "@/bot/order";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
 import { runEngine } from "@/dispatch/engine";
@@ -19,6 +20,12 @@ let lastPurge = 0;
  *  semana y la moto que debe ya no recibe pedidos, no hace falta en cada tick. */
 const DUES_SWEEP_EVERY_MS = 60_000;
 let lastDuesSweep = 0;
+/** Cada cuánto se busca moto para los pedidos que no se recibieron por demanda. */
+const FREED_OFFER_EVERY_MS = 60_000;
+/** Cada cuánto se buscan resúmenes que el restaurante dejó sin confirmar. */
+const UNCONFIRMED_EVERY_MS = 15_000;
+let lastFreedOffer = 0;
+let lastUnconfirmed = 0;
 
 /** Cada cuánto se limpian las fotos de los chats (por días y por espacio): es barato, pero no hace falta en cada tick. */
 const MEDIA_PURGE_EVERY_MS = 60 * 60_000;
@@ -78,6 +85,36 @@ export async function POST(request: Request) {
     }
   }
 
+  // Los pedidos que no se recibieron por falta de motos: si ya alcanza una, se le ofrece al restaurante.
+  if (Date.now() - lastFreedOffer >= FREED_OFFER_EVERY_MS) {
+    lastFreedOffer = Date.now();
+    try {
+      const offered = await offerFreedCapacity();
+      if (offered.length) console.log(`[tick] pedidos ofrecidos otra vez por cupo libre: ${offered.join(", ")}`);
+    } catch (error) {
+      console.error("[tick] no se pudo ofrecer el cupo libre:", error);
+    }
+  }
+
+  // El resumen que el restaurante dejó sin confirmar: un recordatorio con el botón.
+  if (Date.now() - lastUnconfirmed >= UNCONFIRMED_EVERY_MS) {
+    lastUnconfirmed = Date.now();
+    try {
+      const reminded = await remindUnconfirmed();
+      if (reminded.length) console.log(`[tick] recordatorio de confirmar a ${reminded.length} chat(s)`);
+    } catch (error) {
+      console.error("[tick] no se pudo recordar el resumen sin confirmar:", error);
+    }
+  }
+
+  // El aviso por la app que no abrió el pedido en 90 s: respaldo por WhatsApp.
+  try {
+    const missed = await sendMissedOrderPointers();
+    if (missed.length) console.log(`[tick] aviso por WhatsApp de respaldo a ${missed.length} pedido(s)`);
+  } catch (error) {
+    console.error("[tick] no se pudo mandar el aviso de respaldo:", error);
+  }
+
   // Los pedidos que esperaban a que terminara otra entrega: ya es su turno.
   try {
     await sendDeferredTickets();
@@ -91,6 +128,13 @@ export async function POST(request: Request) {
     reminded = await remindCouriers();
   } catch (error) {
     console.error("[tick] no se pudieron mandar los recordatorios:", error);
+  }
+
+  // Al restaurante cuya moto se va a pasar de la hora prometida, se le avisa una vez con la hora nueva.
+  try {
+    await noticeLateRestaurants();
+  } catch (error) {
+    console.error("[tick] no se pudo avisar la demora a los restaurantes:", error);
   }
 
   // La moto conectada que perdió el GPS: que revise Traccar (#36).

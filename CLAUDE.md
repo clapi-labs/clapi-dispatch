@@ -26,6 +26,7 @@ npm run dev:bot / dev:portal       # una app sola con next dev
 npm run bot:chat                   # conversar con el bot desde la terminal (WhatsApp simulado; necesita DATABASE_URL y OPENAI_API_KEY en .env.local)
 npm run bot:gps                    # motos de prueba que se mueven y reportan GPS al bot local (solo contra una base local)
 npm run bot:eval:restaurantes      # compara nombres de restaurantes contra OpenAI de verdad (gasta la llave; no va en CI)
+npm run bot:eval:fotos             # lectura de fotos reales contra OpenAI (fotos y casos fuera del repo, en ~/clapi-lectura-fotos; se detiene en LECTURA_TOPE_USD)
 npm run calles:comparar            # km por calle (OSRM_URL) frente a línea recta × 1,3, con los restaurantes y zonas de la base; solo agregados
 npm run costos:historial           # mensajes por servicio con las conversaciones guardadas; solo lee e imprime totales (docs/METRICAS-Y-COSTOS.md)
 npm run bot:direcciones:medir       # precisión de las direcciones contra Google real (solo desde el servidor: deploy/measure-addresses.sh); los casos van en apps/bot/direcciones/casos.json
@@ -60,5 +61,5 @@ Cambios de esquema: editar `schema.ts`, correr `db:generate` y commitear la migr
 
 - VPS Hetzner (OpenTofu en `infra/`), Caddy delante (`deploy/caddy/Caddyfile`); solo `/api/webhook/whatsapp`, `/api/health` y `/api/gps` del bot son públicos.
 - `images.yml` publica `ghcr.io/clapi-labs/dispatch-*:<hash>` en cada push a `dev`/`main`; se despliega por hash con `deploy/deploy.sh` (nunca `latest`). Rama `dev` → staging; `main` → producción, solo vía PR desde `dev`.
-- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
+- Bot: `docs/BOT.md` (la conversación con los restaurantes), `docs/FLUJO-DOMICILIARIO.md` (todo lo del domiciliario), `docs/APP-MOTORIZADOS.md` (su app web en `/m`), `docs/INTERVENCION-MANUAL.md` (la central) y `docs/CONVERSACIONES-REALES.md` (ejemplos reales del cliente, base de los casos de prueba).
 - Documentación: `docs/INFRAESTRUCTURA.md` (arquitectura y estado), `docs/OPERACION.md` (servidor, secretos, diagnóstico), `docs/ALGORITMO.md`, `docs/CAPACIDAD.md` (cuánto aguanta), `docs/PLAN.md` (lo que falta). Índice completo en `README.md`.

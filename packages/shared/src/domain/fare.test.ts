@@ -155,7 +155,7 @@ describe("reglas de precio: restaurantes → zonas mandan sobre la tabla", () =>
   });
 
   it("cerca del borde, la zona más cercana; fuera y lejos, ninguna", () => {
-    assert.equal(fareRuleAt(11, { lat: 3.44 - 0.0005, lng: -76.53 }, ZONES, [REGLA])?.id, 7);
+    assert.equal(fareRuleAt(11, { lat: 3.44 - 0.0002, lng: -76.53 }, ZONES, [REGLA])?.id, 7);
     assert.equal(fareRuleAt(11, { lat: 3.6, lng: -76.53 }, ZONES, [REGLA]), null);
   });
 
@@ -183,7 +183,7 @@ describe("adjustmentZoneAt: el ajuste es de la zona de la entrega", () => {
   });
 
   it("cerca del borde, la zona más cercana; lejos o sin zonas, ninguna", () => {
-    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.0005, lng: -76.58 }, ZONES)?.name, "Pance");
+    assert.equal(adjustmentZoneAt({ lat: 3.3 - 0.0002, lng: -76.58 }, ZONES)?.name, "Pance");
     assert.equal(adjustmentZoneAt({ lat: 3.6, lng: -76.58 }, ZONES), null);
     assert.equal(adjustmentZoneAt({ lat: 3.32, lng: -76.58 }, []), null);
   });

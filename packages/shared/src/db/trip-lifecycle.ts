@@ -59,6 +59,7 @@ async function bindCourier(tripId: number, courierId: number, from: ("available"
         assignedAt: now,
         dispatchedAt: now,
         notifiedAt: null,
+        viaApp: false,
         readAt: null,
         seenAt: null,
         seenReminderAt: null,
@@ -108,13 +109,14 @@ export async function assignTripTo(
   return null;
 }
 
-/** El orden de paradas que dejó la última asignación de la moto. */
+/** El orden de paradas que dejó la última asignación de la moto: es también la ruta sugerida.
+ *  Si el domiciliario había cambiado el orden, el engine ya lo respetó al meter el pedido nuevo. */
 export async function saveCourierRoute(courierId: number, stops: RouteStop[]) {
   const now = new Date();
   await db
     .insert(courierRoutes)
-    .values({ courierId, stops, updatedAt: now })
-    .onConflictDoUpdate({ target: courierRoutes.courierId, set: { stops, updatedAt: now } });
+    .values({ courierId, stops, suggested: stops, updatedAt: now })
+    .onConflictDoUpdate({ target: courierRoutes.courierId, set: { stops, suggested: stops, updatedAt: now } });
 }
 
 /**
@@ -306,10 +308,37 @@ async function releaseCourier(courierId: number) {
     .limit(1);
   if (other) return;
 
+  // Si pidió desconectarse llevando pedidos, al terminar el último queda desconectado.
   await db
     .update(couriers)
-    .set({ status: "available" })
+    .set({ status: sql`case when ${couriers.shiftEndingAt} is null then 'available' else 'offline' end`, shiftEndingAt: null })
     .where(and(eq(couriers.id, courierId), eq(couriers.status, "busy")));
+}
+
+/**
+ * Desconectarse llevando pedidos («desactivado» por WhatsApp, o el interruptor
+ * de la app): no recibe más pedidos (el engine no la tiene en cuenta), termina
+ * lo que lleva y, al quedar libre, pasa a desconectada sola (`releaseCourier`).
+ * Sin pedidos se desconecta en el acto. Devuelve qué pasó.
+ */
+export async function endShift(courierId: number): Promise<"offline" | "ending"> {
+  const [open] = await db
+    .select({ id: trips.id })
+    .from(assignments)
+    .innerJoin(trips, eq(trips.id, assignments.tripId))
+    .where(and(eq(assignments.courierId, courierId), openTripCondition()))
+    .limit(1);
+  if (!open) {
+    await db.update(couriers).set({ status: "offline", shiftEndingAt: null }).where(eq(couriers.id, courierId));
+    return "offline";
+  }
+  await db.update(couriers).set({ shiftEndingAt: new Date() }).where(eq(couriers.id, courierId));
+  return "ending";
+}
+
+/** Se arrepintió de desconectarse antes de terminar: vuelve a recibir pedidos. */
+export async function keepShift(courierId: number): Promise<void> {
+  await db.update(couriers).set({ shiftEndingAt: null }).where(eq(couriers.id, courierId));
 }
 
 /**

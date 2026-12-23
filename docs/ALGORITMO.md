@@ -179,11 +179,12 @@ Códigos de `motivo`: `sin_senal`, `fuera_radio`, `cliente_no_contesta`, `ocupad
 
 ### Rutas sin vueltas raras
 
-Tres límites, desde la versión `2026.12.1`, para que el score no proponga rutas que suman bien en minutos pero no tienen sentido en la calle. Se ajustan en `config` como las demás constantes:
+Tres límites, desde la versión `2026.12.1` (más el canje de `2026.12.8`), para que el score no proponga rutas que suman bien en minutos pero no tienen sentido en la calle. Se ajustan en `config` como las demás constantes:
 
 | Constante | Valor | Qué evita |
 |---|---|---|
 | `R_MAX_A_BORDO_MIN` | 4 | Devolverse a recoger otro pedido con comida encima si eso le retrasa más de 4 min al cliente que ya va en la maleta. Recién salido del restaurante se devuelve (1 min); a 200 m de entregar, entrega primero (casos 27 y 28). Desde `2026.12.6` cuenta también lo que el plan recoge **antes** del pedido nuevo y entrega **después**: va en la maleta durante la vuelta aunque al evaluar no esté recogido (caso 33, un caso real del 13/12: subir al norte con la comida del primero encima le costaba 9 min). El límite general de `R_MAX_MIN` (10) sigue para los pedidos que la vuelta no lleva encima |
+| `CANJE_A_BORDO` | 2 | Desde `2026.12.8`, el límite de 4 min se puede pasar (hasta `R_MAX_MIN`) cuando el canje es claro frente a la mejor ruta que sí lo respeta: la ruta termina antes y el cliente nuevo recibe al menos 2 min antes por cada minuto de más que espera el de la maleta. Un caso real del 20/12: la ruta entregaba primero un pedido a 3 km y volvía por otro para un cliente a 0,6 km de su restaurante; entregarlo de paso le costaba 7 min al primero y le ahorraba 14 al segundo (caso 34). Si ninguna ruta respeta los 4 min, la moto sigue fuera (casos 27 y 33). Con demanda muy alta no hay canje: el pedido espera en el restaurante, no en una maleta. Repetidas las 201 decisiones reproducibles de la semana del 13 al 20/12, cambiaron 4: dos entregan antes al cliente nuevo (≈5 min más al de la maleta) y dos cambian de moto con la comida esperando menos |
 | `DESVIO_MAX_MIN` | 7 | Una moto ocupada que se desviaría más de 7 min queda fuera si hay otra libre o con menos desvío (`motivo: desvio`). Si todas se desvían más, se queda la mejor (caso 29) |
 | `ESPERA_COMIDA_MAX_MIN` | 5 | Una moto que haría esperar la comida más de 5 min por encima de la que llega primero queda fuera (`motivo: comida_espera`). En demanda baja la equidad pesa 60 % y una moto con menos entregas ganaba aunque la comida la esperara 10 min con otra libre al lado (caso 30) |
 
@@ -194,6 +195,36 @@ Repetidas con esta versión las 42 decisiones de staging que se podían reproduc
 **Entrega sin punto en el mapa** (la central aprobó la dirección escrita): el bot la manda como un pedido más, pero con `multipedido: false` y el `cliente` en el restaurante (`buildEvaluarRequest` en `apps/bot/src/dispatch/engine-request.ts`). Solo cuenta llegar a recoger, y solo la toma una moto libre. Una moto que lleva una de estas no se manda en las siguientes evaluaciones hasta entregarla: sin destino no se le puede calcular la ruta.
 
 Si pesó un pendiente, la `explicacion` lo dice al final: «…; recoge donde tiene un pendiente y paga en la misma vuelta (+8)» o «…; el regreso del datáfono se aplaza por demanda alta». Si la ganadora es admin, también: «Servicio asignado a 17 por prioridad admin (…); es admin (+3.5)» cuando eso la definió, o solo «…; es admin (+3.5)» si ganó por otro factor. Se ve en el mapa del simulador y queda en `engine_evaluations.response`.
+
+### Ruta completa, maleta y sentidos únicos (2026.12.9, en staging)
+
+Del 20/12, a probar en staging antes de producción; la revisión de fondo del enrutamiento está en `docs/PLAN.md` («Rutas del algoritmo»).
+
+- **El canje no se acumula** (`CANJE_MALETA_MAX_MIN` = 20): el canje de la maleta solo vale si nada de lo que va en ella pasa de 20 min desde que se recogió (o desde que la ruta lo recoge) hasta que se entrega (`max_en_maleta`). N-73 quedó 41 min en la maleta con dos canjes seguidos.
+- **Reordenar la ruta entera** (`REORDENAR_MAX_OPCIONES` = 2520): además de meter el pedido nuevo en un hueco, prueba todos los órdenes en que cada pedido se recoge antes de entregarse (`ordenes_posibles`), con las mismas reglas de siempre (retrasos, lo prometido, la maleta). No aplica si el domiciliario ordenó su ruta a mano en la app (`orden_fijo` en la moto, `courier_routes.edited_at`), ni con regresos o esperas en la ruta. Repetidas las 135 decisiones del 20/12 por calle: los km de la misma moto quedan casi iguales (730 → 732) y en varias el pedido nuevo queda de último (se elegía la ruta que termina antes); con qué se compara se decidió en 2026.12.10 (ver «Qué ruta se elige»).
+- **Sentidos únicos** (`tramo_km` en `calles.py`): si por calle la ida es más de 1,5 veces la vuelta y 0,8 km más larga, se toma la vuelta. Salsa y Ají → Bochalema daba 3,1 km de ida y 0,5 de vuelta (N-60).
+
+### Qué ruta se elige (2026.12.10)
+
+Entre las rutas posibles de una moto (meter el pedido nuevo en un hueco, o reordenar todo), antes ganaba la que **termina antes**. Eso no mira cuánto espera cada cliente: una ruta que ganaba 0,2 min al final podía atrasar 3 min a un cliente con la comida ya encima. El 20/12 (N-60), la moto 11 llevaba el pedido de Salsa y Ají a Bochalema (N-59) y el engine le sumó uno de Salchipaisa con la ruta `Recoge N-59 → Recoge N-60 → Entrega N-59 → Entrega N-60` (N-59 llegaba a las 17,0 min en vez de a las 14,1) porque terminaba a las 28,9 y la otra a las 29,1.
+
+Ahora gana la de menor **costo** (`costo_ruta`): la suma de las horas en que se entrega cada pedido, más `PESO_FIN_RUTA` (3) veces la hora en que la moto queda libre. A igual costo, la que termina antes. Solo cambia la elección entre rutas que ya pasan todas las reglas de siempre (retrasos, lo prometido, la maleta): los filtros y los topes no se tocan. Las rutas que pasan el tope de la maleta (el canje) se siguen comparando por la hora final, porque el canje las mide contra esa misma hora. Una moto libre solo tiene una ruta posible, así que no cambia. Con un número muy grande en `PESO_FIN_RUTA` (por ejemplo en `config`) vuelve a elegir solo la que termina antes. Con 1 el caso 24 se decidía por 0,1 min; con 3 sigue igual.
+
+Medido antes de subirlo, con la `2026.12.9` como punto de partida:
+
+- **Decisiones reales** (las del 10 al 20/12 que se pueden repetir por calle: 367 de 1.462, porque el bot no guarda la posición de varias motos): 8 se descartan por no tener tiempos por calle, 352 de las otras quedan iguales y 7 cambian de ruta con la misma moto; ninguna cambia de moto. En promedio la suma de las entregas baja 4,9 min y el pedido nuevo llega 2,1 min antes. Una sola empeora (O-78): la moto queda libre 4,8 min más tarde y la suma sube 4,9 min, pero lo que ya llevaba a bordo se atrasa 1,3 min en vez de 7,4. Pasa porque el canje compara contra la mejor ruta sin retraso a bordo y ya no lo acepta.
+- **Escenarios al azar** (8.000, con 2 a 6 motos, de demanda baja a muy alta): 99 % salen idénticos. De los 77 que cambian, en 52 lo que va a bordo espera 2,2 min menos en promedio (hasta 8,7), y en 9 espera más (hasta 3 min). El pedido nuevo llega más tarde en 56 (0,9 min en promedio, 1,3 en el 90 % de ellos), y en un caso 11,9 min más tarde; en 2 la moto queda libre más de 3 min después. En un escenario de demanda muy alta una moto que era elegible deja de serlo (la ruta elegida ya no le queda «de camino») y el pedido espera en el restaurante, como manda esa regla.
+- **Pruebas:** `tests/test_ruta_por_costo.py` reproduce N-60 con los tiempos de calle de ese día (a mano, con los de 2026.12.8 antes de los sentidos únicos); los 34 casos siguen como se esperaba. El criterio se puede apagar sin redesplegar con `PESO_FIN_RUTA` muy grande en `config`.
+
+### Reglas del cliente (2026.12.11)
+
+Lo que pidió el cliente el 21/12, como lo haría la central. No es lo óptimo en minutos; se afina con lo prometido contra lo real.
+
+- **Pedido cercano directo** (`CERCANO_KM` = 1,5, `CERCANO_EXTRA_MIN` = 2): si el cliente está a 1,5 km o menos (línea recta) del restaurante, el pedido se entrega apenas se recoge: no va en la maleta más de 2 min por encima del viaje directo. Solo cuenta lo que se recoge en esa ruta: lo que ya va en la maleta tiene su límite de 4 min (`R_MAX_A_BORDO_MIN`), y así la moto que acaba de salir todavía se devuelve por otro pedido del mismo restaurante (caso 28). Entre las rutas de una moto se prefieren las que lo cumplen (`cumple_cercanos`) y, para eso, una puede llegar a otra recogida hasta 2 min después de lo prometido a ese restaurante (`CERCANO_PROMESA_MAX_MIN`; sin ese tope, en 359 decisiones repetidas se pasaba 31 veces, 5,1 min en la mediana y hasta 10,2), sin pasar el retraso máximo de 10 min a lo que ya lleva y sin atrasar más de 5 min la recogida del pedido nuevo (`CERCANO_RECOGIDA_MAX_MIN`: sin ese tope, una moto que estaba en el restaurante se iba a terminar lo otro y volvía 15 a 35 min después, como en L-82 y A-65). Si ninguna ruta lo cumple, se escoge como antes: nadie se queda sin moto por esto. Casos: el granizado de N-11 (20/12), que hizo el viaje largo, y los pedidos cercanos que pasaron más de 15 min en la maleta porque la moto entregó otro en medio.
+- **La moto que ya está en el restaurante se lleva el pedido** (`EN_RESTAURANTE_KM` = 0,15, `EN_RESTAURANTE_LISTO_MIN` = 5): si una elegible está a 150 m o menos, lo recoge en su próxima parada y la comida está lista o lo estará en 5 min, compiten solo las que están ahí (las demás salen con `motivo: en_restaurante`). La equidad no se lo da a otra que viene en camino. Caso L-80/L-82 (19/12): la equidad decidió un empate de 0,7 min, la moto elegida no llegó y el pedido esperó 20 min.
+- **Cuando no hay una moto buena**, el pedido va a una moto cargada, como antes.
+
+Con nulo en las constantes, cada regla se apaga. Pruebas: `tests/test_reglas_cliente.py`.
 
 ### Margen de despacho y tiempo por parada
 
@@ -215,7 +246,7 @@ Los cortes, los márgenes y, si hace falta, el tiempo por parada se ajustarán c
 
 ### Cupo por moto
 
-Issue #162, desde la versión `2026.12.3`. Una moto lleva **hasta 3 pedidos** (`MAX_PEDIDOS`), igual con demanda alta que con baja. El 13/12, en operación real, se volvió a 3 por decisión de la central (con 5 una moto llegó a cargar de más). Antes de #162 eran 3 en pico y 2 en valle: con mucha demanda, una moto que tenía todo de camino quedaba fuera por el número y el pedido terminaba en una moto lejana o sin moto.
+Issue #162, desde la versión `2026.12.3`. Una moto lleva **hasta 3 pedidos** (`MAX_PEDIDOS`), igual con demanda alta que con baja. El 13/12, en operación real, se volvió a 3 por decisión de la central (con 5 una moto llegó a cargar de más). Antes de #162 eran 3 en pico y 2 en valle: con mucha demanda, una moto que tenía todo de camino quedaba fuera por el número y el pedido terminaba en una moto lejana o sin moto. Desde `2026.12.7` el cupo es el mismo en los cuatro niveles; lo que cambia es cuándo una ocupada puede llevarse otro (ver «Asignación por nivel»).
 
 El 5 es un tope, no una meta. Lo que manda son los tiempos: una moto recibe otro pedido solo si pasa todas las reglas de siempre (no retrasa de más lo que lleva, no da una vuelta grande con otra moto cerca, no hace esperar la comida por encima de la que llega primero; ver «Rutas sin vueltas raras»). Que una lleve 3 y otra 0 está bien si así todo llega antes; la equidad solo decide cuando los tiempos son parecidos. Los regresos al restaurante no ocupan cupo.
 
@@ -356,72 +387,90 @@ on conflict (key) do update set value = settings.value || excluded.value;
 
 ## Demanda
 
-El algoritmo trabaja en dos modos. **Pico** prioriza la rapidez y **valle** reparte el trabajo parejo; en los dos una moto lleva hasta 5 pedidos si los tiempos lo permiten (ver «Cupo por moto»). El modo ya no depende de la hora: lo decide la demanda, que el sistema mide en vivo con lo que está pasando. **Demanda alta = pico, demanda baja = valle.** Los pesos, la capacidad y el resto de las constantes de cada modo no cambian. No hay botón para forzarla, y es una sola para toda la operación (no por zona).
+La demanda tiene **cuatro niveles**: baja, normal, alta y muy alta. Se mide en vivo con **la foto de este momento**, como la mide la central a mano: cuántas motos están sentadas, cuántos pedidos lleva cada una y cuántos hay en el aire. No usa la hora ni lo que entró hace un rato. Decide los pesos del algoritmo y las reglas de asignación de cada nivel (ver «Asignación por nivel»). No hay botón para forzarla, y es una sola para toda la operación (no por zona).
 
-Código: el cálculo, puro y con pruebas, en `packages/shared/src/domain/demand.ts`; la medición en la base y lo que se guarda, en `packages/shared/src/db/demand.ts`. La corre el tick (`/api/internal/tick`) cada 5 s, antes del engine, que evalúa en ese mismo tick con el modo que sale de ella.
+Hasta la versión `2026.12.6` había dos niveles y subía con el ritmo de pedidos de los últimos 15 min. Con eso marcaba alta con motos sentadas (3 libres y 1 pedido en el aire) y tardaba 10 min en bajar. En la simulación de un día de 350 pedidos con 30 motos pasaba en alta 243 de 420 min, y 1 de cada 4 pedidos se iba a una moto ocupada teniendo una libre.
+
+Código: el cálculo, puro y con pruebas, en `packages/shared/src/domain/demand.ts`; la medición en la base y lo que se guarda, en `packages/shared/src/db/demand.ts`. La corre el tick (`/api/internal/tick`) cada 5 s, antes del engine, que evalúa en ese mismo tick con el nivel que sale de ella.
 
 ### Qué se mide
 
 | Número | Qué cuenta |
 |---|---|
-| **Esperando** | Pedidos pendientes (sin moto) cuya comida está lista o lo estará dentro del horizonte (10 min). Uno sin hora de listo cuenta como listo. Los que tienen la comida para más tarde se muestran aparte y no cuentan: todavía no le piden moto a nadie, y en `auto` el engine los retiene a propósito |
-| **Entraron** | Pedidos creados en la ventana (15 min), sin los cancelados: el ritmo, que avisa antes de que se acumulen |
-| **Motos que cuentan** | Conectadas (disponibles u ocupadas, activas) con el GPS en vivo, las mismas que puede elegir el algoritmo. Si ninguna tiene GPS (operación sin GPS todavía), todas las conectadas, para no marcar alta solo porque falta el GPS |
-| **Libres** | De las que cuentan, las que no llevan ningún pedido. Una ocupada con espacio no cuenta como libre: su espacio depende del modo (3 en pico, 2 en valle), y contarla haría que el modo se midiera a sí mismo |
+| **En el aire** (`waiting`) | Pedidos pendientes (sin moto) cuya comida está lista o lo estará dentro del horizonte (10 min). Uno sin hora de listo cuenta como listo. Los que tienen la comida para más tarde se muestran aparte y no cuentan |
+| **Motos que cuentan** | Conectadas (disponibles u ocupadas, activas) con el GPS en vivo, las mismas que puede elegir el algoritmo. Si ninguna tiene GPS, todas las conectadas |
+| **Libres** | De las que cuentan, las que no llevan ningún pedido |
+| **Pedidos por moto** | Los pedidos abiertos que llevan las que cuentan, divididos por ellas (`carried / counted`) |
+| **Entraron** | Pedidos creados en los últimos 15 min. Solo se muestra: ya no decide el nivel |
 
-### La fórmula
+### Los niveles
 
-En cada medición:
+En cada medición, de arriba hacia abajo:
 
-- **Pide subir** si los pedidos esperando llegan a `max(3, 2 × motos libres)`, **o** si los que entraron en 15 min llegan a `max(4, 1 × motos que cuentan)` y quedan pocas libres (la mitad o menos de las que cuentan).
-- **Pide bajar** si los esperando están por debajo de la mitad de su umbral y, además, el ritmo también lo está o hay más de la mitad de las motos libres. Con muchas libres, los pedidos que entran se atienden enseguida aunque la ventana todavía los cuente (sin esta regla, en la prueba con docker compose seguía en alta con nada esperando y 6 de 8 motos libres).
-- **Entre medio** no pide nada: el hueco entre subir y bajar es lo que evita que cambie a cada rato.
+| Nivel | Cómo lo dice la central | Regla |
+|---|---|---|
+| **Muy alta** | Todas con tres y por lo menos 15 en el aire (con unas 15 motos) | 2,5 pedidos por moto o más **y** en el aire ≥ max(8, 1 × motos) |
+| **Baja** | Hay motos sentadas | Al menos 1 libre, en el aire ≤ libres y menos de 2 pedidos por moto |
+| **Alta** | Todas ocupadas y siguen saliendo | Más en el aire que motos, **o** 2 pedidos por moto o más |
+| **Normal** | Todas ocupadas, con en el aire igual o menos que motos | Lo demás |
 
-El nivel cambia solo si la medición lo pide **sin cortarse**: **3 minutos** para subir y **10 minutos** para bajar. Un momento en el que deja de pedirlo vuelve a empezar la cuenta, y si el tick deja de medir más de un minuto, lo acumulado no cuenta. Bajar tarda más que subir a propósito: una racha de pedidos se atiende enseguida, y un minuto tranquilo en plena hora de comida no es el fin del turno.
+Sin motos con GPS: baja sin nada en el aire, alta con algo, muy alta con 8 o más.
+
+**Sube** si la medición pide un nivel más alto **1 min seguido**, y sube directo al que pide (de baja a muy alta de una vez). **Baja** si pide uno más bajo **3 min seguidos**, y baja de a un nivel (de muy alta a baja pasa por alta y normal). Un momento que no lo pide, o que pide hacia el otro lado, vuelve a empezar la cuenta; si el tick deja de medir más de un minuto, lo acumulado no cuenta. Antes de la primera medición es baja.
 
 Ejemplos con los valores iniciales:
 
-| Situación | Resultado |
+| Situación | Nivel |
 |---|---|
-| 1 pedido esperando, 1 moto libre | No sube: no llega al mínimo de 3 |
-| 5 esperando, 1 libre | Pide subir (5 ≥ 3); a los 3 min seguidos, alta |
-| 4 esperando, 3 libres | Entre medio (4 < 6 para subir, 4 ≥ 3 para bajar): se queda como esté |
-| 4 motos, 2 libres, 5 pedidos entraron en 15 min, ninguno esperando | Pide subir por el ritmo (5 ≥ 4, con la mitad libres) |
-| 8 motos, 6 libres, 8 entraron en 15 min, ninguno esperando | Pide bajar: con tantas libres el ritmo no pesa |
-| En alta: 1 esperando, 2 libres, 1 entró | Pide bajar; a los 10 min seguidos, baja |
-
-**El horario no se usa**, tampoco con pocos datos. Con una sola moto los mínimos (3 esperando, 4 entrando) ya impiden que un pedido suelto la suba, y sin motos conectadas tres pedidos esperando sí es alta, a cualquier hora. Antes de la primera medición es baja.
+| 8 motos, 3 libres, 1 en el aire, 12 entraron en 15 min | Baja |
+| 10 motos, las 10 ocupadas con 1 o 2, 10 en el aire | Normal |
+| 10 motos, todas ocupadas, 11 en el aire | Alta |
+| 10 motos, 1 libre y las demás con 2 o 3 | Alta |
+| 15 motos con 3 cada una, 25 en el aire | Muy alta |
+| 15 motos con 3 cada una, 14 en el aire | Alta (con 15 motos, muy alta pide 15) |
 
 ### Umbrales
 
-Se cambian en el portal, en **Demanda** (`/demanda`), sin desplegar. Se guardan en `settings.demand_config` y el siguiente tick ya los usa:
+Se guardan en `settings.demand_config` (`PUT /api/demanda` del portal) y el siguiente tick ya los usa. Los umbrales de antes de los cuatro niveles se ignoran.
 
 | Campo | Inicial | Qué es |
 |---|---|---|
-| `waitingPerFree` | 2 | Pedidos esperando por cada moto libre para subir |
-| `minWaiting` | 3 | Mínimo de pedidos esperando para subir |
-| `arrivalsPerCourier` | 1 | Pedidos que entran en la ventana por cada moto que cuenta |
-| `minArrivals` | 4 | Mínimo de pedidos entrando para subir |
-| `windowMin` | 15 | La ventana de los que entran, en minutos |
-| `horizonMin` | 10 | Un pendiente cuenta como esperando si su comida está lista dentro de estos minutos |
-| `riseMin` | 3 | Minutos seguidos pidiendo subir para subir |
-| `fallMin` | 10 | Minutos seguidos pidiendo bajar para bajar |
+| `highLoad` | 2 | Pedidos por moto para alta |
+| `veryHighLoad` | 2,5 | Pedidos por moto para muy alta |
+| `veryHighWaitingPerCourier` | 1 | En el aire por moto para muy alta |
+| `veryHighMinWaiting` | 8 | Mínimo en el aire para muy alta |
+| `windowMin` | 15 | La ventana de los que entran (solo se muestra) |
+| `horizonMin` | 10 | Un pendiente cuenta en el aire si su comida está lista dentro de estos minutos |
+| `riseMin` | 1 | Minutos seguidos para subir |
+| `fallMin` | 3 | Minutos seguidos para bajar (un nivel) |
 
-La fracción para bajar (la mitad del umbral de subida, `FALL_FRACTION`) y la de «pocas motos libres» (la mitad o menos, `FEW_FREE_FRACTION`) son fijas.
+### Asignación por nivel
+
+El engine recibe `nivel` en la petición y aplica `REGLAS_NIVEL` (`apps/engine/algoritmo.py`). Sin `nivel` funciona como antes. Los pesos: baja = valle (30/10/60), normal = 50/15/35, alta y muy alta = pico (70/20/10).
+
+| | Baja | Normal | Alta | Muy alta |
+|---|---|---|---|---|
+| Pedidos por moto | 3 | 3 | 3 | 3 |
+| De camino: desvío / retraso a lo que lleva | 2 / 3 min | 2 / 5 min | 4 / 8 min | 4 / 10 min |
+
+- **Libre primero (todos los niveles):** si hay una moto libre que llega a tiempo (la comida no la espera más de `LIBRE_TARDE_MAX_MIN` = 5 min), una ocupada solo entra si el pedido le queda **de camino**. Si no, queda fuera con `motivo: hay_libre`. Si ninguna libre llega a tiempo, la ocupada entra con las reglas de siempre.
+- **Muy alta:** una ocupada a la que el pedido no le queda de camino solo entra si termina lo que lleva en 5 min (`por_terminar`). Si no, el pedido **espera en el restaurante**, como hacía la central: no se encola en una maleta, y a la moto que se desocupa le caen los que le quedan cerca (de camino), en lote (hasta 3, el cupo). Sale `motivo: muy_alta` y `llegada_sin_cupo_min` dice en cuánto llegaría la primera que se desocupa, para el tiempo que se le dice al restaurante.
+- **Maleta (`MALETA_MAX_MIN`, apagado):** con un número, un pedido nuevo no puede hacer que uno ya recogido se entregue después de recogido + ese número de minutos (si ya iba pasado, al menos no lo empeora). El bot manda `recogido_ts` en la entrega. Está en `null` (sin tope): en la simulación de 350 pedidos con 16 motos, 35 min dejaba más pedidos tarde contra lo prometido (22 % contra 15 %) sin acortar la maleta, y con 30 motos no cambiaba nada.
+- **Regresos y reclamos** conocen dos casos: baja y normal van como baja, alta y muy alta como alta (`returnsDemand`).
 
 ### Dónde se ve y qué queda
 
-- **Portal, tablero de viajes:** arriba, una barra con el nivel y el porqué, por ejemplo «Demanda alta · 5 pedidos esperando, 1 moto libre · 7 entraron en 15 min con 3 motos», desde hace cuánto y, si viene cambiando, «Sube a alta en 2 min si sigue así». Si el tick no ha medido en el último minuto, lo dice («sin medir: revisa el worker»). En el celular cabe en una línea junto al botón del mapa: se ve el nivel y, si los hay, los pedidos no recibidos (rojo, con la cuenta) y un punto rojo si no está midiendo; el porqué y el detalle se abren al tocarla. Lleva a `/demanda`.
+- **Portal, tablero de viajes:** arriba, una barra con el nivel y el porqué, por ejemplo «Demanda baja · 3 motos libres de 8 · 1 pedido en el aire · 0,8 pedidos por moto», desde hace cuánto y, si viene cambiando, «Sube a alta en 1 min si sigue así» o «Baja a normal en 2 min si sigue así». Si el tick no ha medido en el último minuto, lo dice («sin medir: revisa el worker»). En el celular cabe en una línea junto al botón del mapa: se ve el nivel y, si los hay, los pedidos no recibidos (rojo, con la cuenta) y un punto rojo si no está midiendo; el porqué y el detalle se abren al tocarla. Lleva a `/demanda`.
 - **Portal, `/demanda`:** el nivel y el modo del algoritmo, los cuatro números, qué pide la medición de ahora, los umbrales (con lo que significan con las motos de ahora) y el registro de cambios: hora, si subió o bajó, con qué números y cuánto duró el nivel anterior.
 - **Base:** `demand_state` (una fila: el nivel, desde cuándo, la cuenta en curso y la última medición) y `demand_changes` (cada cambio, con sus números y los umbrales de ese momento, para calibrar con datos reales). Cada evaluación del engine guarda `mode` y `demand` en `engine_evaluations`.
-- **Para el resto del sistema:** `getDemandLevel()` (alta o baja) y `getDemand()` (con su porqué), en `@dispatch/shared/db`. Los usarán los regresos al restaurante y el reclamo de un restaurante.
+- **Para el resto del sistema:** `getDemandLevel()` (el nivel) y `getDemand()` (con su porqué), en `@dispatch/shared/db`; `isBusyDemand` y `returnsDemand` para lo que solo distingue dos casos.
 
 Calibrar con lo que pasó:
 
 ```sql
 select at at time zone 'America/Bogota' as hora, previous || ' → ' || level as cambio,
-       metrics->>'waiting' as esperando, metrics->>'free' as libres,
-       metrics->>'arrivals' as entraron, metrics->>'counted' as motos
+       metrics->>'waiting' as en_el_aire, metrics->>'free' as libres,
+       metrics->>'carried' as llevan, metrics->>'counted' as motos
 from demand_changes order by at desc limit 50;
 
 -- Con qué modo salieron las evaluaciones de hoy

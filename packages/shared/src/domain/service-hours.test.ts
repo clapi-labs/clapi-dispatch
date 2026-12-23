@@ -129,7 +129,7 @@ describe("closedMessage", () => {
   it("de noche espera mañana; antes de abrir, hoy", () => {
     assert.equal(
       closedMessage(cali(23, 40), "10:00"),
-      "A esta hora ya no recibimos servicios 🙏 Te esperamos mañana desde las 10:00.",
+      "A esta hora ya no recibimos servicios. Te esperamos mañana desde las 10:00.",
     );
     assert.match(closedMessage(cali(1, 40), "10:00"), /mañana desde las 10:00\.$/);
     assert.match(closedMessage(cali(9, 30), "10:00"), /hoy desde las 10:00\.$/);
@@ -140,7 +140,7 @@ describe("closingReminderMessage", () => {
   it("dice la hora una sola vez y sin punto doble", () => {
     assert.equal(
       closingReminderMessage("23:30"),
-      "⏰ Recibimos servicios hasta las 23:30. Confirma tu pedido antes de esa hora o ya no lo podremos recibir 🙏",
+      "⏰ Recibimos servicios hasta las 23:30. Confirma tu pedido antes de esa hora o ya no lo podremos recibir",
     );
     assert.doesNotMatch(closingReminderMessage("12:00"), /\.\./);
   });
@@ -172,7 +172,7 @@ describe("horario por zona", () => {
   it("el texto al restaurante dice a qué horas llegamos", () => {
     assert.equal(
       zoneClosedText([{ name: "Pance", opensAt: "11:00", closesAt: "21:00" }]),
-      "Qué pena, a esta hora no puedo tomar ese domicilio 🙏 A Pance llegamos de 11:00 a 21:00.",
+      "Qué pena, a esta hora no puedo tomar ese domicilio. A Pance llegamos de 11:00 a 21:00.",
     );
     assert.equal(zoneClosedText([]), null);
   });

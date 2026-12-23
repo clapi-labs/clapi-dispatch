@@ -1,7 +1,8 @@
-import { and, asc, eq, gte, inArray, isNotNull, max, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
 
 import {
   assignTripTo,
+  couriersWhoDeclined,
   db,
   deliveryTripCondition,
   dispatchableCourier,
@@ -39,12 +40,12 @@ import { env } from "@/env";
 const ENGINE_TIMEOUT_MS = 3_000;
 
 /** La configuración del engine, el interruptor de km por calle y la demanda
- *  medida en vivo (alta = pico, baja = valle; docs/ALGORITMO.md, «Demanda»),
+ *  medida en vivo (baja, normal, alta, muy alta; docs/ALGORITMO.md, «Demanda»),
  *  con los números que la decidieron. */
 type EngineRunConfig = EngineConfig & {
   porCalle: boolean;
   demanda: DemandLevel;
-  modo: "pico" | "valle";
+  modo: "pico" | "normal" | "valle";
   demand: { level: DemandLevel; metrics: DemandMetrics | null };
 };
 
@@ -100,6 +101,7 @@ const EXCLUSION: Record<string, string> = {
   reserva: "son las únicas que llegan a tiempo a otro pedido prometido",
   desvio: "con mucho desvío",
   comida_espera: "harían esperar la comida",
+  en_restaurante: "otra moto ya está en el restaurante",
 };
 
 /** "sin GPS: 4, lejos: 1": por qué ninguna moto fue elegible. Lo lee la central. */
@@ -127,7 +129,8 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     db
       .select()
       .from(schema.couriers)
-      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]))),
+      // Quien pidió desconectarse (`shift_ending_at`) termina lo que lleva y no recibe más.
+      .where(and(eq(schema.couriers.active, true), dispatchableCourier(), inArray(schema.couriers.status, ["available", "busy"]), isNull(schema.couriers.shiftEndingAt))),
     db
       .selectDistinct({ courierId: schema.assignments.courierId })
       .from(schema.assignments)
@@ -176,6 +179,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
   const tripsToday = new Map(todays.map((r) => [r.courierId, r.trips]));
   const lastDelivered = new Map(delivered.map((d) => [d.courierId, d.last]));
   const route = new Map(routes.map((r) => [r.courierId, r.stops]));
+  const edited = new Set(routes.filter((r) => r.editedAt).map((r) => r.courierId));
 
   return couriers.map((c) => ({
     id: c.id,
@@ -189,6 +193,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     shiftStartedAt: c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today,
     lastDeliveredAt: lastDelivered.get(c.id) ?? null,
     route: route.get(c.id) ?? null,
+    routeEdited: edited.has(c.id),
     returns: returns.get(c.id) ?? [],
     activeTrips: active
       .filter((a) => a.courierId === c.id)
@@ -196,6 +201,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
         ...a.trip,
         phase: tripPhase({ ...a.assignment, status: a.trip.status }),
         customerWaitEndsAt: a.assignment.customerWaitAt ? customerWaitEndsAt({ customerWaitAt: a.assignment.customerWaitAt }, botConfig) : null,
+        pickedUpAt: a.assignment.pickedUpAt,
       })),
   }));
 }
@@ -218,7 +224,10 @@ async function evaluate(
   config: EngineRunConfig,
   pending: SnapshotTrip[],
 ): Promise<{ result: Evaluated; common: Partial<typeof schema.engineEvaluations.$inferInsert> }> {
-  const built = buildEvaluarRequest(trip, couriers, now, config, pending);
+  // Quien canceló este pedido desde la app no lo vuelve a recibir.
+  const declined = await couriersWhoDeclined(trip.id);
+  const candidates = declined.size ? couriers.filter((c) => !declined.has(c.id)) : couriers;
+  const built = buildEvaluarRequest(trip, candidates, now, config, pending);
   // Con qué modo se evaluó y la demanda de ese momento, como queda el resto.
   const asked = { mode: config.modo, demand: config.demand };
   if (!built.ok) {

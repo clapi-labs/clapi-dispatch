@@ -8,14 +8,14 @@
  * sugiere el de la tabla, que ella puede cambiar).
  */
 
-import { isFullPhone, type PaymentMethod } from "./extraction";
+import { isForeignPhone, isFullPhone, type PaymentMethod } from "./extraction";
 
 export type ManualServiceInput = {
   /** La dirección sin torre ni apartamento. */
   address: string;
   /** Torre y apto, casa, local: lo que va después de la dirección. */
   detail: string | null;
-  /** Del cliente: solo los 10 dígitos. */
+  /** Del cliente: los 10 dígitos, o completo con indicativo si es de otro país. */
   phone: string;
   name: string | null;
   /** En cuántos minutos está lista la comida; 0, ya lo está. Obligatorio: el domiciliario sale según eso. */
@@ -33,10 +33,10 @@ export type ManualServiceInput = {
 
 const PAYMENTS: readonly PaymentMethod[] = ["efectivo", "transferencia", "datafono"];
 
-/** Solo los 10 dígitos de un teléfono de Colombia, o nada si no lo es. */
+/** Los 10 dígitos de un teléfono de Colombia, o el número completo con indicativo si es de otro país; nada si no es ninguno. */
 export function customerPhoneDigits(text: string): string | null {
   const digits = text.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
-  return isFullPhone(digits) ? digits : null;
+  return isFullPhone(digits) || isForeignPhone(digits) ? digits : null;
 }
 
 const text = (value: unknown, max: number): string | null => {
@@ -66,7 +66,7 @@ export function parseManualService(body: unknown): { ok: true; value: ManualServ
   if (!address) return { ok: false, error: "Falta la dirección de entrega" };
 
   const phone = typeof b.phone === "string" ? customerPhoneDigits(b.phone) : null;
-  if (!phone) return { ok: false, error: "El teléfono del cliente tiene que ser de 10 dígitos" };
+  if (!phone) return { ok: false, error: "El teléfono del cliente tiene que ser de 10 dígitos (o completo, con indicativo, si es de otro país)" };
 
   const price = whole(b.price);
   if (price === null || price <= 0) return { ok: false, error: "Falta el valor del domicilio" };
@@ -101,12 +101,32 @@ export function parseManualService(body: unknown): { ok: true; value: ManualServ
 // ---------------------------------------------------------------------------
 
 /** Lo que se pudo leer de un mensaje; solo vienen los campos que se encontraron. */
-export type ParsedOrderText = Partial<{ address: string; detail: string; phone: string; name: string; payment: PaymentMethod }>;
+export type ParsedOrderText = Partial<{ address: string; detail: string; phone: string; name: string; payment: PaymentMethod; readyInMinutes: number }>;
 
 /** `Etiqueta: valor`, con o sin asteriscos de WhatsApp (`*Cliente:* Ana`). */
 const LABELED = /^[\s*_>•-]*([\p{L} ]{2,24}?)\s*[*_]*\s*[:=]\s*[*_]*\s*(.+?)\s*$/u;
 
-const STREET_WORD = /\b(?:carrera|cra|kr|cr|calle|cll|cl|avenida|av|diagonal|diag|dg|transversal|trans|tv|circular|autopista)\b\.?\s*#?\s*\d/iu;
+// Sin \b al final: «CR12 # 34-56» y «Cl5» también son vías.
+const STREET_WORD = /\b(?:carrera|cra|kra|kr|cr|calle|cll|cl|avenida|av|diagonal|diag|dg|transversal|trans|tv|circular|autopista)\.?\s*#?\s*\d/iu;
+
+/** «Ya está», «listo ya», «ya sale»: la comida ya está lista. */
+const READY_NOW = /^\s*(?:ya\s+est[aá](?:\s+list[oa]s?)?|list[oa]s?\s+ya|ya\s+(?:sale|sali[oó]|list[oa]s?)|ya)\s*[.!👍🙏]*\s*$/iu;
+/** «en 10», «En 15 minutos está listo», «20 min», «listo en 5». */
+const READY_IN = /(?:^|[\s,(])(?:en|dentro\s+de)\s+(\d{1,3})\s*(?:min(?:utos?)?|m)?(?![\d#-])|(?:^|[\s,(])(\d{1,3})\s*min(?:utos?)?\b/iu;
+
+/** Los minutos que dice el mensaje para que esté lista, o nada. Solo de 0 a 120. */
+function readyIn(lines: string[]): number | undefined {
+  let found: number | undefined;
+  for (const line of lines) {
+    if (READY_NOW.test(line)) found = 0;
+    else if (!STREET_WORD.test(line) || /min/i.test(line)) {
+      const m = READY_IN.exec(line);
+      const n = m ? Number(m[1] ?? m[2]) : NaN;
+      if (Number.isFinite(n) && n <= 120) found = n;
+    }
+  }
+  return found;
+}
 const MOBILE = /(?<!\d)(?:\+?57[\s.-]?)?(3\d{2})[\s.-]?(\d{3})[\s.-]?(\d{2})[\s.-]?(\d{2})(?!\d)/u;
 
 function paymentIn(value: string): PaymentMethod | null {
@@ -163,6 +183,9 @@ export function parseOrderText(message: string): ParsedOrderText {
       break;
     }
   }
+
+  const ready = readyIn(lines);
+  if (ready !== undefined) found.readyInMinutes = ready;
 
   const payment = found.payment ?? paymentIn(message);
   if (payment) found.payment = payment;

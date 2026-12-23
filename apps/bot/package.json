@@ -12,8 +12,11 @@
     "restaurant:create": "tsx --env-file-if-exists=../../.env.local scripts/restaurant-create.ts",
     "mensajes": "tsx --env-file-if-exists=../../.env.local scripts/messages-report.ts",
     "gps:sim": "tsx --env-file-if-exists=../../.env.local scripts/gps-sim.ts",
+    "app:carga": "tsx --env-file-if-exists=../../.env.local scripts/app-carga.ts",
     "eval:restaurantes": "tsx --env-file-if-exists=../../.env.local scripts/restaurant-match-eval.ts",
     "eval:encargos": "tsx --env-file-if-exists=../../.env.local scripts/errand-eval.ts",
+    "eval:citas": "tsx --env-file-if-exists=../../.env.local scripts/cited-order-eval.ts",
+    "eval:fotos": "tsx --env-file-if-exists=../../.env.local scripts/photo-eval.ts",
     "direcciones:medir": "tsx --env-file-if-exists=../../.env.local scripts/address-bench.ts",
     "direcciones:referencia": "tsx scripts/address-bench.ts --referencia"
   },

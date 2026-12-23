@@ -195,10 +195,16 @@ export type OrderDraft = {
   /** El tiempo que se le mostró con el resumen (#160). Al confirmar se calcula
    *  otra vez: si empeoró, se le dice antes de crear el pedido. */
   tiempoMostrado?: PickupPromise | null;
+  /** La hora (ISO) que se le dijo con ese tiempo («a más tardar a las 19:42»). Si confirma enseguida, esa
+   *  misma hora queda como la prometida: no se corre por los minutos que tardó en confirmar. */
+  horaMostrada?: string | null;
   /** El restaurante solo preguntó el precio («¿cuánto a Pance?»): se le
    *  respondió sin pedirle que confirme. Pasa a pedido cuando decide
    *  mandarlo («dale», los datos del cliente, el tiempo). */
   soloPrecio?: boolean;
+  /** El mensaje de un pedido para otro día que se cotizó: si después lo pide
+   *  («prográmalo»), pasa a la central con esto. */
+  otroDia?: string | null;
   /** Algo que decide la central y responde en el portal: el mapa no ubicó una
    *  dirección (¿es válida y cuánto vale?), o la entrega quedó cerca del borde
    *  de una zona de servicio (¿se hace?). Ver `AdvisorQuery`. */
@@ -212,6 +218,13 @@ export type OrderDraft = {
   /** Ya se le recordó que debe confirmarlo antes de la hora límite: sale una
    *  sola vez por pedido. */
   recordatorioCierre?: boolean;
+  /** Cuándo (ISO) no se recibió por falta de motos (#160). Mientras siga, el tick lo
+   *  vuelve a calcular y, apenas alcance una moto, se lo ofrece con el botón de
+   *  confirmar (`offerFreedCapacity` en el bot). */
+  rechazoDemanda?: string | null;
+  /** Cuándo (ISO) se le recordó que le falta confirmar el resumen. Sale una sola vez
+   *  por resumen (`remindUnconfirmed` en el bot). */
+  recordatorioConfirmar?: string | null;
   /** Última vez que este borrador recibió datos del restaurante o de la central. */
   actualizadoEn?: string | null;
   /** Con qué clave se mide lo que cuesta este pedido, desde su primer mensaje
@@ -232,6 +245,37 @@ export function isStaleDraft(draft: OrderDraft, now: Date): boolean {
     .filter(Number.isFinite);
   if (!stamps.length) return false;
   return now.getTime() - Math.max(...stamps) > DRAFT_TTL_MS;
+}
+
+/** Cuánto después de mostrar el resumen, sin confirmar, se le recuerda al restaurante; pasado ese
+ *  rato, otro pedido que llegue reemplaza al que quedó sin confirmar. */
+export const SUMMARY_REMINDER_MS = 3 * 60_000;
+
+/**
+ * El resumen del pedido se mostró y nadie lo confirmó en `SUMMARY_REMINDER_MS`.
+ * Si ahora llega otro pedido completo, no se junta con el anterior como
+ * «*1.* … *2.* …»: Corner, 18/12, dejó D-10 sin confirmar a las 21:43 y a las 22:23 la foto
+ * de D-11 se mezcló con él; los dos se perdieron. Antes de ese rato sí se juntan: así
+ * el restaurante manda varios seguidos y los confirma de una vez.
+ */
+export function isAbandonedSummary(draft: OrderDraft, now: Date): boolean {
+  if (draft.etapa !== "cotizado" || !draft.resumenMostrado || draft.consultaAsesor || draft.preguntaIdentidad) return false;
+  const stamp = draft.actualizadoEn ? Date.parse(draft.actualizadoEn) : NaN;
+  return Number.isFinite(stamp) && now.getTime() - stamp > SUMMARY_REMINDER_MS;
+}
+
+const ADDRESS_WITH_NUMBER = /(?<![\p{L}\p{N}])(?:calle|cll?|carrera|cra|cr|kra?|kr|avenida|av|diagonal|dg|diag|transversal|tv|transv)\.?\s*[\p{L}\p{N}]*\s*#?\s*\d/iu;
+
+/**
+ * El texto trae una dirección de entrega que no es la de ninguna entrega del borrador: es otro
+ * pedido, no una corrección del que se estaba confirmando.
+ */
+export function looksLikeNewOrderText(text: string | null | undefined, draft: OrderDraft): boolean {
+  if (!text || !ADDRESS_WITH_NUMBER.test(text)) return false;
+  const digits = (t: string) => (t.match(/\d+/g) ?? []).join("-");
+  const said = digits(text);
+  const known = draft.entregas.map((d) => digits(d.direccionEntrega ?? "")).filter((d) => d.length >= 3);
+  return !known.some((k) => said.includes(k));
 }
 
 const GREETING_ONLY_RE = /^\s*(?:hola|buen(?:os|as)(?:\s+(?:d[ií]as|tardes|noches))?|saludos)\b[\s.!?,]*$/iu;
@@ -334,7 +378,7 @@ export function normalizeDraft(raw: unknown): OrderDraft {
 export function missingFields(delivery: DeliveryDraft, required: OrderFieldKey[]): Exclude<OrderFieldKey, "origenRestaurante">[] {
   const missing = required.filter((k): k is Exclude<OrderFieldKey, "origenRestaurante"> => k !== "origenRestaurante" && delivery[k] == null);
   // Un teléfono con dígitos de más o de menos no sirve: el domiciliario llamaría a otro (B-03, 2/12).
-  if (required.includes("telefonoCliente") && delivery.telefonoCliente != null && !isFullPhone(delivery.telefonoCliente)) missing.push("telefonoCliente");
+  if (required.includes("telefonoCliente") && delivery.telefonoCliente != null && !isUsablePhone(delivery.telefonoCliente)) missing.push("telefonoCliente");
   // En un conjunto o edificio la torre y el apartamento son obligatorios para
   // toda agencia: sin ellos el motorizado llega a la portería y no sabe a quién.
   // Además de lo que diga el modelo, se revisa la dirección: si nombra un
@@ -387,6 +431,27 @@ export function minutesUntilClock(hhmm: string | null | undefined, now: Date): n
 export function isFullPhone(phone: string): boolean {
   const digits = phone.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
   return digits.length === 10;
+}
+
+/** Indicativos de otros países con los que llegan clientes (turistas, extranjeros en hoteles). */
+const FOREIGN_CODES = ["1", "33", "34", "39", "44", "49", "51", "52", "54", "55", "56", "58", "351", "506", "507", "593"];
+
+/**
+ * Un teléfono de otro país con su indicativo («+49 1512 3456789» → 4915123456789):
+ * de 11 a 15 dígitos que empiezan por un indicativo conocido. Sin el «+» (el
+ * modelo solo devuelve dígitos) un celular colombiano al que le sobra un dígito
+ * no entra: los colombianos empiezan por 3 y ninguno de estos indicativos de
+ * dos cifras que empieza por 3 es de un celular colombiano.
+ */
+export function isForeignPhone(phone: string): boolean {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length < 11 || digits.length > 15 || digits.startsWith("57")) return false;
+  return FOREIGN_CODES.some((code) => digits.startsWith(code));
+}
+
+/** Un teléfono con el que se puede llamar al cliente: de Colombia completo o de otro país con su indicativo. */
+export function isUsablePhone(phone: string): boolean {
+  return isFullPhone(phone) || isForeignPhone(phone);
 }
 
 /** Palabras que dicen que en esa dirección vive más de una familia, así que
@@ -455,7 +520,77 @@ const DOOR_RE = new RegExp(String.raw`(?<![\p{L}\p{N}])(${DOOR_WORD})(?!\p{L})\.
 /** Los que cuentan como conjunto o edificio: con ellos, la dirección es de varias familias. */
 const MULTI_UNIT_DOOR = /^(torre|bloque|bl|interior|int|apartamento|apto|apt|ap)$/iu;
 
+/**
+ * Lo que el modelo leyó como dirección de entrega y no lo es: solo la puerta
+ * («Portería», «Recepción», «Casa») o una recogida en el local («Recoger en el
+ * punto», «para llevar»). Buscarlo en el mapa daba un lugar cualquiera
+ * (Panadería la Fortaleza, 17/12: «Es para portería» → «Portería»; Delicias de
+ * Isa: la foto «Recoger en el Punto»). `door` es la puerta, si era eso.
+ */
+export function notADeliveryAddress(address: string | null | undefined): { not: boolean; door: string | null } {
+  const t = (address ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return { not: false, door: null };
+  const door = /^(?:es\s+)?(?:para\s+)?(?:la\s+)?(porteria|recepcion|casa|local|entrada)$/.exec(t);
+  if (door) return { not: true, door: door[1] === "porteria" ? "Portería" : door[1] === "recepcion" ? "Recepción" : door[1] === "casa" ? "Casa" : door[1] === "local" ? "Local" : "Entrada" };
+  if (/^(?:es\s+)?(?:para\s+)?(?:recoger|recogen|recoge|retiran|retira|retiro)\s+en\s+(?:el\s+|la\s+)?(?:punto|tienda|local|restaurante|sitio)(?:\s+\w+)?$|^para\s+llevar$/.test(t)) return { not: true, door: null };
+  return { not: false, door: null };
+}
+
+/** Palabras que el modelo toma por un nombre y no lo son: «Esta en 10 minutos» → «Esta»
+ *  (Bambú Burguer, 18/12), «Ayuda» (Corner). Si el nombre es solo de estas, no hay nombre. */
+const NOT_A_NAME = new Set([
+  "esta", "listo", "lista", "ya", "ayuda", "ayudame", "ayudenme", "hola", "ok", "okey", "gracias", "buenas", "porfa", "favor", "urgente",
+  "efectivo", "transferencia", "nequi", "daviplata", "datafono", "pago", "pagado", "pagada", "cliente", "pedido", "domicilio", "domi",
+]);
+
+/** El nombre del cliente, o `null` si lo que se leyó es una palabra suelta que no es un nombre. */
+export function cleanCustomerName(name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  const words = trimmed
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .split(/[^a-z0-9ñ]+/)
+    .filter(Boolean);
+  return words.length && words.every((w) => NOT_A_NAME.has(w)) ? null : trimmed;
+}
+
 const squashText = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** Lo que va antes de un número que es de la calle y no un apartamento: «Cra 85 torre 2» es la carrera 85. */
+const ROAD_BEFORE_NUMBER = /(?:\b(?:calle|cll?|carrera|cra|cr|kra?|kr|avenida|av|diagonal|dg|diag|transversal|tv|trans|transv|autopista|via|vía|km)\.?|#|n[°º]\.?|no\.?|#\s*\d{1,3}[a-z]?\s*[-–])\s*$/iu;
+
+/**
+ * La puerta dicha en otro orden se escribe en el de siempre antes de separarla:
+ * «304 torre A», «torre c ,202» y «Apto B 504» quedan «Torre A Apto 304»,
+ * «Torre C Apto 202» y «Torre B Apto 504». Sin esto el apartamento se quedaba
+ * pegado a la dirección y la puerta quedaba solo como «Torre A» (17/12: cuatro
+ * pedidos perdieron el apartamento).
+ */
+function normalizeDoorOrder(text: string): string {
+  const tower = String.raw`(?:torre|bloque|bl|interior|int)`;
+  return (
+    text
+      // «304 torre A», «202, torre c», «106 torre 1»: el apto antes de la torre, también
+      // con su palabra («Apartamento 114 torre 4»: quedaba «Apartamento» suelto en la dirección, 19/12).
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}#\-])(?:(?:apartamento|apto|apt|ap)\.?\s*)?(\d{2,4})\s*[,.\-–]?\s*(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N}{1,2})(?![\p{L}\p{N}])`, "giu"), (whole, apto: string, word: string, id: string, offset: number) =>
+        ROAD_BEFORE_NUMBER.test(text.slice(0, offset)) ? whole : `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()} ${id.toUpperCase()} Apto ${apto}`,
+      )
+      // «torre c ,202», «Torre A 304»: la torre y el número suelto del apartamento.
+      .replace(new RegExp(String.raw`(?<![\p{L}\p{N}])(${tower})\s*\.?\s*#?\s*(\p{L}|\p{N})\s*[,.\-–]?\s*(\d{3,4})(?![\p{L}\p{N}\-#])`, "giu"), (_w, word: string, id: string, apto: string) =>
+        `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()} ${id.toUpperCase()} Apto ${apto}`,
+      )
+      // «Apto B 504»: la letra es la torre, como en «D 503».
+      .replace(/(?<![\p{L}\p{N}])(?:apartamento|apto|apt|ap)\s*\.?\s*([a-hA-H])\s*[,.\-–]?\s*(\d{3,4})(?![\p{L}\p{N}\-#])/giu, (_w, letter: string, apto: string) => `Torre ${letter.toUpperCase()} Apto ${apto}`)
+  );
+}
 
 const TRIM_EDGES = /^[\s,;.\-–]+|[\s,;.\-–]+$/g;
 
@@ -471,14 +606,18 @@ const TRIM_EDGES = /^[\s,;.\-–]+|[\s,;.\-–]+$/g;
  * entrega se deja como llegó. Si no queda dirección, no separa nada.
  */
 export function splitDoor(address: string | null | undefined, { all = false } = {}): { direccion: string; detalle: string | null; multiUnit: boolean } {
-  const text = (address ?? "").replace(/\s+/g, " ").trim();
-  const none = { direccion: text, detalle: null, multiUnit: false };
-  if (!text) return none;
+  const original = (address ?? "").replace(/\s+/g, " ").trim();
+  const none = { direccion: original, detalle: null, multiUnit: false };
+  if (!original) return none;
+  const text = normalizeDoorOrder(original);
 
   const found = [...text.matchAll(DOOR_RE)].filter((m) => {
     const id = m[2] ?? "";
-    // Una sola letra solo si va en mayúscula («Torre A»): «casa a la esquina» no es una puerta.
-    return !(id.length === 1 && /\p{L}/u.test(id) && id !== id.toUpperCase());
+    if (!(id.length === 1 && /\p{L}/u.test(id) && id !== id.toUpperCase())) return true;
+    // Una sola letra en minúscula solo con una palabra de torre y sin una palabra detrás
+    // («torre c», «torre c, 202»), salvo el apartamento («torre e apartamento 202», 19/12):
+    // «casa a la esquina» o «torre a la entrada» no son una puerta.
+    return MULTI_UNIT_DOOR.test(m[1]) && /^\s*(?:[,.;]|$|\d|(?:apartamento|apto|apt|ap)\b)/iu.test(text.slice(m.index! + m[0].length));
   });
   if (!found.length) return none;
 
@@ -534,7 +673,32 @@ function joinDoors(known: string | null | undefined, found: string | null): stri
   if (!known?.trim()) return found;
   if (squashText(known).includes(squashText(found))) return known.trim();
   if (squashText(found).includes(squashText(known))) return found;
+  // La misma puerta en otro orden u otras palabras («Torre 2 Apto 205» y «Apartamento
+  // 205 Torre 2») no se repite: M-62, 19/12, salió «Torre 2 Apto 205 Apartamento 205 Torre 2».
+  const a = doorPieces(known);
+  const b = doorPieces(found);
+  if ([...b].every((p) => a.has(p))) return known.trim();
+  if ([...a].every((p) => b.has(p))) return found;
   return `${found} ${known.trim()}`;
+}
+
+const DOOR_ALIAS: Record<string, string> = { apartamento: "apto", apto: "apto", apt: "apto", ap: "apto", torre: "torre", bloque: "bloque", bl: "bloque", interior: "interior", int: "interior", casa: "casa" };
+
+/** «Apartamento 205 Torre 2» → {«apto 205», «torre 2»}: la puerta sin el orden ni la forma de escribirla. */
+function doorPieces(text: string): Set<string> {
+  const words = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  const pieces = new Set<string>();
+  for (let i = 0; i < words.length; i++) {
+    const kind = DOOR_ALIAS[words[i]];
+    if (kind && words[i + 1]) pieces.add(`${kind} ${words[++i]}`);
+    else pieces.add(words[i]);
+  }
+  return pieces;
 }
 
 /**
@@ -951,14 +1115,15 @@ export function dropLastOf(text: string | null | undefined, entregas: unknown[])
   return drops.test(t) ? [entregas.length] : [];
 }
 
-export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[]): number[] {
+export function onlyOneOf(text: string | null | undefined, entregas: Pick<DeliveryDraft, "barrio" | "direccionEntrega">[], cited: number | null = null): number[] {
   if (!text || entregas.length < 2) return [];
   const t = normalizeName(text);
   const others = (keep: number) => entregas.map((_, i) => i + 1).filter((p) => p !== keep + 1);
   // «no, solo este domicilio», «solo el último»: el que acaba de mandar, que es
   // el último que llegó (Succulentas, 10/12: el bot se quedó con el anterior).
-  if (/\bsolo\s+(?:(?:es|era|va|quiero|necesito|pido|mando)\s+)?(?:este|ese|esta|esa|el ultimo|la ultima|el nuevo|la nueva|el de ahora)(?:\s+(?:domicilio|domi|pedido|servicio))?$/.test(t)) {
-    return others(entregas.length - 1);
+  // Si citó el mensaje de uno («este», señalando el de arriba), ese es el que se queda.
+  if (/\bsolo\s+(?:(?:es|era|va|sale|quiero|necesito|pido|mando|hay|queda|tengo(?:\s+pendiente)?)\s+)?(?:este|ese|esta|esa|el ultimo|la ultima|el nuevo|la nueva|el de ahora)(?:\s+(?:domicilio|domi|pedido|servicio))?$/.test(t)) {
+    return others(cited ?? entregas.length - 1);
   }
   // «la 2», «el segundo»: de la lista numerada que se le mostró.
   const bare = t.match(/^(?:la|el)\s+(primer|primero|primera|segundo|segunda|tercer|tercero|tercera|[123])$/);
@@ -1009,7 +1174,7 @@ export const ESCALATION_MESSAGE = "Te transferiré con un asesor de la central p
 
 /** Lo que el bot no puede hacer solo y pasa a la central: se le dice así, sin
  *  adivinar (15/12: el bot aplicó a otro pedido lo que no entendió). */
-export const CANT_DO_MESSAGE = "Eso no lo puedo hacer automáticamente 🙏 Ya le aviso a la central para que te ayude.";
+export const CANT_DO_MESSAGE = "Eso no lo puedo hacer automáticamente. Ya le aviso a la central para que te ayude.";
 
 /** El prompt de interpretación. El precio no sale de aquí: se cobra por
  *  distancia con la dirección ubicada en el mapa. */
@@ -1024,7 +1189,7 @@ Recibes los "Datos ya capturados" del pedido en curso (con su "etapa": "recibien
   "entregas": [                         // una por cada cliente final, en el mismo orden de los datos ya capturados; también la dirección o el lugar por el que solo pregunta el precio
     {
       "direccionEntrega": string | null,  // calle y número (o el lugar conocido), nombre del conjunto o edificio, barrio y municipio si dice otro distinto de Cali ("Jamundí", "Yumbo", "Candelaria", "Palmira"); SIN torre ni apto (van en detalleDireccion) y SIN puntos de referencia (van en notas)
-      "telefonoCliente": string | null,   // solo dígitos
+      "telefonoCliente": string | null,   // solo dígitos; si es de otro país, con su indicativo («+49 1512 3456789» → "4915123456789"), nunca recortado
       "nombreCliente": string | null,
       "valorACobrar": number | null,      // lo que el motorizado le cobra al cliente, en pesos
       "metodoPago": "efectivo" | "transferencia" | "datafono" | null,
@@ -1082,7 +1247,7 @@ Reglas:
   Varias fotos en el mismo mensaje son varios tickets: cada foto es un pedido distinto y va en su propia entrega, en el orden de las fotos, aunque a alguna le falte el nombre o el teléfono. Nunca juntes datos de dos fotos en una entrega ni pongas la dirección de una foto como direccionAlterna de otra. Si dos fotos son el mismo ticket (la misma dirección y el mismo cliente), es una sola entrega.
   Si en el bloque de la dirección de ese único cliente hay DOS direcciones distintas (dos calles con su número), es la regla de "direccionAlterna": una en "direccionEntrega" y la otra completa en "direccionAlterna", sin repartirlas en entregas.
   Ejemplo de ticket: "Teléfono: 3001234567 / Calle 5#66-20 Los Robles / Torre 4 apt 106 Unidad Las Palmas / Av 4 Norte#23-10 / Torre 2 Apt 707 No. 0 Int. 0" (y el mismo bloque repetido abajo), sin texto del restaurante → UNA entrega: direccionEntrega "Calle 5 # 66-20, Los Robles, Unidad Las Palmas", detalleDireccion "Torre 4 apt 106", direccionAlterna "Av 4 Norte # 23-10, Torre 2 Apt 707", telefonoCliente "3001234567".
-- "listoEnMinutos": la hora impresa en un ticket o factura (la del pedido, la de entrega estimada) NO es el tiempo listo: de una foto, solo si el restaurante lo escribe. "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una HORA ("lista a las 7:40", "para las 6 pm", "Hora 6:00pm"), NO calcules los minutos: pon esa hora en "listoALas" en formato 24 h ("19:40", "18:00") y deja "listoEnMinutos" en null; el sistema la convierte. Si el pedido es para otro día ("mañana", "el jueves", "Jueves 17 de diciembre"), "otroDia": true y "listoEnMinutos" y "listoALas" en null (la fecha y la hora van en "notas"). Si no dice nada del tiempo, null: nunca lo supongas.
+- "listoEnMinutos": la hora impresa en un ticket o factura (la del pedido, la de entrega estimada) NO es el tiempo listo: de una foto, solo si el restaurante lo escribe. "en 10", "listo en 15", "sale en 15 min" = ese número. "Ya está", "ya está listo", "pueden venir", "ya sale" = 0. Si da un rango ("10 a 15 min"), usa el menor. Si da una HORA ("lista a las 7:40", "para las 6 pm", "Hora 6:00pm"), NO calcules los minutos: pon esa hora en "listoALas" en formato 24 h ("19:40", "18:00") y deja "listoEnMinutos" en null; el sistema la convierte. Si el pedido es para otro día ("mañana", "el jueves", "Jueves 17 de diciembre"), "otroDia": true; la fecha de hoy (la que va al principio del mensaje) NO es otro día: "hoy 16 de dic a las 7 pm" es para hoy, con "listoALas" y "listoEnMinutos" y "listoALas" en null (la fecha y la hora van en "notas"). Si no dice nada del tiempo, null: nunca lo supongas.
 - "detalleDireccion": SOLO lo que identifica la puerta (torre, bloque, interior, apartamento, casa, piso, oficina, local, o un código como "C202"); el barrio y las indicaciones ("dejar en portería") nunca van ahí. Copia completos la torre Y el apartamento: "Torre 1 apto 604" → "Torre 1 apto 604", nunca solo "Apto 604".  Si llega después en un mensaje suelto ("torre 2 apto 301", "casa 14"), va a la entrega que no lo tenga. No lo repitas en "direccionEntrega" ni en "notas" (si ya va en "valorACobrar" o "metodoPago", tampoco en notas), pero no quites de "direccionEntrega" nada más: el nombre del conjunto o edificio y el barrio se quedan ahí.
   Ejemplo: "Calle 5 # 66-20, Edificio Torre Alta apto 1203, El Refugio" → direccionEntrega "Calle 5 # 66-20, Edificio Torre Alta, El Refugio", detalleDireccion "Apto 1203", esConjunto true.
   Ejemplo con un conjunto por su nombre: "Unidad Reserva campestre, Torre 4 Apto 803" → direccionEntrega "Unidad Reserva campestre", detalleDireccion "Torre 4 Apto 803" (completo: la torre Y el apartamento), esConjunto true. La torre, el bloque, el interior, la manzana, el apartamento, la casa, el piso, la oficina y el local NUNCA se quedan en "direccionEntrega"; «Torre Alta» o «Casa Blanca» (sin número) sí, porque son el nombre del edificio.
@@ -1097,7 +1262,7 @@ Reglas:
 - "confirma": true solo si la etapa es "cotizado" o "confirmado" y el restaurante acepta el servicio con palabras: "sí", "dale", "listo", "confirmo", "ya están los 2". Mandar datos o el tiempo de preparación no es confirmar. En la etapa "recibiendo", siempre false.
   Si en los datos ya capturados "soloPrecio" es true (solo preguntó el precio), confirma SOLO si decide mandarlo: "dale, mándalo", "pídelo", "sí, envíalo", "listo, que vaya" (si manda los datos del cliente o el tiempo, "intencion" es "pedir", pero no confirma). "Ok", "gracias", "vale", "ah bueno", "listo gracias" o "lo tengo en cuenta" son false.
 - Nunca inventes un valor: lo que no sepas va en null.
-- "dudas": los campos que SÍ leíste pero de los que no estás seguro: letra borrosa o cortada en una foto, un número con dígitos ilegibles o de menos (un celular colombiano tiene 10), dos lecturas posibles ("Cra 15" o "Cra 16"), un dato que no queda claro a qué entrega pertenece, o algo que no cuadra: una dirección sin tipo de vía ("la 42 con 83", no se sabe si es calle o carrera) o a medias (sin el número de la casa), dos teléfonos o dos nombres para el mismo cliente, un barrio que no corresponde a la dirección, o un dato distinto del ya capturado sin decir que es una corrección. Ante la duda, márcalo: el restaurante confirma antes de pedir la moto, y es mejor preguntar que mandar al domiciliario a otro lado. Pon tu mejor lectura en el campo y su nombre en "dudas" (solo estos nombres: "direccionEntrega", "detalleDireccion", "telefonoCliente", "nombreCliente", "valorACobrar", "metodoPago", "listoEnMinutos", "notas"). Lo que no se lee para nada va en null, no en "dudas". Un dato claro nunca va en "dudas".
+- "dudas": los campos que SÍ leíste pero de los que no estás seguro: letra borrosa o cortada en una foto, un número con dígitos ilegibles o de menos (un celular colombiano tiene 10; uno de otro país con su indicativo, como +49, es válido y no se duda de él por tener más), dos lecturas posibles ("Cra 15" o "Cra 16"), un dato que no queda claro a qué entrega pertenece, o algo que no cuadra: una dirección sin tipo de vía ("la 42 con 83", no se sabe si es calle o carrera) o a medias (sin el número de la casa), dos teléfonos o dos nombres para el mismo cliente, un barrio que no corresponde a la dirección, o un dato distinto del ya capturado sin decir que es una corrección. Ante la duda, márcalo: el restaurante confirma antes de pedir la moto, y es mejor preguntar que mandar al domiciliario a otro lado. Pon tu mejor lectura en el campo y su nombre en "dudas" (solo estos nombres: "direccionEntrega", "detalleDireccion", "telefonoCliente", "nombreCliente", "valorACobrar", "metodoPago", "listoEnMinutos", "notas"). Lo que no se lee para nada va en null, no en "dudas". Un dato claro nunca va en "dudas".
 - Si no hay entregas capturadas y el mensaje trae datos sueltos sin dirección ("ya está listo", "en 10", "paga con 50 mil", un teléfono), devuélvelos en UNA entrega con "direccionEntrega": null. "entregas" va vacío solo si el mensaje no trae ningún dato (un saludo, por ejemplo).
 - "consulta": "estado" si pregunta por un pedido ya pedido ("¿ya llegó?", "¿ya va la moto?", "¿quién va?", "¿dónde va el domicilio?", "¿ya lo recogieron?", "¿cuál es el número del domiciliario?", "pásame el contacto del motorizado", "¿en cuánto tiempo lo envías?", "¿a qué hora pasan?", "¿cuánto se demora la moto?"). Si además cambia algo de ese pedido ("el A-88 sale en 5 minutos", "ya está listo, ¿quién va?"), igual pon el dato en "entregas". "cobertura" si pregunta si llegan a algún lugar ("¿domis acá?", "¿llegan a Jamundí?", "¿tienen servicio hasta Palmira?", "¿cubren Pance?"); ese lugar también va en "entregas". En otro caso, null. Preguntar el PRECIO a una dirección no es consulta: es una cotización normal.
 - "reclamo": cuando el restaurante reclama que un domiciliario le devuelva su datáfono o le traiga la plata de pedidos anteriores, o avisa que ya va a cerrar ("¿a qué hora me traen la plata?", "necesito el datáfono", "ya vamos a cerrar, necesito la plata", "no me han devuelto el datáfono", "ya vamos a cerrar"). "motivo": "plata" si pide su plata/efectivo, "datafono" si pide su datáfono, o null si dice que va a cerrar o pide cuadrar sin especificar cuál. "cierra": true si dice que ya va a cerrar o está cerrando. NO es reclamo que un pedido nuevo diga "llevar datáfono" o "paga en efectivo" (eso es el metodoPago del cliente). Si en el mismo mensaje pide un domicilio y además hace un reclamo, llena TANTO "entregas"/"intencion" como "reclamo". Si no reclama nada ni avisa que cierra, null.

@@ -25,13 +25,17 @@ const PATTERNS: RegExp[] = [
   /\bcancel(?:a|e|en|ar|as)(?:lo|la|los|las)\b/,
   // «cancela el pedido», «cancelen ese domi», «anula el A-57», «cancelar el servicio»
   /\b(?:cancel(?:a|as|e|en|ar|amos)|anul(?:a|as|e|en|ar))\s+(?:(?:el|ese|este|mi|la|esa|esta)\s+)?(?:pedido|servicio|domi|domicilio|moto|orden|envio|[a-z]-?\s?\d{1,4}\b)/,
+  // «j-29 cancele», «K-40 cancelen porfa»: el código antes del verbo
+  /\b[a-z]-?\d{1,4}\s+(?:(?:porfa|por favor)\s+)?(?:cancel(?:a|e|en|ar)|anul(?:a|e|en|ar))\b/,
   // «el cliente canceló», «el cliente ya lo canceló», «quedó cancelado»
   /\bel cliente\s+(?:ya\s+)?(?:lo\s+|la\s+)?cancelo\b|\b(?:queda|quedo|esta|fue)\s+cancelad[oa]\b/,
 ];
 
 /** «cancela en efectivo», «cancela con billete de 50», «ya canceló por Nequi»,
- *  «le cancela al domi»: pagar, no cancelar. */
-const PAYING = /cancel\w*\s+(?:\S+\s+){0,3}?(?:efectivo|tarjeta|transferencia|nequi|daviplata|bancolombia|billete|datafono|\$|\d)|cancel\w*\s+(?:al|el)\s+(?:domi|domiciliario|valor|total)\b|cancel\w*\s+(?:cuando|contra)\b/;
+ *  «le cancela al domi», «que lo venga a cancelar», «cancelar la cuenta»: pagar,
+ *  no cancelar. El domiciliario que «venga a cancelar» va a cobrar (Benditarepa,
+ *  18/12: «que lo venga a cancelar» canceló otro pedido). */
+const PAYING = /cancel\w*\s+(?:\S+\s+){0,3}?(?:efectivo|tarjeta|transferencia|nequi|daviplata|bancolombia|billete|datafono|\$|\d)|cancel\w*\s+(?:al|el)\s+(?:domi|domiciliario|valor|total)\b|cancel\w*\s+(?:cuando|contra)\b|\b(?:veni\w*|veng\w*|pas[ea]\w*|llegu\w*|arrim\w*)\s+(?:(?:a|para)\s+)?cancel\w*|cancel\w*\s+(?:la\s+)?cuenta\b/;
 
 /** «Cancelar sólo los artículos agotados» (nota de un ticket): no es el pedido. */
 const NOT_THE_ORDER = /cancel\w*\s+(?:(?:solo|solamente|unicamente)\s+)?(?:(?:los|las|el|la)\s+)?(?:articulos?|productos?|items?|platos?|agotad[oa]s?)\b/;
@@ -69,8 +73,49 @@ export function cancelReason(codes: string[]): string {
 /** Lo que se le responde al restaurante cuando pasa a la central: la moto ya
  *  lo recogió (hay que coordinar la devolución), o no dijo cuál. */
 export function cancelReceivedText(codes: string[]): string {
-  if (codes.length === 1) return `Recibido 🙏 El domiciliario ya recogió el ${codes[0]}: le paso a la central para coordinar la devolución. Ya te confirmamos.`;
-  return `Recibido 🙏 Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
+  if (codes.length === 1) return `Recibido. El domiciliario ya recogió el ${codes[0]}: le paso a la central para coordinar la devolución. Ya te confirmamos.`;
+  return `Recibido. Tienes abiertos ${codesText(codes)}: le paso a la central para que cancele el que es. Ya te confirmamos.`;
+}
+
+/** Los botones de «¿Confirmas que quieres cancelar?»: `cancelar:<viaje>` y
+ *  `mantener:<viaje>`. Llevan el viaje en el id, así la respuesta sabe de cuál
+ *  pedido habla sin guardar nada. */
+export const CANCEL_CONFIRM_PREFIX = "cancelar:";
+export const CANCEL_KEEP_PREFIX = "mantener:";
+
+/** Con qué empieza la pregunta: así se reconoce, como último mensaje del bot,
+ *  para leer un «sí» o un «no» escrito en vez de tocar el botón. */
+export const CANCEL_ASK_PREFIX = "¿Confirmas que quieres cancelar el";
+
+/** La pregunta antes de cancelar: una cancelación nunca es inmediata. Si la
+ *  moto ya lo recogió, se le dice que pasa a la central y no se cancela solo. */
+export function cancelAskText(code: string, pickedUp: boolean): string {
+  const tail = pickedUp ? "El domiciliario ya lo recogió: si confirmas, le paso a la central para coordinar la devolución." : "Si confirmas, se cancela y le aviso al domiciliario.";
+  return `${CANCEL_ASK_PREFIX} ${code}? ${tail}`;
+}
+
+/** Lo que se le responde al tocar «No, mantenerlo». */
+export function cancelKeptText(code: string): string {
+  return `Listo, el ${code} sigue en pie 👍`;
+}
+
+const plainReply = (raw: string) =>
+  norm(raw)
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const YES_CANCEL = /^(?:si+|sip|claro|dale|de una|confirmo|confirmado|afirmativo|cancela(?:lo|la)?|cancelar(?:lo|la)?|cancelen(?:lo|la)?|si cancel\w*|si lo cancel\w*)(?:\s+(?:porfa|por favor|gracias|seguro|el pedido|lo|la|cancelalo|cancelen))*$/;
+const NO_CANCEL = /^(?:(?:no+|nop|nel)(?:\s+(?:cancel\w*|lo|la|gracias|porfa|por favor|todavia|aun|siga|mantener|mantengas|se))*|mejor no|dejalo(?: asi)?|dejelo(?: asi)?|mantenlo|mantenerlo|que siga|sigue)$/;
+
+/** Respuesta escrita a «¿Confirmas que quieres cancelar?»: «sí», «cancélalo», «dale». */
+export function confirmsCancel(raw: string | null | undefined): boolean {
+  return !!raw?.trim() && YES_CANCEL.test(plainReply(raw));
+}
+
+/** «No», «no cancelar», «mejor no», «déjalo así». */
+export function keepsOrder(raw: string | null | undefined): boolean {
+  return !!raw?.trim() && NO_CANCEL.test(plainReply(raw));
 }
 
 /**

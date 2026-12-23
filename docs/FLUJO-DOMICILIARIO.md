@@ -28,9 +28,9 @@ La agencia nunca le escribe al cliente final. Con él hablan el restaurante y, s
 Cada moto le paga a la agencia su parte (10 %) de lo que generó de lunes a domingo; la central cuadra con ellos los martes. La regla:
 
 - **Plazo:** la semana de lunes a domingo se cuadra hasta el **miércoles siguiente a las 06:00** (hora de Colombia). Por ejemplo, la del 7 al 13 de diciembre vence el miércoles 16 a las 06:00 Cuenta lo mismo que Finanzas: entregados y cancelados con cobro. Una semana sin nada generado no se debe.
-- **Quién:** todas las motos menos los administradores que también salen (`couriers.is_admin`) y las motos del simulador.
+- **Quién:** todas las motos menos los administradores que también salen (`couriers.is_admin`) y las motos del simulador. Eso es para el bloqueo: el botón «Pagó» de Finanzas lo tienen todas, administradores incluidos.
 - **Desde cuándo:** desde la semana siguiente a la primera vez que corre (`settings.weekly_dues.desde`), para que nadie quede bloqueado por semanas que ya pagó antes de que existiera.
-- **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** (en rojo con «Debe» si ya venció). Marcado, se ve «✓ Pagó · mar 09:40» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
+- **Marcar el pago:** en Finanzas, en la vista de la semana, cada moto tiene su botón **«Pagó»** desde el primer día de la semana (la central cuadra desde el domingo), en rojo con «Debe» si ya venció. Marcarlo antes del plazo no le manda ningún mensaje a la moto. Marcado, se ve «✓ Pagó · mar 09:40» y al tocarlo se puede quitar. Arriba de la lista sale cuántas faltan («3 de 12 sin cuadrar»). Solo se guarda si pagó o no, sin montos (`courier_week_payments`).
 - **Al vencer el plazo** (el tick lo revisa cada minuto):
   - La moto conectada y libre que debe queda desconectada y recibe «⚠️ Quedaste desconectado: tienes pendiente el cuadre de la semana pasada. Comunícate con la central para cuadrar y vuelve a escribir *activo*.». Si la ventana de 24 horas de WhatsApp ya se cerró, el mensaje no llega y lo ve al escribir.
   - La que lleva pedidos los termina: el algoritmo ya no le da más y queda desconectada con el mismo mensaje al entregar el último.
@@ -43,7 +43,7 @@ Código: `packages/shared/src/domain/weekly-dues.ts` (el plazo y los textos), `p
 
 ### Reporte del día
 
-En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le manda a cada moto que trabajó en la jornada un mensaje por WhatsApp. El mensaje lleva:
+En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le avisa a cada moto que trabajó en la jornada. A quien tiene los **avisos de la app** activos le llega una notificación «Tu reporte · Mira tu reporte de hoy: 12 viajes y $ 84.000 generados» que abre Finanzas en la app, donde tiene el reporte completo, y **no se le escribe por WhatsApp** (en su chat queda anotado «🔔 Aviso en la app»). A quien no los tiene, o si el aviso no sale, le llega el mensaje por WhatsApp de siempre, que lleva:
 - la fecha («Cierre del domingo 13 de diciembre»);
 - las gracias por su turno;
 - cuántos viajes completó y el total que generó;
@@ -51,7 +51,7 @@ En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le manda a cada moto
 
 Cuenta lo mismo que Finanzas: entregados con su recargo por datáfono y cancelados con cobro. No cuenta las motos simuladas.
 
-- **«Enviar reporte de hoy»** (o del día elegido) lo manda ya, después de confirmar. Si se envía dos veces, llega dos veces. Al terminar dice a cuántas les salió y a quién no, porque WhatsApp no deja escribirle a quien no ha escrito en 24 horas.
+- **«Enviar reporte de hoy»** (o del día elegido) lo manda ya, después de confirmar. Si se envía dos veces, llega dos veces. Al terminar dice a cuántas les salió y a quién no (las que fueron por la app cuentan como enviadas); WhatsApp no deja escribirle a quien no ha escrito en 24 horas.
 - **«Enviar solo al cierre»** lo deja automático: el tick lo manda a la **1:00 a. m.**, una sola vez por jornada (lo que se entregue entre la 1:00 y la 1:30, el corte de la jornada, no alcanza a salir en ese reporte). Al prenderlo no se envía la jornada anterior; el primero sale en el próximo cierre.
 
 Código: `packages/shared/src/domain/courier-day-report.ts` (el texto y el 10 %), `packages/shared/src/db/courier-day-report.ts` (los totales y el interruptor, en `settings.courier_day_report`), `apps/bot/src/bot/courier-day-report.ts` (el envío) y `/api/settlement/day-report` en el portal.
@@ -131,7 +131,7 @@ Lo normal es que no escriba: los botones bastan. Cuando escribe, el bot clasific
 | «Recogí, llevo datáfono», «quedé debiendo en Donde Lucho», «ya devolví el datáfono», «ya le pagué a Donde Lucho» | Declara o cierra un pendiente de regreso, en cualquier momento, también después de entregar. Si no se sabe de qué restaurante, se le pregunta. «No llevo datáfono» o un mensaje largo no cuentan y siguen a la clasificación |
 | «Ok», «voy», «ya recogí», «listo» sin nada por confirmar | Nada: no se responde |
 | «Mándame la dirección», «la ficha» | Se le reenvía la ficha |
-| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido 🙏 La central ya te contacta». Ante la duda, se trata como novedad |
+| Novedad: «me accidenté», «no puedo ir», «el cliente no baja», «cancelo» | Queda **en emergencia** (rojo en Flota: no se le asigna nada más, conserva lo que lleva), su chat pasa a la central con el motivo, y se le responde «Recibido. La central ya te contacta». Ante la duda, se trata como novedad |
 | Escribe estando desconectado y sin viajes | Queda conectado |
 
 **Paga con tarjeta:** «datáfono», «lleve datáfono», «paga con tarjeta» o «tarjeta» sin decir que ya está pagado se leen como pago con datáfono (`metodoPago: "datafono"`, corregido en código con `fixPaymentMethod` aunque el modelo lo lea como transferencia), y el mensaje 1 le dice al motorizado «Pide el datáfono en el restaurante». Al restaurante no se le pregunta el método de pago.
@@ -189,7 +189,7 @@ Nunca vuelve con la comida de otro cliente encima, salvo que el regreso sea al m
   - Al restaurante: «Ya le avisamos a Juan, va para allá 🛵».
   - En Pendientes queda anotado «Reclamado a las 9:40, avisado automáticamente».
 - **Cualquier otro caso** (deben varios domiciliarios, el que debe está ocupado con demanda alta sin cierre o desconectado, no hay ningún pendiente registrado, o el restaurante insiste después de haber avisado):
-  - Al restaurante: «La central ya lo está gestionando 🙏» (sin pausar su bot para futuros pedidos).
+  - Al restaurante: «La central ya lo está gestionando» (sin pausar su bot para futuros pedidos).
   - A la central: alerta al celular y tarjeta en «Reclamos por atender» arriba de `/pendientes`, con «Mandar ya» (o «Registrar pendiente» si no existía) y «Lo resuelvo yo».
 - **Antes del cierre del restaurante:** `closingDebtMinutes` (30 min por defecto) antes de la hora límite del restaurante, el tick le recuerda al domiciliario «⏰ Donde Lucho cierra pronto: pasa a devolver el datáfono / a pagar», con las mismas reglas del caso claro. Si llega la hora límite y todavía hay un **datáfono** afuera, le llega una alerta a la central («Datáfono afuera al cierre»); la **plata** puede quedar para el día siguiente sin alerta.
 
@@ -254,7 +254,7 @@ Hazla en este orden. Si cambia, te la mandamos otra vez.
 
 Si la ruta lo pone a **entregar otro pedido antes de recoger** el nuevo (en serie: recoge 1, entrega 1, recoge 2, entrega 2), el pedido 2 queda asignado pero **no se le manda todavía** (`assignments.notified_at` nulo). En su lugar le llega una línea:
 
-> 📌 Después de entregar A-07 tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes 🙏
+> 📌 Después de entregar A-07 tienes otro pedido cerca: te lo mandamos apenas termines. No te desconectes
 
 El tick (`sendDeferredTickets`) se lo manda cuando ya no tiene entregas antes de esa recogida (entregó la anterior), o antes si ya le toca salir: cuando falta para que la comida esté lista menos que el viaje desde la parada anterior (línea recta × 1,3 a 25 km/h) más 5 min. Sin hora de listo se le manda de una vez.
 
@@ -288,7 +288,7 @@ Cada tarjeta de Viajes y cada domiciliario en Flota muestran una etiqueta con el
 | Sin leer | Asignado y WhatsApp no ha avisado que lo leyó | Asignación |
 | Leído | Lo leyó, pero no ha tocado «Voy en camino» | Aviso de lectura de WhatsApp |
 | Va a recoger | Tocó «Voy en camino» | Botón |
-| Llevando el pedido | Tocó «Recogí» (o uno de los botones del datáfono o la plata) | Botón |
+| Llevando el pedido | Tocó «Recogí» (o uno de los botones del datáfono o la plata). Con la app, solo así; a quien sigue por WhatsApp también se lo marca el GPS al irse del restaurante | Botón (o GPS, sin la app) |
 | Entregado | Entregó al cliente | Botón |
 | En portería | Lo dejó en portería | Botón |
 | Cancelado | Se canceló | Central o restaurante |
@@ -382,7 +382,7 @@ Ya no hay espera automática: el sistema no da el pedido por no entregado al pas
 ## Cuando la central interviene
 
 - Un pedido pendiente se puede asignar a mano, con la lista de motos ordenada por cuántos pedidos llevan y a qué distancia están.
-- Un pedido se puede pasar a otra moto o dejar que se asigne solo **siempre, mientras no esté entregado**, esté recogido o no (14/12: sin botón «Recogí», el GPS marca la recogida solo y antes eso trababa la reasignación). La moto anterior recibe un aviso; si ya lo llevaba recogido, el aviso le dice que espere la indicación de la central.
+- Un pedido se puede pasar a otra moto o dejar que se asigne solo **siempre, mientras no esté entregado**, esté recogido o no (14/12: por WhatsApp, sin botón «Recogí», el GPS marca la recogida solo y antes eso trababa la reasignación). La moto anterior recibe un aviso; si ya lo llevaba recogido, el aviso le dice que espere la indicación de la central.
 - Si se desconecta una moto desde Flota, lo que no ha recogido se asigna de nuevo y termina lo que ya lleva.
 - Un encargo lo asigna siempre la central, y se puede pasar a otra moto mientras no se haya entregado (ver «Encargos»).
 

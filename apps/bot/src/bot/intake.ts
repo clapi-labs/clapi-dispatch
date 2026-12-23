@@ -1,4 +1,4 @@
-import { DRAFT_DROPPED_TEXT, ESCALATION_MESSAGE, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
+import { CANCEL_CONFIRM_PREFIX, CANCEL_KEEP_PREFIX, DRAFT_DROPPED_TEXT, NEW_RESTAURANT_REASON, NEW_RESTAURANT_WELCOME, TAKEOVER_REASON, looksLikeDropDraft, normalizeDraft, removedCourierHoldText, removedCourierReason } from "@dispatch/shared";
 import { and, asc, desc, eq, gt, inArray, isNull, lte, max, sql } from "drizzle-orm";
 
 import { db, findRestaurantByPhone, getBusinessState, meterTurn, schema } from "@dispatch/shared/db";
@@ -241,16 +241,23 @@ export async function handleIncoming(received: IncomingMessage) {
 
   // Espera natural. Si en medio llega otro mensaje, este se retira: el más
   // reciente es el que responde, con todo lo acumulado.
-  await sleep(REPLY_DELAY_MS * READ_AT);
-  if (!(await isLatest(conversation.id, messageId))) return;
-  await markRead(message.waMessageId);
+  // Un botón (confirmar el servicio, «No aplica», elegir el pedido) es una orden
+  // completa: no hay nada que esperar para juntar con otro mensaje, y la
+  // confirmación tardaba 9 s (16/12). Se responde de una.
+  if (message.kind === "button") {
+    await markRead(message.waMessageId);
+  } else {
+    await sleep(REPLY_DELAY_MS * READ_AT);
+    if (!(await isLatest(conversation.id, messageId))) return;
+    await markRead(message.waMessageId);
 
-  await sleep(REPLY_DELAY_MS * (TYPING_AT - READ_AT));
-  if (!(await isLatest(conversation.id, messageId))) return;
-  await markReadAndTyping(message.waMessageId);
+    await sleep(REPLY_DELAY_MS * (TYPING_AT - READ_AT));
+    if (!(await isLatest(conversation.id, messageId))) return;
+    await markReadAndTyping(message.waMessageId);
 
-  await sleep(REPLY_DELAY_MS * (1 - TYPING_AT));
-  if (!(await isLatest(conversation.id, messageId))) return;
+    await sleep(REPLY_DELAY_MS * (1 - TYPING_AT));
+    if (!(await isLatest(conversation.id, messageId))) return;
+  }
 
   const pending = recentOnly(withoutReactions(await claimPending(conversation, messageId)));
   // La central le escribió hace poco y el bot no ha hablado después: está
@@ -342,7 +349,8 @@ async function claimPending(conversation: Conversation, throughId: number) {
 
 /** Los botones que responden una pregunta del bot («¿de cuál pedido?»): van
  *  en su propio turno, no se juntan con lo demás de la ráfaga. */
-const answersQuestion = (id: string) => id.startsWith(PICK_TRIP_PREFIX) || id.startsWith(STATUS_TRIP_PREFIX);
+const answersQuestion = (id: string) =>
+  id.startsWith(PICK_TRIP_PREFIX) || id.startsWith(STATUS_TRIP_PREFIX) || id.startsWith(CANCEL_CONFIRM_PREFIX) || id.startsWith(CANCEL_KEEP_PREFIX);
 
 /** Hasta cuánto después de que la central le escribió, lo que conteste el
  *  restaurante se toma como respuesta a la central. */
@@ -416,20 +424,14 @@ export async function resumePending(conversationId: number, { onlyNews = false }
   }
 }
 
-/** Lo que se le dice al restaurante cuando la central le devuelve el chat al
- *  bot sin haberle escrito, y el pedido que se estaba armando se perdió al
- *  pasar a la central. */
-export const RESUMED_TEXT = "Listo, ya puedo seguir con tu pedido 🙏 ¿Me lo envías de nuevo?";
-
 /**
  * La central le devolvió el chat al bot (#43). Si no le escribió al
  * restaurante, lo que él mandó después de pasar a la central es para el bot:
  * un pedido (foto, dirección, pin o «ya no va») de los últimos
  * `MAX_TURN_SPAN_MS` se atiende de una vez, en vez de perderse. Si no había
- * nada que atender y el chat pasó a la central a mitad de un pedido, se le
- * dice que ya puede seguir (10/12: la central lo devolvió en 30 segundos sin
- * escribirle, y el restaurante tuvo que adivinar que debía reenviarlo). Si la
- * central habló con él, no se hace nada: ya lo atendió.
+ * nada que atender, el bot calla: el «ya puedo seguir, envíamelo de nuevo»
+ * que se mandaba antes llegaba en medio de la conversación con la central y
+ * molestaba (16/12). Si la central habló con él, tampoco se hace nada.
  */
 export async function resumeAfterCentral(conversationId: number, now = new Date()) {
   const [conversation] = await db.select().from(schema.conversations).where(eq(schema.conversations.id, conversationId));
@@ -458,14 +460,13 @@ export async function resumeAfterCentral(conversationId: number, now = new Date(
     await resumePending(conversationId);
     return;
   }
-  if (bot.text === ESCALATION_MESSAGE) await say(conversationId, conversation.phone, RESUMED_TEXT);
 }
 
 /** Lo que se le dice a quien llega solo con su ID de usuario de WhatsApp. */
-export const ASK_PHONE_TEXT = "Hola 👋 No me aparece tu número de WhatsApp, así que no sé quién eres. Toca el botón para compartirlo y seguimos 🙏";
+export const ASK_PHONE_TEXT = "Hola 👋 No me aparece tu número de WhatsApp, así que no sé quién eres. Toca el botón para compartirlo y seguimos";
 
 /** Cuando lo comparte. */
-export const PHONE_SHARED_TEXT = "Listo, gracias ✅ Ya te reconocí. Escríbeme de nuevo lo que necesitabas 🙏";
+export const PHONE_SHARED_TEXT = "Listo, gracias ✅ Ya te reconocí. Escríbeme de nuevo lo que necesitabas";
 
 /** No se le repite el botón si ya se le mandó hace poco. */
 const ASK_PHONE_EVERY_MS = 10 * 60_000;

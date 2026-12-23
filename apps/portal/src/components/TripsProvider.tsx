@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { criticalBlockedIds, hasNewCritical } from "@/lib/blockages";
 import { DEMO, installDemo } from "@/lib/demo";
 import { useLive } from "@/lib/live";
-import { playChime, unlockAudio } from "@/lib/sound";
+import { playAlarm, playChime, unlockAudio } from "@/lib/sound";
 import type { MapCourier, Trip } from "@/lib/types";
 
 /**
@@ -80,12 +80,13 @@ export function TripsProvider({ children }: { children: React.ReactNode }) {
   // nada se vuelve a dibujar.
   const lastBody = useRef<string | null>(null);
 
-  // Suena cuando un viaje entra en un bloqueo crítico (no en la primera carga).
+  // Suena la alarma  cuando un viaje entra en un bloqueo
+  // crítico (no en la primera carga).
   // El bloqueo empieza con el paso del tiempo, no con un cambio en la base: por
   // eso se revisa también cada pocos segundos, no solo al traer los viajes.
   const checkBlocked = useCallback((list: Trip[]) => {
     const current = criticalBlockedIds(list);
-    if (hasNewCritical(current, lastBlocked.current) && soundRef.current) playChime();
+    if (hasNewCritical(current, lastBlocked.current) && soundRef.current) playAlarm();
     lastBlocked.current = current;
   }, []);
 

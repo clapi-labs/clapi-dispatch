@@ -65,7 +65,7 @@ export async function measureDemand(config: DemandConfig, now = new Date()): Pro
   const ids = counted.map((c) => c.id);
   const loaded = ids.length
     ? await db
-        .selectDistinct({ id: assignments.courierId })
+        .selectDistinct({ id: assignments.courierId, tripId: assignments.tripId })
         .from(assignments)
         .innerJoin(trips, eq(trips.id, assignments.tripId))
         .where(and(inArray(assignments.courierId, ids), openTripCondition()))
@@ -82,6 +82,7 @@ export async function measureDemand(config: DemandConfig, now = new Date()): Pro
     live: live.length,
     counted: counted.length,
     free: counted.length - new Set(loaded.map((l) => l.id)).size,
+    carried: loaded.length,
   };
 }
 

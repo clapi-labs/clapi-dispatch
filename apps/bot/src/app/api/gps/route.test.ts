@@ -69,6 +69,12 @@ async function withDevice(w: World, deviceId = DEVICE) {
   await db.insert(schema.courierProfiles).values({ courierId: w.courier.id, gpsDeviceId: deviceId });
 }
 
+/** Con la app abierta en su celular; `replacesWhatsapp`: sus pedidos ya no van por WhatsApp. */
+async function openApp(w: World, replacesWhatsapp = true) {
+  await db.insert(schema.courierAppAccounts).values({ courierId: w.courier.id, replacesWhatsapp });
+  await db.insert(schema.courierAppSessions).values({ courierId: w.courier.id, expiresAt: new Date(Date.now() + 86_400_000) });
+}
+
 type Fix = { id?: string | null; lat?: number | string | null; lon?: number | string | null; timestamp?: number | string | null; accuracy?: number | string; speed?: number | string; is_moving?: boolean | string; activity?: string };
 const params = (fix: Fix) => {
   const q = new URLSearchParams();
@@ -480,6 +486,23 @@ describe("/api/gps (Postgres)", { skip: integrationSkip }, () => {
         await report(PICKUP, 25, 0);
         await report(PICKUP, 300, 120);
         assert.ok((await getAssignment(trip.id)).pickedUpAt, "faltaban 90 s: el margen de 2 minutos lo cubre");
+      });
+
+      it("con la app nunca se marca sola: conserva la llegada y espera «Ya recogí»", async () => {
+        const w = await world();
+        await withDevice(w);
+        await openApp(w, false);
+        const { trip } = await assignedTrip(w);
+        await setAssignment(trip.id, { notifiedAt: new Date(at(-60)) });
+        await report(PICKUP, 25, 0);
+        await report(PICKUP, 300, 120);
+        await report(PICKUP, 900, 240);
+        const a = await getAssignment(trip.id);
+        assert.equal(a.pickedUpAt, null);
+        assert.equal(a.atPickupAt?.getTime(), Math.floor(at(0) / 1000) * 1000, "la llegada se conserva");
+        const { performCourierAppAction } = await import("@/bot/courier-app-actions");
+        assert.deepEqual(await performCourierAppAction(w.courier.id, { tripId: trip.id, action: "picked" }), { ok: true });
+        assert.ok((await getAssignment(trip.id)).pickedUpAt, "la marca su botón");
       });
 
       it("el dato de la recogida y el de la entrega no se mezclan: sin recogida ubicada no se detecta nada", async () => {

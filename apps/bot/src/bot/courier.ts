@@ -5,7 +5,9 @@ import {
   declareReturnDebt,
   deliverTrip,
   db,
+  endShift,
   getReturnDebt,
+  keepShift,
   openReturnDebts,
   noteTrips,
   openTripCondition,
@@ -16,6 +18,7 @@ import {
 } from "@dispatch/shared/db";
 import { debtClosedText, DUES_BLOCKED_TEXT, isBeforePickup, matchRestaurant, parseDebtText, tripPhase, type DeliveryPlace, type ReturnDebtReason } from "@dispatch/shared";
 
+import { isAppLinkRequest, isConnectWord, sendAppLinkIfNew, sendCourierAppLink } from "@/bot/courier-app-link";
 import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
@@ -30,6 +33,7 @@ export type Courier = typeof schema.couriers.$inferSelect;
 const testNumberWelcome = (name: string) => `🧪 ${name.split(" ")[0]}, quedaste conectado como número de prueba del simulador. Te llega el próximo pedido que reciba una moto simulada 🛵 Para desconectarte escribe desactivado.`;
 
 /** Al desconectarse: que apague el GPS, y cómo volver. */
+const ENDING_TEXT = "Listo 👍 No te vamos a asignar más pedidos. Termina lo que llevas y quedas desconectado solo. Si te arrepientes, escribe *activo*.";
 const DISCONNECTED_TEXT = "Quedaste desconectado ✅ Apaga Traccar Client para no gastar batería. Para volver, prende Traccar Client y escribe *activo*.";
 
 /** Quiere conectarse pero su celular no está mandando la ubicación. */
@@ -80,7 +84,7 @@ async function activeTrips(courierId: number) {
 }
 
 /** Guarda la hora solo la primera vez y solo si el viaje sigue a su nombre. */
-async function mark(courierId: number, tripId: number, step: "going" | "picked") {
+export async function mark(courierId: number, tripId: number, step: "going" | "picked") {
   const column = step === "going" ? schema.assignments.seenAt : schema.assignments.pickedUpAt;
   const [row] = await db
     .update(schema.assignments)
@@ -91,7 +95,7 @@ async function mark(courierId: number, tripId: number, step: "going" | "picked")
 }
 
 /** Un botón viejo puede ser de un viaje que le pasaron a otra moto o se canceló. */
-async function isMine(courierId: number, tripId: number) {
+export async function isMine(courierId: number, tripId: number) {
   const [row] = await db
     .select({ tripId: schema.assignments.tripId })
     .from(schema.assignments)
@@ -101,7 +105,7 @@ async function isMine(courierId: number, tripId: number) {
   return Boolean(row);
 }
 
-async function markPicked(courierId: number, tripId: number) {
+export async function markPicked(courierId: number, tripId: number) {
   if (await mark(courierId, tripId, "picked")) await notifyPicked(tripId);
 }
 
@@ -201,20 +205,20 @@ async function handleDebtText(courier: Courier, conversation: Conversation, phon
   if (!target) {
     const names = [...new Set(candidates.map((c) => c.name))];
     const how = said.reason === "datafono" ? "llevo datáfono de" : "quedé debiendo en";
-    await say(conversation.id, phone, names.length ? `¿De cuál restaurante? Escríbeme por ejemplo «${how} ${names[0]}».` : "No encuentro un pedido tuyo de hoy para anotarlo. Escríbele a la central 🙏");
+    await say(conversation.id, phone, names.length ? `¿De cuál restaurante? Escríbeme por ejemplo «${how} ${names[0]}».` : "No encuentro un pedido tuyo de hoy para anotarlo. Escríbele a la central");
     return true;
   }
   await declareDebt(courier, conversation, phone, target.trip, said.reason, { byText: true });
   return true;
 }
 
-async function markDelivered(tripId: number, place: DeliveryPlace, courier?: { id: number; phone: string }) {
+export async function markDelivered(tripId: number, place: DeliveryPlace, courier?: { id: number; phone: string }) {
   if (!(await deliverTrip(tripId, { place }))) return; // doble toque, o la central ya lo marcó
   await notifyDelivered(tripId);
 }
 
 /** Empieza la espera al cliente. Sin el pedido en la mano no hay a quién esperar. */
-async function markNoAnswer(courierId: number, tripId: number) {
+export async function markNoAnswer(courierId: number, tripId: number) {
   const [row] = await db
     .update(schema.assignments)
     .set({ customerWaitAt: new Date() })
@@ -223,7 +227,7 @@ async function markNoAnswer(courierId: number, tripId: number) {
   if (row) await notifyCustomerNoAnswer(tripId);
 }
 
-async function markReturned(tripId: number) {
+export async function markReturned(tripId: number) {
   if (await closeUndeliveredTrip(tripId)) await notifyFinished(tripId, "devuelto");
 }
 
@@ -275,7 +279,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
   if (button) {
     noteTrips([button.tripId]);
     if (!(await isMine(courier.id, button.tripId))) {
-      await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre 🙏", { tripId: button.tripId });
+      await say(conversation.id, message.phone, "Ese servicio ya no está a tu nombre", { tripId: button.tripId });
       return;
     }
     if (button.kind === "going") {
@@ -299,6 +303,22 @@ export async function handleCourier(courier: Courier, conversation: Conversation
 
   // Con la central al frente de su chat, el bot no se mete.
   if (conversation.botPaused) return;
+
+  // «App»: el enlace para entrar a su app. Sirve en cualquier momento (celular
+  // nuevo, sesión perdida) y a un domiciliario real, también durante la activación.
+  if (message.kind === "text" && !courier.simulated && isAppLinkRequest(message.text)) {
+    const sent = await sendCourierAppLink(courier.id);
+    if (!sent.ok && sent.reason !== "send_failed") {
+      await say(conversation.id, message.phone, "Todavía no podemos mandarte la app. Escríbele a la central 🙏");
+    }
+    return;
+  }
+
+  // «Activo» o «hola» con la moto ya conectada no hace nada más: es el momento de mandarle
+  // el enlace de la app si todavía no la tiene abierta. (Desconectado, lo manda la conexión.)
+  if (message.kind === "text" && courier.status !== "offline" && !courier.simulated && isConnectWord(message.text)) {
+    await sendAppLinkIfNew(courier.id);
+  }
 
   const trips = await activeTrips(courier.id);
 
@@ -324,20 +344,16 @@ export async function handleCourier(courier: Courier, conversation: Conversation
       return;
     }
     if (courier.status === "paused") return;
-    const [disconnected] = !trips.length
-      ? await db
-          .update(schema.couriers)
-          .set({ status: "offline" })
-          .where(and(eq(schema.couriers.id, courier.id), eq(schema.couriers.status, courier.status)))
-          .returning({ id: schema.couriers.id })
-      : [];
-    await say(
-      conversation.id,
-      message.phone,
-      disconnected
-        ? DISCONNECTED_TEXT
-        : "Termina primero lo que llevas y vuelve a escribir desactivado.",
-    );
+    // Sin pedidos se desconecta en el acto; con pedidos, termina lo que lleva y no recibe más.
+    const result = await endShift(courier.id);
+    await say(conversation.id, message.phone, result === "offline" ? DISCONNECTED_TEXT : ENDING_TEXT);
+    return;
+  }
+
+  // «Activo» mientras termina lo que lleva: se arrepintió, vuelve a recibir pedidos.
+  if (message.kind === "text" && courier.shiftEndingAt && isConnectWord(message.text)) {
+    await keepShift(courier.id);
+    await say(conversation.id, message.phone, "Listo, sigues en turno y vuelves a recibir pedidos 🛵");
     return;
   }
 
@@ -381,7 +397,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
     const reason = `Novedad de ${courier.name}${codes ? ` (${codes})` : ""}: ${intent.summary ?? "revisar su chat"}`;
     await db.update(schema.couriers).set({ status: "paused" }).where(eq(schema.couriers.id, courier.id));
     await updateConversation(conversation.id, { botPaused: true, escalationReason: reason });
-    await say(conversation.id, message.phone, "Recibido 🙏 La central ya te contacta.", { tripId: trips[0]?.trip.id ?? null });
+    await say(conversation.id, message.phone, "Recibido. La central ya te contacta.", { tripId: trips[0]?.trip.id ?? null });
     return;
   }
 
@@ -415,6 +431,7 @@ export async function handleCourier(courier: Courier, conversation: Conversation
         ? testNumberWelcome(courier.name)
         : `👋 ${first}, quedaste conectado ✅ Te escribo apenas tengas un servicio 🛵 Deja Traccar Client prendido mientras estés en turno. Para desconectarte escribe *desactivado*.`,
     );
+    if (!testNumber && !courier.simulated) await sendAppLinkIfNew(courier.id);
     return;
   }
   if (testNumber && !trips.length && message.kind === "text") {

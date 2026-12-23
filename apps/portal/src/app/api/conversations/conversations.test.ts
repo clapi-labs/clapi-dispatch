@@ -97,8 +97,8 @@ describe("conversaciones del portal (Postgres)", { skip: integrationSkip }, () =
       await createConversation({ phone: restaurant.phone!, displayName: "Otro nombre en WhatsApp" });
       const rows = await inbox();
       const byName = Object.fromEntries(rows.map((r) => [r.courierName ?? r.restaurantName ?? "—", r]));
-      assert.deepEqual([byName["Pedro Gómez"].kind, byName["Pedro Gómez"].restaurantName, byName["Pedro Gómez"].photo], ["courier", null, "data:image/jpeg;base64,AAAA"]);
-      assert.deepEqual([byName["Pizza Nona"].kind, byName["Pizza Nona"].courierName, byName["Pizza Nona"].photo], ["restaurant", null, "data:image/jpeg;base64,BBBB"]);
+      assert.deepEqual([byName["Pedro Gómez"].kind, byName["Pedro Gómez"].restaurantName, byName["Pedro Gómez"].photo?.replace(/\?v=\w+$/, "")], ["courier", null, `/api/foto/moto/${courier.id}`]);
+      assert.deepEqual([byName["Pizza Nona"].kind, byName["Pizza Nona"].courierName, byName["Pizza Nona"].photo?.replace(/\?v=\w+$/, "")], ["restaurant", null, `/api/foto/restaurante/${restaurant.id}`]);
       assert.equal(rows.find((r) => r.id === stranger.id)!.kind, "restaurant");
     });
 

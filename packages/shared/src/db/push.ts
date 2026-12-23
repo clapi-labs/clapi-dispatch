@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { generateVAPIDKeys, sendNotification, WebPushError } from "web-push";
 
 import {
@@ -41,6 +41,7 @@ import {
   assignments,
   conversations,
   couriers,
+  engineEvaluations,
   messages,
   portalSessions,
   pushAlertState,
@@ -288,9 +289,11 @@ const unassigned: AlertSource<{ id: number; code: string; restaurant: string; de
     const [config, rows] = await Promise.all([
       getBotConfig(),
       db
-        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt })
+        .select({ id: trips.id, code: trips.code, restaurant: trips.originRestaurantName, deliveryAddress: trips.deliveryAddress, createdAt: trips.createdAt, readyAt: trips.readyAt, dispatchAt: engineEvaluations.dispatchAt })
         .from(trips)
         .leftJoin(assignments, eq(assignments.tripId, trips.id))
+        // El plan del engine: moto elegida que espera a que deba salir. Con plan, la alerta cuenta desde su hora.
+        .leftJoin(engineEvaluations, and(eq(engineEvaluations.tripId, trips.id), eq(engineEvaluations.status, "waiting"), isNotNull(engineEvaluations.courierId)))
         // Un encargo lo asigna siempre la central: no es un pedido olvidado.
         .where(and(eq(trips.status, "pending"), eq(trips.kind, "delivery"), isNull(assignments.tripId))),
     ]);
@@ -666,7 +669,7 @@ export async function getVapidKeys(): Promise<VapidKeys> {
   return keys;
 }
 
-type Subscription = { id: number; endpoint: string; p256dh: string; auth: string; origin: string };
+export type Subscription = { id: number; endpoint: string; p256dh: string; auth: string; origin: string };
 
 const subscriptionColumns = {
   id: pushSubscriptions.id,
@@ -700,10 +703,23 @@ function subject(origin: string) {
 
 export type SendResult = "sent" | "gone" | "failed";
 
-async function sendOne(s: Subscription, message: PushMessage): Promise<SendResult> {
+/** El envío real; las pruebas lo cambian por uno simulado (`setWebPushSenderForTests`). */
+let deliver: typeof sendNotification = sendNotification;
+
+/** Solo para pruebas: sin argumentos, vuelve al envío real. */
+export function setWebPushSenderForTests(fn?: typeof sendNotification) {
+  deliver = fn ?? sendNotification;
+}
+
+/** `remove` borra de su tabla la suscripción que el navegador ya no acepta. */
+export async function sendOne(
+  s: Subscription,
+  message: PushMessage,
+  remove: (id: number) => Promise<unknown> = (id) => db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, id)),
+): Promise<SendResult> {
   const keys = await getVapidKeys();
   try {
-    await sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(message), {
+    await deliver({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(message), {
       TTL: ALERT_TTL_S,
       // Alta: Android la entrega enseguida aunque el celular esté en reposo.
       urgency: "high",
@@ -716,7 +732,7 @@ async function sendOne(s: Subscription, message: PushMessage): Promise<SendResul
     // 404/410: el celular ya no la acepta (desinstaló, bloqueó o cambió de
     // navegador). Se borra; si las vuelve a activar se crea otra.
     if (error instanceof WebPushError && (error.statusCode === 404 || error.statusCode === 410)) {
-      await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id));
+      await remove(s.id);
       return "gone";
     }
     const detail = error instanceof WebPushError ? `${error.statusCode} ${error.body}` : String(error);

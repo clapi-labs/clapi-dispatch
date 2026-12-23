@@ -9,7 +9,8 @@ import { env } from "../../env";
  * quien llama. `images`: cuántas fotos van en la petición.
  */
 export async function callOpenAi(init: { body: string; signal: AbortSignal }, images = 0): Promise<Response> {
-  const model = env.openai.chatModel;
+  // El modelo de la petición: las fotos van con otro (`env.openai.visionModel`).
+  const model = modelOf(init.body) ?? env.openai.chatModel;
   let response: Response;
   try {
     response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -25,4 +26,13 @@ export async function callOpenAi(init: { body: string; signal: AbortSignal }, im
   const body: unknown = response.ok ? await response.clone().json().catch(() => null) : null;
   await recordOpenAiUsage({ model, images, ok: response.ok, tokens: openAiTokens(body) });
   return response;
+}
+
+function modelOf(body: string): string | null {
+  try {
+    const model = (JSON.parse(body) as { model?: unknown }).model;
+    return typeof model === "string" ? model : null;
+  } catch {
+    return null;
+  }
 }

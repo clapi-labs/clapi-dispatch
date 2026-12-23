@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 
 import { completeCourierOnboarding, declareReturnDebt, db, getReturnDebt, openReturnDebts, schema, setWeekPaid, WEEKLY_DUES_KEY } from "@dispatch/shared/db";
 import { DUES_BLOCKED_TEXT } from "@dispatch/shared";
-import { bogotaDate, weekStart } from "@dispatch/shared/domain/week";
+import { addDays, bogotaDate, weekStart } from "@dispatch/shared/domain/week";
 import { closeTestDatabase, createConversation, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import {
@@ -379,7 +379,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         await tap(w, `returned:${trip.id}`);
         // No repite «devuelto»: la segunda vez el viaje ya está cancelado y se le dice que ya no es suyo.
         assert.equal(toCourier(w).length, 2);
-        assert.equal(plain(toCourier(w)[1].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[1].text), "Ese servicio ya no está a tu nombre");
         assert.equal((await getAssignment(trip.id)).finishedAt?.getTime(), finished?.getTime());
         assert.equal((await getTrip(trip.id)).status, "cancelled");
       });
@@ -463,7 +463,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
           outbox.length = 0;
           await tap(w, id);
           assert.equal(toCourier(w).length, 1, id);
-          assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏", id);
+          assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre", id);
         }
         const a = await getAssignment(trip.id);
         assert.deepEqual([a.seenAt, a.pickedUpAt, a.deliveredAt, a.customerWaitAt], [null, null, null, null], "ningún toque lo movió");
@@ -476,14 +476,14 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const { trip } = await ticketed(w);
         await db.update(schema.trips).set({ status: "cancelled" }).where(eq(schema.trips.id, trip.id));
         await tap(w, `picked:${trip.id}`);
-        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre");
         assert.equal((await getAssignment(trip.id)).pickedUpAt, null);
       });
 
       it("de un viaje que no existe", async () => {
         const w = await world();
         await tap(w, "picked:99999");
-        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre 🙏");
+        assert.equal(plain(toCourier(w)[0].text), "Ese servicio ya no está a tu nombre");
       });
 
       it("un botón que no es del flujo del motorizado no cambia nada", async () => {
@@ -684,13 +684,39 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         assert.equal(classified.length, 1);
       });
 
-      it("con un pedido activo se bloquea y se le dice que termine primero", async () => {
+      it("con un pedido activo no se desconecta de golpe: termina lo que lleva y no recibe más", async () => {
         const w = await world();
         const { trip } = await ticketed(w);
         await write(w, "desactivado");
-        assert.equal((await getCourier(w.courier.id)).status, "busy", "no se desconecta");
-        assert.equal(plain(toCourier(w)[0].text), "Termina primero lo que llevas y vuelve a escribir desactivado.");
+        const row = await getCourier(w.courier.id);
+        assert.equal(row.status, "busy", "sigue con lo que lleva");
+        assert.ok(row.shiftEndingAt, "queda marcada como terminando");
+        assert.match(plain(toCourier(w)[0].text), /No te vamos a asignar más pedidos\. Termina lo que llevas y quedas desconectado solo/);
         assert.equal((await getTrip(trip.id)).status, "en_route");
+      });
+
+      it("al entregar lo último queda desconectada sola", async () => {
+        const w = await world();
+        const { trip } = await ticketed(w);
+        await write(w, "desactivado");
+        await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
+        await courier.markDelivered(trip.id, "customer", { id: w.courier.id, phone: w.courier.phone });
+        const row = await getCourier(w.courier.id);
+        assert.equal(row.status, "offline");
+        assert.equal(row.shiftEndingAt, null);
+      });
+
+      it("si se arrepiente antes de terminar, «activo» la deja recibiendo pedidos otra vez", async () => {
+        const w = await world();
+        const { trip } = await ticketed(w);
+        await write(w, "desactivado");
+        outbox.length = 0;
+        await write(w, "activo");
+        assert.equal((await getCourier(w.courier.id)).shiftEndingAt, null);
+        assert.match(plain(toCourier(w)[0].text), /sigues en turno/);
+        await setAssignment(trip.id, { seenAt: minutesAgo(8), pickedUpAt: minutesAgo(2) });
+        await courier.markDelivered(trip.id, "customer", { id: w.courier.id, phone: w.courier.phone });
+        assert.equal((await getCourier(w.courier.id)).status, "available");
       });
 
       it("con el pedido ya entregado sí puede desconectarse", async () => {
@@ -845,7 +871,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       const conversation = await getConversation(w.courierConversation.id);
       assert.equal(conversation.botPaused, true);
       assert.equal(conversation.escalationReason, `Novedad de Pedro Gómez (${second.trip.code}, ${first.trip.code}): Se accidentó`);
-      assert.equal(plain(toCourier(w)[0].text), "Recibido 🙏 La central ya te contacta.");
+      assert.equal(plain(toCourier(w)[0].text), "Recibido. La central ya te contacta.");
       assert.equal(toCourier(w)[0].replyTo, null);
       // Conserva lo que lleva: nada se devuelve ni se cancela.
       assert.equal((await getTrip(first.trip.id)).status, "en_route");
@@ -935,7 +961,7 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
         const conversation = await getConversation(w.courierConversation.id);
         assert.equal(conversation.botPaused, true);
         assert.equal(conversation.escalationReason, `Novedad de Pedro Gómez (${trip.code}): No se pudo leer su mensaje`);
-        assert.equal(plain(toCourier(w)[0].text), "Recibido 🙏 La central ya te contacta.");
+        assert.equal(plain(toCourier(w)[0].text), "Recibido. La central ya te contacta.");
       });
     }
 
@@ -1069,7 +1095,9 @@ describe("courier.ts: flujo del motorizado (Postgres)", { skip: integrationSkip 
       async function owesOldWeek(w: World) {
         await db.insert(schema.settings).values({ key: WEEKLY_DUES_KEY, value: { desde: "2020-01-06" } });
         const { trip } = await assignedTrip(w);
-        const at = new Date(Date.now() - 21 * 24 * 60 * 60_000);
+        // Al mediodía de hace tres semanas: entre la medianoche y la 1:30 la jornada todavía es la del día
+        // anterior, y la semana del cuadre salía distinta de `weekStart(bogotaDate(at))` (fallaba los lunes de madrugada).
+        const at = new Date(`${addDays(bogotaDate(new Date()), -21)}T12:00:00-05:00`);
         await setAssignment(trip.id, { deliveredAt: at, finishedAt: at, deliveryPlace: "customer" });
         await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
         await db.update(schema.couriers).set({ status: "offline" }).where(eq(schema.couriers.id, w.courier.id));

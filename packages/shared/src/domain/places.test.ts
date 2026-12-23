@@ -23,7 +23,7 @@ describe("placeOnly", () => {
 
   it("los textos", () => {
     assert.match(servedPlaceText("Jamundí"), /^¡Sí! Llegamos a Jamundí 🙌 El precio depende de la dirección/);
-    assert.equal(notServedPlaceText("Palmira"), "Qué pena 🙏 A Palmira no llegamos: manejamos Cali y Jamundí.");
+    assert.equal(notServedPlaceText("Palmira"), "Qué pena. A Palmira no llegamos: manejamos Cali y Jamundí.");
   });
 });
 
@@ -51,6 +51,13 @@ describe("onlyOneOf", () => {
 
   it("«solo este domicilio», «solo el último»: se queda el último que llegó (Succulentas, 10/12)", () => {
     for (const t of ["no, solo este domicilio", "solo este", "Solo es este pedido", "solo el último", "solo el nuevo"]) assert.deepEqual(onlyOneOf(t, entregas), [1], t);
+  });
+
+  it("«solo este» señalando uno: se queda ese, no el último; y las formas «solo sale este», «solo tengo pendiente este» (22/12)", () => {
+    assert.deepEqual(onlyOneOf("solo este", entregas, 0), [2], "señaló el primero");
+    assert.deepEqual(onlyOneOf("solo este", entregas, 1), [1], "señaló el segundo");
+    assert.deepEqual(onlyOneOf("solo este", entregas, null), [1], "sin señalar, el último");
+    for (const t of ["No, solo sale este pedido", "Solo tengo pendiente este", "SOLO ESTE", "Por ahora solo este"]) assert.deepEqual(onlyOneOf(t, entregas), [1], t);
   });
 
   it("«la 2», «el primero» solos: de la lista numerada", () => {

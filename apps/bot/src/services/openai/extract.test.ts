@@ -22,6 +22,21 @@ describe("parseDelivery: el valor a cobrar", () => {
   });
 });
 
+describe("parseDelivery: el teléfono del cliente", () => {
+  it("un número de otro país con su indicativo es válido y no se duda de él", () => {
+    for (const phone of ["+49 1512 3456789", "4915123456789", "+1 305 555 0101", "+58 414 1234567"]) {
+      const d = parseDelivery({ telefonoCliente: phone });
+      assert.equal(d.telefonoCliente, phone.replace(/\D/g, ""), phone);
+      assert.equal(d.dudas, null, phone);
+    }
+  });
+
+  it("un celular colombiano con un dígito de más o de menos sigue dudoso", () => {
+    for (const phone of ["30012345671", "300123456"]) assert.deepEqual(parseDelivery({ telefonoCliente: phone }).dudas, ["telefonoCliente"], phone);
+    assert.equal(parseDelivery({ telefonoCliente: "+57 300 1234567" }).dudas, null);
+  });
+});
+
 describe("parseDelivery: una hora la convierte el código, no el modelo", () => {
   // Lunes 14/12, 14:37 en Cali (19:37 UTC).
   const at = (hhmm: string) => new Date(`2026-12-14T${hhmm}:00-05:00`);
@@ -191,6 +206,19 @@ describe("interpretMessage: el modelo marca confuso o no devuelve la dirección"
     const out = await interpretMessage("Para mañana a las 4:40 pm", emptyDraft());
     assert.equal(out.otherDay, true);
     assert.equal(out.fields.entregas[0].listoEnMinutos, null);
+  });
+
+  it("con la fecha de hoy no es otro día y la hora cuenta (16/12)", async () => {
+    // Miércoles 16 de diciembre, 2:50 pm en Cali.
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-16T19:50:00Z") });
+    try {
+      modelSays({ entregas: [{ direccionEntrega: "Carrera 8 # 9-10", listoALas: "19:30", otroDia: true }] });
+      const out = await interpretMessage("Hoy miercoles 16 de diciembre\n7:30 pm\nCarrera 8 #9-10", emptyDraft());
+      assert.equal(out.otherDay, false);
+      assert.equal(out.fields.entregas[0].listoEnMinutos, 280);
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   it("si OpenAI falla, no se confunde con un mensaje confuso", async () => {
