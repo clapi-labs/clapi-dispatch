@@ -2,14 +2,68 @@
 
 **Lo que falta, en un solo lugar.** Los demás documentos describen cómo funciona el sistema hoy; lo pendiente, las preguntas abiertas y las decisiones que faltan van aquí y en ningún otro lado. Cómo se trabaja (ramas, PR, pruebas): [README](../README.md).
 
-Estado al 9 de diciembre de 2026 (noche). Lo que ya está probado, y dónde: [PRUEBAS](PRUEBAS.md).
+Estado al 23 de diciembre de 2026. Lo que ya está probado, y dónde: [PRUEBAS](PRUEBAS.md). Las secciones 1 a 3 y «Después de salir» son del 9/12, antes del piloto, y **no se han revisado desde entonces**: antes de tomar algo de ahí, confirmar que sigue vigente.
 
 ## Dónde estamos
 
-- **Producción** corre lo mismo que staging (PR #173, `9298e3e`, 9/12) y **el bot está prendido** en el número oficial. Tiene cargada la configuración real, copiada de staging: tabla de tarifas, reglas de precio, 80 zonas, los restaurantes, km por calle y el engine en `manual`. El video de activación ya está subido. El 9/12 se hizo una prueba de punta a punta con un celular como restaurante y otro como domiciliario, y funcionó como en staging. Los datos de esa prueba se borraron.
-- **Staging** (`dev`, despliegue automático) es donde se prueba cada ajuste antes de pasarlo a producción. Lo están probando restaurantes reales con el simulador de motos encendido.
-- **Domiciliarios:** los 19 están en Flota de producción con Traccar configurado (3/12). El día de la salida cada uno escribe «hola» al número oficial y hace la activación ([FLUJO-DOMICILIARIO](FLUJO-DOMICILIARIO.md), «Activación»).
+- **Producción** corre `714e78b` (22/12). El bot está prendido en el número oficial desde el 10/12 con restaurantes reales, y la app de los domiciliarios se usa desde el 17/12 (con avisos al celular desde el 20/12). `main` va dos PR adelante (#321 y #322) y falta desplegarlos: ver «Lo inmediato».
+- **Staging** (`dev`, despliegue automático) corre `8aa17ea`: es donde se prueba cada ajuste antes de pasarlo a producción.
 - **Capacidad:** la prueba de carga del 1/12 aguanta 10 veces la hora pico de 500 servicios al día sin errores ([CAPACIDAD](CAPACIDAD.md), «Prueba de carga del despacho»).
+- **Cómo se trabaja:** una rama desde `dev`, PR a `dev` (staging), y de `dev` a `main` con despliegue manual (`deploy-prod` con el hash de `main`) solo con el visto bueno del dueño. No hay issues abiertas: lo pendiente está aquí.
+
+## Lo inmediato
+
+- **Desplegar a producción el #321 y el #322** (ya en `main`, `263d45f`). El #321 es el cambio del bot en cotizaciones y pedidos señalados («Cotizar solo cotiza»; [BOT](BOT.md), «Señalar un pedido de arriba»): primero probarlo en staging (dos direcciones cotizadas y señalar la primera con «este en 10»; dos direcciones en el mismo mensaje siguen juntas; con el resumen a la vista se juntan como antes). El #322 es el script del aviso masivo a restaurantes.
+- **Aviso masivo a restaurantes:** el mensaje de recomendaciones del 19/12 llegó a 45 de 77 restaurantes; faltan 32 (estaban fuera de las 24 h). Con el script del #322, mandarlo a quienes escribieron en las últimas 24 horas y repetir con el resto.
+- **Ramas y PR sueltos:**
+  - PR #252, «Crear encargo» desde el chat de un restaurante (Moncada, 16/12): tiene conflictos; rebasar sobre `dev` o cerrarlo.
+  - `fix/no-recibir-pedidos` (16/12, sin PR): `orders_stopped`, para dejar de recibir pedidos nuevos sin callar al bot cuando no hay motos. Rebasar y subir, o descartar.
+  - `chore/acceso-viejopipe` (19/12, sin PR): acceso al servidor para viejopipe.
+  - Cambios sin commit: `door.ts` y su prueba (rama `fix/puerta-en-la-misma-linea`), `messaging.ts` (rama `fix/mensajes-largos-moto`), y en la carpeta principal `CLAUDE.md`, `apps/portal/AGENTS.md` y los prompts de video de `docs/`. Hay dos stashes viejos.
+  - Dependabot: seis PR abiertos (#123, #124, #138, #139, #140, #176).
+
+## Bot: lo que sigue
+
+De la revisión de chats del 12 al 21/12 (quién tiene más roces con el bot y por qué), y del plan de mejoras del 19/12 (solo queda lo que no se hizo).
+
+**De la revisión del 22/12**
+- **La cita de un «Gracias» se pega al pedido nuevo del mismo lote.** `bot/turns.ts` toma la primera cita (`replyTo ??=`) para todos los mensajes juntos. Caso 747 (21/12, pasó a la central un pedido nuevo) y Delicias de Isa (foto con «Listo» citando el «entregado» anterior, 3 veces). La cita debe valer solo para el mensaje que la trae, y un cambio de dirección sobre un pedido citado solo se acepta si el texto dice que es un cambio.
+- **«Listo», «Ok» o «?» cuentan como intento fallido.** Con `MAX_CLARIFICATION_ATTEMPTS = 2`, dos seguidos pasan a la central (Panadería la Fortaleza, 21/12: respondió «Listo» al «¿en cuánto tiempo?»). Responder lo preguntado (el precio de «¿cuánto vale?») antes de pedir el resto, y que «Listo» a la pregunta del tiempo valga como «ya está listo».
+- **Notas de voz** (54 en 12 días, 15 de L'mangue): que el bot pause el chat sin responder y deje el motivo «Nota de voz: escúchala», para que la central la escuche (las alertas al celular ya cubren los chats pausados). Opcional: un «Recibido 🙏» a los 3 min si nadie contestó.
+- **Reclamar «No encuentro el tiempo» a un mensaje que no era un intento** (L'mangue, 21/12): con la pregunta del tiempo abierta, un mensaje sin tiempo ni datos no se regaña; la pregunta sigue abierta.
+- **Un agradecimiento con más palabras** («Muchas gracias… todos los domis de hoy») pasó a la central: el modelo lo marcó confuso. Reconocer como agradecimiento todo mensaje que empiece con «gracias» y no traiga números ni pedido, y **guardar siempre la lectura del modelo** (`messages.extraction` queda vacío en esos mensajes y no se pudo auditar).
+- Un 20% de los traspasos a la central no tuvo ningún mensaje de ella en una hora (la mediana es menos de 1 minuto). Medir cuántos necesitaban respuesta.
+- **Restaurantes con más roces para repasar** (episodios de la central por cada 100 viajes): Insane Burguer, Tortas del Gordo, Panadería la Fortaleza, L'mangue y Koi Sushi; Kiosco Caney tiene el mayor número de avisos del bot a la central. Un mensaje de cómo pedir (todo en un solo mensaje, citar el pedido para confirmar) o una llamada de acompañamiento a los cinco primeros.
+
+**Restos del plan de mejoras del 19/12** (`PLAN-MEJORAS-BOT`, el archivo sigue sin commit)
+- 6.5 «Veo dos direcciones» cuando completan la misma (Insane, 17/12).
+- El cobro justo después de confirmar («son 120.500 en efectivo»): lo lee el modelo y no tiene prueba propia.
+- 6.7 doble respuesta con mensajes partidos.
+- 6.8 Places con placa `-00`.
+- 6.9 motivo de cada pase a la central.
+- El aviso a la central de un borrador sin confirmar a los 10 min (el recordatorio de 3 min lo cubre en parte).
+- Alertas 3.3 («moto no ha leído» con la app: primero medir) y 3.4.
+
+## Portal: direcciones en el celular
+
+Pedido del dueño (23/12): **mejorar el apartado de direcciones en el celular, porque a veces no deja marcarlas bien**, y que el cliente pueda agregar un restaurante sin saber las coordenadas, con Google ayudando a ubicarlo. **Hecho el 23/12** (mapa de «Direcciones» y formulario de «Restaurantes»; detalle en [DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Registrar restaurantes»):
+- El mapa (`components/AddressMap.tsx`): puntos con zona táctil grande, el punto elegido se arrastra para afinarlo, el mapa de «Direcciones» ocupa buena parte de la pantalla del celular, los botones de zoom son más grandes, y en pantallas táctiles hay una mira en el centro con el botón **«Marcar aquí»** (se mueve el mapa hasta que la mira quede sobre el lugar; el dedo no tapa nada).
+- Restaurantes: se escribe la dirección y **«Ubicar con Google»** pone el pin en un mapa del formulario para revisarlo y ajustarlo; las coordenadas pasan a un campo plegado opcional.
+
+Falta: **probarlo en un celular real** (Android y iPhone) con una dirección que antes no dejaba marcar, y con Google de verdad en staging (el servidor tiene la llave; en la prueba local se usó un bot de mentiras). Si algo sigue sin dejar marcar bien, anotar cuál pantalla y qué pasa.
+
+## Tiempos y ruta con la app
+
+Qué pasó el 16/12, qué se decidió y cómo leer los datos: [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md). Desde el 17/12 los domiciliarios usan la app: el algoritmo se toca en sintonía con ella.
+- Correr `docs/sql/tiempos-prometido-vs-real.sql` con el 16/12 en producción y anotar los números en el documento: separa si la diferencia es de la ruta, del aviso perdido o del cálculo.
+- Guardar con la app el orden de paradas que se le dio a cada moto y la hora real de cada parada, para medir si siguió la ruta (hoy no se puede saber).
+- Prometer con hora, desde que la comida está lista, y decir la espera real antes de confirmar cuando la demanda es alta o muy alta: «llega a las 12:25, 15 min después de que esté lista; no confirmes si no estás de acuerdo».
+- Margen para el domiciliario dentro de la promesa, calibrado con datos; tiempo por parada por tipo (recoger / entregar) con lo que mida la app.
+- Si el domiciliario se demora, recalcular las paradas que siguen, avisar al restaurante que espera y reasignar si no llega a tiempo.
+- Que el bot no contradiga la promesa después de confirmar: «¿cómo va?» parte de la hora prometida (hoy calcula otra en línea recta), y el aviso de quién va confirma la hora o dice la nueva.
+- Decidir si se le dice al restaurante cuándo llega donde el cliente (hoy solo se promete la recogida).
+- En demanda normal y alta, que mande llegar a tiempo y no la equidad (hoy pesa 0,35 en normal y 0,10 en alta).
+- Revisar con los datos de la app: velocidad, `T_PARADA_MIN`, margen de despacho, cupo, tope en la maleta, escala de la promesa y umbrales de demanda. «Muy alta» no se ha visto en la calle: ver qué hace cuando se active.
 
 ## 1. Para salir a producción
 
@@ -53,7 +107,7 @@ Se mandan en un solo mensaje. Varias tareas dependen de ellas.
 
 ## Rutas del algoritmo (20/12, siguiente después de la pestaña «Ruta»)
 
-El 20/12 hubo 10 rutas ilógicas de 135 decisiones (1 a 4 los días anteriores): rutas al menos 1,2 km y 25 % más largas que el mejor orden posible, medidas por calle. Lo que hay que cambiar:
+Después salieron los engines 2026.12.10 (la ruta se escoge por lo que esperan los clientes) y 2026.12.11 (reglas del cliente, el pedido cercano se entrega directo y la moto que está en el restaurante se lo lleva): revisar cuáles de estos puntos cubrieron y tachar lo hecho. El 20/12 hubo 10 rutas ilógicas de 135 decisiones (1 a 4 los días anteriores): rutas al menos 1,2 km y 25 % más largas que el mejor orden posible, medidas por calle. Lo que hay que cambiar:
 
 - **Reorganizar toda la ruta, no solo meter el pedido nuevo en un hueco** (`mejor_insercion` respeta el orden de lo que ya tiene): N-30 quedó «recoge, entrega, recoge el nuevo, lo entrega, recoge otro» con 16,5 km donde había una de 10,5. Si el domiciliario ordenó la suya en «Ruta», respetarla.
 - **El canje de la maleta (2026.12.8) se acumula:** cada pedido nuevo compara contra la ruta de ese momento, y N-73 (Franco) quedó 41 min en la maleta con dos canjes seguidos. Contar lo que ya se retrasó a ese cliente y poner un tope al tiempo en la maleta.
@@ -64,10 +118,10 @@ El 20/12 hubo 10 rutas ilógicas de 135 decisiones (1 a 4 los días anteriores):
 
 La primera versión está en [APP-MOTORIZADOS](APP-MOTORIZADOS.md). Desde el 20/12 el domiciliario puede cambiar el orden de su ruta (pestaña «Ruta», arrastrando) y ve el teléfono del restaurante. Falta:
 
-- **Mandar el enlace a los 19 domiciliarios** el día de la salida: escriben «hola» o «app» (así la ventana de 24 h de WhatsApp está abierta), o la central lo manda desde Flota a quien haya escrito hoy.
+- **Que cada domiciliario active los avisos** en su celular (Android: sonido y vibración del canal de notificaciones al máximo). Sin eso no se enteran del pedido con la app cerrada.
 - **El reloj, de la pantalla a los avisos** ([APP-MOTORIZADOS](APP-MOTORIZADOS.md), «A tiempo o atrasado»): recordarle por WhatsApp o push cuando le toca salir y no se ha movido en 5 min; contar en el engine lo que se demora en cada parada (la entrega o la recogida que tarda más de lo calculado retrasa lo que sigue); y, con pruebas, avisar al restaurante que la moto llega más tarde. Calibrar los márgenes (`TIMING`) y medir el viaje con OSRM como el engine en producción.
 - **Probarla con un domiciliario real** en staging antes de prender «reemplaza a WhatsApp» en producción: ver si el aviso corto y el sonido bastan para enterarse de un pedido con el celular bloqueado.
-- **Alertas push a su celular** (hoy solo vibra y suena con la app abierta; el aviso con la app cerrada es la línea de WhatsApp).
+- **Avisos push:** hechos el 20/12 (título corto con el código primero, sonido y vibración con la app abierta, nada en la barra si la app está a la vista, y un aviso fuerte al marcar «entregado»). Lo que una notificación web no puede hacer (tono largo propio, pantalla completa sobre el bloqueo, vibración que se repita) es lo que cubriría la app Android nativa de abajo.
 - **Pendientes del turno** (la cuarta pestaña del diseño: devolver el datáfono a la central, entregar el efectivo): la central no tiene dónde crearlos todavía.
 - **GPS desde la app**, para no depender de Traccar Client (en segundo plano un navegador no reporta bien).
 - **Ver en Flota quién está «terminando»** el turno (`couriers.shift_ending_at`): hoy la central lo ve como ocupado hasta que cierra lo último.
@@ -101,7 +155,7 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Detalles de texto: quedan «¡!» en algunos mensajes; una dirección de un barrio con zona que salió sin cobertura (¿falta zona?).
 - Sin confirmación para restaurantes de confianza, y registro de restaurantes nuevos con botones.
 - Direcciones que el mapa no ubica: guardar las que la central aprobó sin punto para que alguien las marque en el mapa con calma, y la próxima vez se cotice sola.
-- Pendientes del 16/12 (fallas del piloto), sin hacer:
+- Pendientes del 16/12 (fallas del piloto). Las preguntas de estado calmadas y la central solo en casos graves se hicieron el 19/12; queda:
   - Consulta de demora o estado con 2 o más pedidos: preguntar siempre «¿por cuál pedido?» con botones, también cuando viene como reclamo (hoy con reclamo responde el estado de cada uno).
   - Reclamos sueltos («???», «¿y?») y quejas: pasarlos a la central con un motivo claro antes del «Te transferiré», en vez de insistir con la misma pregunta.
   - Doble respuesta a una misma ráfaga (el precio y 8 s después otro «Anotado» con la misma pregunta): no se logró reproducir; revisar con los registros de un caso real.
@@ -127,7 +181,7 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - App Android nativa (envoltura de la app del domiciliario) para el aviso fuerte de pedido nuevo con la app cerrada: tono largo propio, vibración y pantalla completa sobre el bloqueo, y un servicio activo que ayude al GPS. Una notificación web no puede hacerlo (docs/APP-MOTORIZADOS.md, «Avisos en el celular»). 19 de 20 domiciliarios usan Android.
 
 **Mantenimiento**
-- PR de Dependabot pendientes (#123, #124, #137 a #140).
+- PR de Dependabot pendientes (#123, #124, #138, #139, #140, #176).
 - Respaldo de la base cifrado y fuera del servidor, con 30 días: hoy queda en el mismo disco (7 días) más los backups de Hetzner ([SEGURIDAD](SEGURIDAD.md), «Backups»).
 - Copia aparte de `terraform.tfstate` de cada entorno.
 
@@ -163,4 +217,7 @@ Por objetivo, con su PR. El detalle de cada tema está en su documento.
 | Demanda alta y tiempos | Margen de despacho por viaje, cupo de 5, tiempo antes de confirmar con techo de 40 min, hora prometida y reservas en ráfaga, página Tiempos (prometido contra real), escenarios automáticos del bot | #164–#168, #170, #171 |
 | Domiciliario | Mensajes y botones por fase, pendientes de regreso, «desactivado», quitado de la flota, GPS con Traccar, activación con consentimiento y video | #44, #52, #70, #134, #129, #130 |
 | Portal | Alertas al celular, cancelar con cobro, imágenes en los chats, Finanzas semanal con PDF, login corto y enlaces de un solo uso | #46, #87, #141, #105, #104, #122 |
+| Bot, tandas del 19 al 22/12 | Cancelar con confirmación, «venir a cancelar» es pagar, un solo pedido por confirmación doble, «Sin domiciliario» que respeta el plan del engine; torre y apto en cualquier orden, «ayuda» a la central, recados al domiciliario, «ya está listo» sin el modelo, fotos ampliadas (#282); recordatorio a los 3 min del resumen sin confirmar, preguntas de estado calmadas; cotizar solo cotiza y señalar un pedido de arriba lo retoma; teléfono de otro país (#287); pedido diferido visible en la app (#285) | #290, #292, #293, #294, #295, #296, #321 |
+| Domiciliario, 17 al 21/12 | App del domiciliario en uso, ruta editable en la pestaña «Ruta», avisos push al celular, reporte del día como aviso y no por WhatsApp, avisos de pedido nuevo por la app con respaldo a los 90 s | #269, #304, #305 |
+| Portal, 23/12 | Marcar direcciones en el celular (mira y «Marcar aquí», punto arrastrable, zona táctil grande) y agregar un restaurante con «Ubicar con Google», sin coordenadas | PR de `feat/direcciones-celular-y-restaurante-con-google` |
 | Pruebas | Pruebas de integración con Postgres real y cobertura del flujo del restaurante, del domiciliario y del portal | #95–#99, #101 |

@@ -1,12 +1,11 @@
 name: CI
 
-# En todo PR hacia dev o main, y en el push a main. Al hacer merge en dev o main
-# se construyen las imágenes (images.yml).
+# En todo PR hacia dev o main. El push a main no lo repite: es el mismo commit
+# que ya pasó en el PR. Al hacer merge en dev o main se construyen las imágenes
+# (images.yml).
 on:
   pull_request:
     branches: [main, dev]
-  push:
-    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
