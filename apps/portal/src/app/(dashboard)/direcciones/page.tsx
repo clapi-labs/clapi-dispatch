@@ -162,7 +162,8 @@ export default function DireccionesPage() {
               </p>
             </div>
 
-            <div className="h-80 lg:h-96">
+            {/* En el celular el mapa ocupa buena parte de la pantalla: con el dedo hace falta espacio para mover el mapa y acertar. */}
+            <div className="h-[60svh] min-h-80 lg:h-96">
               <AddressMap markers={markers} chosen={chosen} onChoose={setChosen} />
             </div>
             <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
@@ -172,7 +173,10 @@ export default function DireccionesPage() {
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#2563eb] align-middle" />Dirección parecida</span>
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#d97706] align-middle" />El que elegiste</span>
             </p>
-            <p className="text-xs text-ink-2">Toca un punto o el lugar exacto en el mapa para elegirlo.</p>
+            <p className="text-xs text-ink-2">
+              Toca un punto o el lugar exacto en el mapa para elegirlo, y arrastra el amarillo para afinarlo. En el celular también puedes mover el mapa hasta que la mira quede sobre
+              el lugar y tocar «Marcar aquí».
+            </p>
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <button
