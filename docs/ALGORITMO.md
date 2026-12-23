@@ -270,6 +270,8 @@ En el portal, la tarjeta del viaje muestra **«Promesa vencida»** cuando pasó 
 
 ### Prometido contra real
 
+Qué pasó el primer día de los cuatro niveles, qué se decidió y la consulta que separa de dónde viene la diferencia: [TIEMPOS-Y-RUTA](TIEMPOS-Y-RUTA.md).
+
 Issue #163. Para ajustar con datos la escala de tiempos (#160), la velocidad, el margen y el tiempo por parada (#159), cada viaje guarda lo que se le dijo al restaurante (`promised_pickup_min`, `promised_pickup_at`) y lo que calculó el engine al confirmar (`estimated_pickup_min`, sin redondear). La llegada real al restaurante es «Llegué» (`assignments.at_pickup_at`); si no lo marcó, «Recogí».
 
 En el portal, **Tiempos** (escritorio; solo para los desarrolladores, las cuentas de `PORTAL_ADMIN_EMAILS`, por ejemplo `dev`; sin la variable no la ve nadie) muestra por día, con los domicilios entregados:
