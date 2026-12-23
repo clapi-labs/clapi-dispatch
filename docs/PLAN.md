@@ -46,14 +46,11 @@ De la revisión de chats del 12 al 21/12 (quién tiene más roces con el bot y p
 
 ## Portal: direcciones en el celular
 
-Pedido del dueño (23/12): **mejorar el apartado de direcciones en el celular, porque a veces no deja marcarlas bien.**
+Pedido del dueño (23/12): **mejorar el apartado de direcciones en el celular, porque a veces no deja marcarlas bien**, y que el cliente pueda agregar un restaurante sin saber las coordenadas, con Google ayudando a ubicarlo. **Hecho el 23/12** (mapa de «Direcciones» y formulario de «Restaurantes»; detalle en [DIRECCIONES-Y-ZONAS](DIRECCIONES-Y-ZONAS.md), «Registrar restaurantes»):
+- El mapa (`components/AddressMap.tsx`): puntos con zona táctil grande, el punto elegido se arrastra para afinarlo, el mapa de «Direcciones» ocupa buena parte de la pantalla del celular, los botones de zoom son más grandes, y en pantallas táctiles hay una mira en el centro con el botón **«Marcar aquí»** (se mueve el mapa hasta que la mira quede sobre el lugar; el dedo no tapa nada).
+- Restaurantes: se escribe la dirección y **«Ubicar con Google»** pone el pin en un mapa del formulario para revisarlo y ajustarlo; las coordenadas pasan a un campo plegado opcional.
 
-La central marca en un mapa de la pantalla «Direcciones» (`app/(dashboard)/direcciones/page.tsx` con `components/AddressMap.tsx`, Leaflet) el punto de una dirección que el mapa no ubicó, y el bot toma ese punto. Hoy se marca con un toque sobre el mapa; el punto elegido no se puede arrastrar para afinarlo y no hay un paso para confirmarlo. Causas por verificar (falta reproducirlo en un celular real, Android y iPhone):
-- Un toque que el navegador entiende como mover o acercar el mapa no marca nada.
-- Los puntos que ya están en el mapa son pequeños (14 px): un toque cerca de uno elige ese punto y no el lugar tocado.
-- El dedo tapa el sitio exacto, y sin poder arrastrar el punto no hay cómo corregirlo.
-
-Qué hacer: reproducirlo en el celular y arreglarlo con puntos más grandes para el dedo, un punto que se arrastra, un botón claro para confirmar (y otro para deshacer), y zoom al abrir cerca de la dirección. Revisar también el panel de consulta de dirección en Conversaciones (`AdvisorQueryPanel`), donde la central responde si la dirección es válida y cuánto vale. **Criterio de éxito:** marcar tres direcciones seguidas con el pulgar, sin errores y sin acercar a mano.
+Falta: **probarlo en un celular real** (Android y iPhone) con una dirección que antes no dejaba marcar, y con Google de verdad en staging (el servidor tiene la llave; en la prueba local se usó un bot de mentiras). Si algo sigue sin dejar marcar bien, anotar cuál pantalla y qué pasa.
 
 ## Tiempos y ruta con la app
 
@@ -179,7 +176,6 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
 - Desactivar un usuario del portal desde la pantalla (hoy solo en la base, [SEGURIDAD](SEGURIDAD.md)).
 - Buscador y «cargar más» en Conversaciones; buscar por restaurante en Viajes.
 - «Pedir ubicación» en Flota a una moto sin señal (fuera de 24 h necesita una plantilla aprobada por Meta).
-- **Direcciones en el celular:** marcarlas bien con el dedo (ver «Portal: direcciones en el celular», arriba).
 
 - **Sin WhatsApp al domiciliario** (fase 1 hecha: el aviso de pedido nuevo va por la app con respaldo a los 90 s; ver docs/APP-MOTORIZADOS.md). Fases siguientes: (2) cancelaciones, pedidos quitados, cambios y «la comida ya está lista» solo por la app, con respaldo por WhatsApp si no se abre en 60 s; (3) el cierre del día: hecho, va como aviso «Mira tu reporte de hoy» que abre Finanzas en la app (docs/FLUJO-DOMICILIARIO.md); (4) avisos de GPS y de conexión por la app. Medir antes: cuántos avisos salen por push y cuántos caen al respaldo.
 - App Android nativa (envoltura de la app del domiciliario) para el aviso fuerte de pedido nuevo con la app cerrada: tono largo propio, vibración y pantalla completa sobre el bloqueo, y un servicio activo que ayude al GPS. Una notificación web no puede hacerlo (docs/APP-MOTORIZADOS.md, «Avisos en el celular»). 19 de 20 domiciliarios usan Android.
@@ -223,4 +219,5 @@ Por objetivo, con su PR. El detalle de cada tema está en su documento.
 | Portal | Alertas al celular, cancelar con cobro, imágenes en los chats, Finanzas semanal con PDF, login corto y enlaces de un solo uso | #46, #87, #141, #105, #104, #122 |
 | Bot, tandas del 19 al 22/12 | Cancelar con confirmación, «venir a cancelar» es pagar, un solo pedido por confirmación doble, «Sin domiciliario» que respeta el plan del engine; torre y apto en cualquier orden, «ayuda» a la central, recados al domiciliario, «ya está listo» sin el modelo, fotos ampliadas (#282); recordatorio a los 3 min del resumen sin confirmar, preguntas de estado calmadas; cotizar solo cotiza y señalar un pedido de arriba lo retoma; teléfono de otro país (#287); pedido diferido visible en la app (#285) | #290, #292, #293, #294, #295, #296, #321 |
 | Domiciliario, 17 al 21/12 | App del domiciliario en uso, ruta editable en la pestaña «Ruta», avisos push al celular, reporte del día como aviso y no por WhatsApp, avisos de pedido nuevo por la app con respaldo a los 90 s | #269, #304, #305 |
+| Portal, 23/12 | Marcar direcciones en el celular (mira y «Marcar aquí», punto arrastrable, zona táctil grande) y agregar un restaurante con «Ubicar con Google», sin coordenadas | PR de `feat/direcciones-celular-y-restaurante-con-google` |
 | Pruebas | Pruebas de integración con Postgres real y cobertura del flujo del restaurante, del domiciliario y del portal | #95–#99, #101 |

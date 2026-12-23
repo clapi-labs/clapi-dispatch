@@ -19,5 +19,5 @@ export async function POST(request: Request) {
 
   const outcome = await geocodeAddress(text);
   if (outcome.kind !== "found") return Response.json({ found: false, reason: outcome.kind });
-  return Response.json({ found: true, location: outcome.location, neighborhood: outcome.neighborhood ?? null });
+  return Response.json({ found: true, location: outcome.location, neighborhood: outcome.neighborhood ?? null, place: outcome.place ?? null });
 }

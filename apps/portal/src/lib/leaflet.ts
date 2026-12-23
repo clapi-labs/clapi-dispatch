@@ -51,5 +51,7 @@ export const LEAFLET_CSS = `
 .leaflet-bar{border:1px solid #e9e6f1;border-radius:6px;background:#fff;overflow:hidden}
 .leaflet-bar a{display:block;width:32px;height:32px;line-height:32px;text-align:center;text-decoration:none;color:#0d0b14;font-size:18px;font-weight:600}
 .leaflet-bar a+a{border-top:1px solid #e9e6f1}
+.leaflet-touch .leaflet-bar a{width:40px;height:40px;line-height:40px}
+.leaflet-marker-draggable{cursor:move}
 .leaflet-tooltip{position:absolute;padding:2px 6px;background:#fff;color:#0d0b14;border:1px solid #e9e6f1;border-radius:4px;white-space:nowrap;font-size:12px;pointer-events:none}
 `;

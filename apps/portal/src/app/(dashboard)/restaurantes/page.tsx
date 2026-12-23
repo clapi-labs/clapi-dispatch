@@ -5,11 +5,13 @@ import { formatClock, type ServiceHours } from "@dispatch/shared/domain/service-
 import { Check, Clock, ExternalLink, Info, MapPin, Pencil, Plus, Search, Store, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { AddressMap, type AddressMarker, type MapPoint } from "@/components/AddressMap";
 import { ConfirmDialog } from "@/components/Modal";
 import { PhoneInput } from "@/components/PhoneInput";
 import { PhotoButton } from "@/components/PhotoButton";
 import { ServiceHoursCard } from "@/components/ServiceHoursCard";
 import { formatPhone } from "@/lib/format";
+import { formatPoint } from "@/lib/point";
 import { DEFAULT_COUNTRY, isCompletePhone, joinPhone, splitPhone, type PhoneCountryCode } from "@/lib/phone-countries";
 
 type Restaurant = {
@@ -68,13 +70,21 @@ function readCoords(text: string) {
   return { kind: "ok" as const, point };
 }
 
+/** El mapa del formulario no lleva más puntos que el que se elige: una lista fija, para que no se redibuje en cada tecla. */
+const NO_MARKERS: AddressMarker[] = [];
+
+/** Lo que dijo «Ubicar con Google». */
+type Located = { kind: "ok" | "error"; text: string };
+
 const input =
   "ease-ui h-11 w-full min-w-0 rounded-xl bg-sunken px-3.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40";
 
 /**
  * Restaurantes: quién pide domicilios y dónde se recoge. El bot reconoce al
- * restaurante por su número de WhatsApp y cobra desde estas coordenadas, que
- * se copian de Google Maps (el punto exacto del local, sin geocodificar).
+ * restaurante por su número de WhatsApp y cobra desde su punto de recogida.
+ * Ese punto sale de la dirección: Google la ubica y la central ve en el mapa
+ * dónde quedó; si no cae en la puerta del local, lo arrastra o marca el lugar
+ * correcto. Pegar las coordenadas de Google Maps sigue siendo posible.
  */
 export default function RestaurantesPage() {
   const [list, setList] = useState<Restaurant[] | null>(null);
@@ -88,6 +98,12 @@ export default function RestaurantesPage() {
   const [savedName, setSavedName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Restaurant | null>(null);
   const [hours, setHours] = useState<ServiceHours | null>(null);
+  /** A dónde acercar el mapa: el punto que ubicó Google o el que ya tenía el restaurante. */
+  const [focus, setFocus] = useState<MapPoint | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [located, setLocated] = useState<Located | null>(null);
+  /** La última dirección que se le preguntó a Google: no se vuelve a preguntar la misma sola. */
+  const [tried, setTried] = useState("");
 
   async function setPhoto(id: number, photo: string | null) {
     const res = await fetch(`/api/restaurants/${id}`, {
@@ -147,6 +163,9 @@ export default function RestaurantesPage() {
   function open(target: Restaurant | "new") {
     setEditing(target === "new" ? "new" : target.id);
     setForm(target === "new" ? EMPTY : toForm(target));
+    setFocus(target !== "new" ? target.knownPickupLocation : null);
+    setLocated(null);
+    setTried(target === "new" ? "" : (target.knownPickupAddress ?? "").trim());
     setError(null);
     setSavedName(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -155,6 +174,34 @@ export default function RestaurantesPage() {
   function set(patch: Partial<Form>) {
     setForm((prev) => ({ ...prev, ...patch }));
     setError(null);
+  }
+
+  /**
+   * «Ubicar con Google»: el bot ubica la dirección (con el nombre delante si sola
+   * no la encuentra) y el pin queda en el mapa para que la central lo revise.
+   * Sale sola al terminar de escribir la dirección si todavía no hay punto.
+   */
+  async function locate() {
+    const address = form.address.trim();
+    if (!address || locating) return;
+    setTried(address);
+    setLocating(true);
+    setLocated(null);
+    const res = await fetch("/api/restaurants/ubicar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address, name: form.name }),
+    }).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    setLocating(false);
+    if (!res?.ok || !data?.location) {
+      setLocated({ kind: "error", text: data?.error ?? "No se pudo ubicar. Marca el local en el mapa." });
+      return;
+    }
+    set({ coords: formatPoint(data.location) });
+    setFocus(data.location);
+    const where = data.place ?? data.neighborhood;
+    setLocated({ kind: "ok", text: `Google la ubicó${where ? ` en ${where}` : ""}. Revisa que el pin caiga en la puerta del local; si no, arrástralo o toca el lugar correcto.` });
   }
 
   async function save(e: React.FormEvent) {
@@ -258,10 +305,14 @@ export default function RestaurantesPage() {
               </Field>
             </div>
 
-            <Field label="Dirección (copiada de Google Maps)">
+            <Field label="Dirección (como sale en Google Maps)">
               <input
                 value={form.address}
                 onChange={(e) => set({ address: e.target.value })}
+                onBlur={() => {
+                  // Sin punto todavía y con una dirección nueva: Google la ubica sin que haya que pedirlo.
+                  if (form.coords.trim() === "" && form.address.trim() && form.address.trim() !== tried) void locate();
+                }}
                 placeholder="Cra. 98 #16-50, Valle del Lili"
                 className={input}
               />
@@ -276,26 +327,57 @@ export default function RestaurantesPage() {
               />
             </Field>
 
-            <Field label="Coordenadas (clic derecho sobre el local en Google Maps)">
-              <input
-                value={form.coords}
-                onChange={(e) => set({ coords: e.target.value })}
-                placeholder="3.37261, -76.53012"
-                className={`${input} font-mono ${coords.kind === "error" ? "ring-2 ring-danger/60" : ""}`}
-              />
-            </Field>
-            {coords.kind === "error" && <p className="-mt-1 text-xs text-danger">{coords.message}</p>}
-            {coords.kind === "ok" && (
-              <a
-                href={googleMapsLink(coords.point)}
-                target="_blank"
-                rel="noreferrer"
-                className="-mt-1 flex w-fit items-center gap-1.5 text-xs font-semibold text-clapi-ink can-hover:hover:underline"
-              >
-                <MapPin size={14} /> {coords.point.lat}, {coords.point.lng} · Ver en Google Maps que sea el local
-                <ExternalLink size={12} />
-              </a>
-            )}
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink-2">Ubicación del local en el mapa</span>
+                <button
+                  type="button"
+                  onClick={() => void locate()}
+                  disabled={!form.address.trim() || locating}
+                  className="ease-ui flex h-10 items-center gap-2 rounded-xl bg-clapi-soft px-4 text-sm font-semibold text-clapi-ink disabled:opacity-40 can-hover:hover:brightness-95"
+                >
+                  <MapPin size={15} /> {locating ? "Ubicando…" : "Ubicar con Google"}
+                </button>
+              </div>
+              <div className="h-[55svh] min-h-72 sm:h-80">
+                <AddressMap markers={NO_MARKERS} chosen={coords.kind === "ok" ? coords.point : null} onChoose={(p) => set({ coords: formatPoint(p) })} focus={focus} />
+              </div>
+              {located ? (
+                <p className={`text-xs ${located.kind === "ok" ? "text-ok" : "text-danger"}`}>{located.text}</p>
+              ) : coords.kind === "ok" ? (
+                <p className="text-xs text-ink-2">Punto marcado. Revisa que caiga en la puerta del local; para moverlo, arrástralo o toca otro lugar.</p>
+              ) : (
+                <p className="text-xs text-ink-3">Escribe la dirección y toca «Ubicar con Google», o marca el local en el mapa.</p>
+              )}
+              {form.address.trim() !== tried && coords.kind === "ok" && form.address.trim() !== "" && (
+                <p className="text-xs text-gold-ink">Cambiaste la dirección: toca «Ubicar con Google» para mover el pin.</p>
+              )}
+              {coords.kind === "ok" && (
+                <a
+                  href={googleMapsLink(coords.point)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex w-fit items-center gap-1.5 text-xs font-semibold text-clapi-ink can-hover:hover:underline"
+                >
+                  <MapPin size={14} /> Ver en Google Maps que sea el local
+                  <ExternalLink size={12} />
+                </a>
+              )}
+              <details className="text-xs text-ink-2" open={coords.kind === "error"}>
+                <summary className="cursor-pointer select-none py-1 font-medium">Pegar coordenadas de Google Maps (opcional)</summary>
+                <div className="mt-1 flex flex-col gap-1.5">
+                  <input
+                    value={form.coords}
+                    onChange={(e) => set({ coords: e.target.value })}
+                    placeholder="3.37261, -76.53012"
+                    aria-label="Coordenadas"
+                    className={`${input} font-mono ${coords.kind === "error" ? "ring-2 ring-danger/60" : ""}`}
+                  />
+                  <p className="text-ink-3">Clic derecho sobre el local en Google Maps y clic en los números de arriba; en el celular, mantén presionado el local.</p>
+                  {coords.kind === "error" && <p className="text-danger">{coords.message}</p>}
+                </div>
+              </details>
+            </div>
 
             <Field label="Hora límite para pedir (opcional)">
               <div className="flex items-center gap-2">
@@ -336,23 +418,21 @@ export default function RestaurantesPage() {
 
           <div className="flex flex-col gap-3 rounded-2xl bg-gold-soft p-4 text-sm text-gold-ink">
             <p className="flex items-center gap-2 font-semibold">
-              <Info size={16} /> Cómo sacar los datos de Google Maps
+              <Info size={16} /> Cómo ubicar el restaurante
             </p>
             <ol className="flex list-decimal flex-col gap-2 pl-5">
               <li>
+                Escribe la <b>dirección</b> como sale en Google Maps y toca <b>«Ubicar con Google»</b> (también se ubica sola al salir del campo).{" "}
                 <a href={mapsSearch} target="_blank" rel="noreferrer" className="font-semibold underline">
-                  Busca el restaurante en Google Maps
-                </a>{" "}
-                por su nombre y abre su ficha.
+                  ¿No la sabes? Búscalo en Google Maps
+                </a>
+                .
               </li>
               <li>
-                <b>Dirección:</b> la que sale en la ficha, debajo del nombre. Cópiala tal cual.
+                Mira en el mapa que el <b>pin amarillo</b> caiga en la puerta del local. Si no, arrástralo o toca el lugar correcto. En el celular, mueve el mapa hasta que la
+                mira quede sobre el local y toca <b>«Marcar aquí»</b>.
               </li>
-              <li>
-                <b>Coordenadas:</b> clic derecho exactamente sobre el pin del local. La primera línea del menú son los
-                números; haz clic en ellos y se copian. En el celular: mantén presionado el local y cópialos del buscador.
-              </li>
-              <li>Pega y revisa con «Ver en Google Maps» que el punto caiga en la puerta.</li>
+              <li>Guarda. Si Google no la encuentra, marca el local en el mapa o pega las coordenadas.</li>
             </ol>
             <p className="text-xs">
               El bot cobra cada domicilio desde este punto, así que un punto corrido cobra mal todos los pedidos de ese

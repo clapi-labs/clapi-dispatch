@@ -44,6 +44,7 @@ before(async () => {
   const demand = await import("./demanda/route");
   const restaurants = await import("./restaurants/route");
   const restaurant = await import("./restaurants/[id]/route");
+  const locateRestaurant = await import("./restaurants/ubicar/route");
   const push = await import("./push/route");
   Object.assign(handlers, {
     "POST /api/auth/login": (r: Request) => login.POST(r),
@@ -66,6 +67,7 @@ before(async () => {
     "PUT /api/service-hours": (r: Request) => hours.PUT(r),
     "PUT /api/demanda": (r: Request) => demand.PUT(r),
     "POST /api/restaurants": (r: Request) => restaurants.POST(r),
+    "POST /api/restaurants/ubicar": (r: Request) => locateRestaurant.POST(r),
     "PUT /api/restaurants/:id": (r: Request) => restaurant.PUT(r, id),
     "PATCH /api/restaurants/:id": (r: Request) => restaurant.PATCH(r, id),
     "POST /api/push": (r: Request) => push.POST(r),
