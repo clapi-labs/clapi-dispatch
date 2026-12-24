@@ -394,7 +394,7 @@ export function AppShell({
                 key={href}
                 href={href}
                 ref={active ? (el) => el?.scrollIntoView({ block: "nearest", inline: "nearest" }) : undefined}
-                className={`flex h-16 w-1/5 shrink-0 snap-start flex-col items-center justify-center gap-1 text-[11px] font-medium focus-visible:outline-gold ${
+                className={`flex h-16 w-[22.5%] shrink-0 snap-start flex-col items-center justify-center gap-1 text-[10px] font-medium focus-visible:outline-gold xs:w-1/5 xs:text-[11px] ${
                   active ? "text-white" : "text-white/60"
                 }`}
               >
@@ -406,7 +406,7 @@ export function AppShell({
                     </span>
                   )}
                 </span>
-                {short}
+                <span className="max-w-full truncate px-0.5">{short}</span>
               </Link>
             );
           })}

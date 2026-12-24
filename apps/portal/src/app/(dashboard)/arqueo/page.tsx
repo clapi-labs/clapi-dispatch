@@ -136,7 +136,7 @@ export default function ArqueoPage() {
       </div>
 
       {/* Pestañas: la semana completa o un día. */}
-      <div role="tablist" aria-label="Día de la semana" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:px-0">
+      <div role="tablist" aria-label="Día de la semana" className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 lg:mx-0 lg:px-0">
         <button type="button" role="tab" aria-selected={isWeek} onClick={() => setTab("semana")} className={`shrink-0 rounded-xl border px-4 py-2 text-sm font-semibold ${isWeek ? "border-clapi bg-clapi text-white" : "border-line bg-white hover:bg-sunken"}`}>
           Semana
         </button>
@@ -256,7 +256,7 @@ export default function ArqueoPage() {
             </span>
 
             {/* Celular: tres datos en fila debajo del nombre. Escritorio: columnas. */}
-            <div className="mt-3 grid grid-cols-3 gap-2 md:contents">
+            <div className="mt-3 grid grid-cols-[4.25rem_1fr_1fr] gap-2 md:contents">
               <span className="rounded-lg bg-sunken px-2.5 py-1.5 md:bg-transparent md:p-0 md:text-right">
                 <span className="block text-[10px] font-semibold uppercase text-ink-3 md:hidden">Viajes</span>
                 <span className="font-semibold tabular-nums">{row.deliveredCount}</span>

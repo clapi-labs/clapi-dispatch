@@ -150,6 +150,164 @@
     0 0 0 1px var(--color-clapi-soft);
 }
 
+/*
+ * Equilibrio de relleno y filo, sin colores pastel: la acción principal de cada
+ * fila va en violeta lleno; lo secundario (chat, llamar, otros botones) y las
+ * etiquetas que solo informan, en tonos suaves; solo lo que pide
+ * atención de verdad (algo vencido, una alerta) se rellena entero.
+ */
+@utility card-line {
+  background-color: var(--color-surface);
+  border-radius: 1rem;
+  box-shadow:
+    0 1px 2px 0 rgb(13 11 20 / 0.04),
+    0 0 0 1px var(--color-line);
+}
+
+@utility tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 0.0625rem 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  background-color: var(--color-surface);
+}
+/* Suaves: informan (morado, amarillo, verde y gris de la guía). */
+@utility tag-soft-brand {
+  color: var(--color-clapi-ink);
+  background-color: var(--color-clapi-soft);
+}
+@utility tag-soft-warn {
+  color: var(--color-warn);
+  background-color: var(--color-warn-soft);
+}
+@utility tag-soft-gold {
+  color: var(--color-gold-ink);
+  background-color: var(--color-gold-soft);
+}
+@utility tag-soft-ok {
+  color: var(--color-ok);
+  background-color: var(--color-ok-soft);
+}
+@utility tag-soft-mute {
+  color: var(--color-ink-3);
+  background-color: var(--color-sunken);
+}
+/* Con filo: color del estado en borde y letra, fondo blanco. */
+@utility tag-line-ok {
+  color: var(--color-ok);
+  border-color: var(--color-ok);
+}
+@utility tag-line-warn {
+  color: var(--color-warn);
+  border-color: var(--color-warn);
+}
+@utility tag-line-mute {
+  color: var(--color-ink-2);
+  border-color: var(--color-line);
+}
+/* Con filo negro: el encargo, que no es un domicilio normal. */
+@utility tag-line-ink {
+  color: var(--color-ink);
+  border-color: var(--color-ink);
+}
+/* Gris lleno de la interfaz: datos de apoyo (km, precio, conteos). */
+@utility tag-mute {
+  color: var(--color-ink-2);
+  background-color: var(--color-sunken);
+}
+/* Llenas: piden atención. */
+@utility tag-danger {
+  color: #fff;
+  font-weight: 700;
+  border-color: var(--color-danger);
+  background-color: var(--color-danger);
+}
+@utility tag-warn {
+  color: #fff;
+  font-weight: 700;
+  border-color: #b45309;
+  background-color: #b45309;
+}
+
+/* Botones: el texto y el ícono siempre centrados. */
+@utility btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border: 1.5px solid var(--color-clapi);
+  color: #fff;
+  background-color: var(--color-clapi);
+  font-weight: 600;
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background-color: var(--color-clapi-soft);
+      color: var(--color-clapi);
+    }
+  }
+  &:active {
+    background-color: var(--color-clapi-soft);
+    color: var(--color-clapi);
+  }
+}
+@utility btn-line {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border: 1.5px solid var(--color-clapi);
+  color: var(--color-clapi);
+  background-color: transparent;
+  font-weight: 600;
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      background-color: var(--color-clapi);
+      color: #fff;
+    }
+  }
+  &:active {
+    background-color: var(--color-clapi);
+    color: #fff;
+  }
+}
+@utility btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border: 1.5px solid var(--color-line);
+  color: var(--color-ink-2);
+  background-color: transparent;
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-ink);
+      color: var(--color-ink);
+    }
+  }
+}
+@utility btn-quiet-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border: 1.5px solid var(--color-line);
+  color: var(--color-ink-2);
+  background-color: transparent;
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      border-color: var(--color-danger);
+      color: var(--color-danger);
+    }
+  }
+}
+
 @utility ease-ui {
   transition-property: all;
   transition-duration: 180ms;
@@ -253,6 +411,151 @@
 @utility animate-border-pulse {
   animation: border-pulse 2.4s ease-in-out infinite;
 }
+/* Nota de voz: el candado y la papelera, con tiempo para que se vean. */
+@keyframes rec-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-rec-in-left {
+  animation: rec-in-left 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes rec-bar-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-rec-bar-in {
+  animation: rec-bar-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes rec-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-rec-hint-in {
+  animation: rec-hint-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes rec-chev {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(3px);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+@utility animate-rec-chev {
+  animation: rec-chev 1s ease-in-out infinite;
+}
+@keyframes rec-nudge {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(-5px);
+  }
+}
+@utility animate-rec-nudge {
+  animation: rec-nudge 1.1s ease-in-out infinite;
+}
+/* Se cierra el candado: aparece grande, rebota, se queda un momento y sube desvaneciéndose. */
+@keyframes rec-lock-snap {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  34% {
+    transform: scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px);
+  }
+}
+@utility animate-rec-lock-snap {
+  animation: rec-lock-snap 900ms ease-out both;
+}
+/* Descartada: el punto cae a la papelera, la papelera se sacude y todo se va hacia la izquierda. */
+@keyframes rec-dot-fall {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(9px) scale(0.7);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(16px) scale(0);
+  }
+}
+@utility animate-rec-dot-fall {
+  animation: rec-dot-fall 450ms ease-in both;
+}
+@keyframes rec-trash {
+  0%,
+  100% {
+    transform: scale(1) rotate(0);
+  }
+  20% {
+    transform: scale(1.3) rotate(-16deg);
+  }
+  40% {
+    transform: scale(1.2) rotate(14deg);
+  }
+  60% {
+    transform: scale(1.2) rotate(-9deg);
+  }
+  80% {
+    transform: scale(1.1) rotate(4deg);
+  }
+}
+@utility animate-rec-trash {
+  animation: rec-trash 800ms ease-in-out 300ms both;
+}
+@keyframes rec-discard-bar {
+  0%,
+  72% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+}
+@utility animate-rec-discard-bar {
+  animation: rec-discard-bar 1100ms ease-in both;
+}
+
 /* «Sin señal» titila hasta que el domiciliario lo arregle. */
 @keyframes gps-blink {
   50% {

@@ -117,11 +117,9 @@ export function HistoryScreen() {
                   </span>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <p className="truncate text-sm font-extrabold text-ink">{item.restaurant}</p>
-                      <span className="shrink-0 text-[11px] font-medium text-ink-3 tabular-nums">{clock(item.at)}</span>
-                    </div>
+                    <p className="line-clamp-2 text-sm font-extrabold leading-tight text-ink">{item.restaurant}</p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="shrink-0 text-[11px] font-medium text-ink-3 tabular-nums">{clock(item.at)}</span>
                       <Pill tone={meta.tone}>{meta.label}</Pill>
                       {item.collectAmount !== null && (
                         <span className="rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-bold text-gold-ink tabular-nums">

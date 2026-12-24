@@ -186,7 +186,7 @@ export default function TarifasPage() {
     <div className="mx-auto flex max-w-6xl flex-col gap-5 px-4 py-5 lg:px-8 lg:py-7">
       <div className="flex flex-wrap items-center justify-end gap-3">
         {failed && <p className="text-sm text-danger">{failed}</p>}
-        {dirty && !failed && <p className="text-xs text-ink-3">Sin guardar: el bot sigue cobrando con lo guardado.</p>}
+        {dirty && !failed && <p className="text-xs text-ink-3">Sin guardar</p>}
         <button
           type="button"
           onClick={save}
@@ -203,7 +203,6 @@ export default function TarifasPage() {
         <section className="card overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-5 py-4 text-sm font-semibold">
             <Route size={16} className="text-clapi" /> Precio por distancia
-            <span className="ml-auto text-xs font-normal text-ink-3">De la recogida a la entrega</span>
           </div>
 
           {savedRanges === null ? (
@@ -216,8 +215,8 @@ export default function TarifasPage() {
                 const fromText = Number.isFinite(from) ? formatKm(from) : "…";
                 const bad = rangeError?.row === i;
                 return (
-                  <li key={i} className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:gap-3 sm:px-5">
-                    <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                  <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_8rem_2.5rem] sm:gap-x-3 sm:px-5 sm:py-2.5">
+                    <div className="order-1 flex min-w-0 items-center gap-1.5 text-sm">
                       {last ? (
                         <span className="font-semibold">{i === 0 ? "Cualquier distancia" : `Más de ${fromText} km`}</span>
                       ) : (
@@ -241,7 +240,7 @@ export default function TarifasPage() {
                       )}
                     </div>
 
-                    {priceInput(row.price, (price) => setRow(i, { price }), last ? "Precio base desde el último tope" : `Precio del rango ${i + 1}`)}
+                    <div className="order-3 col-span-2 sm:order-2 sm:col-span-1">{priceInput(row.price, (price) => setRow(i, { price }), last ? "Precio base desde el último tope" : `Precio del rango ${i + 1}`, "w-full")}</div>
 
                     {/* El último siempre queda: es el que cubre cualquier distancia. */}
                     <button
@@ -249,16 +248,15 @@ export default function TarifasPage() {
                       onClick={() => removeRow(i)}
                       disabled={last}
                       aria-label="Quitar este rango"
-                      className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-3 disabled:invisible can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
+                      className="ease-ui order-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-3 disabled:invisible sm:order-3 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
                     >
                       <Trash2 size={15} />
                     </button>
 
                     {last && (
-                      <div className="flex w-full items-center justify-end gap-2 pr-12 text-sm text-ink-2">
-                        <span>más</span>
-                        {priceInput(row.perKm, (perKm) => setRow(i, { perKm }), "Precio por cada km adicional", "w-28")}
-                        <span>por cada km adicional</span>
+                      <div className="order-4 col-span-full flex items-center justify-between gap-3 text-sm text-ink-2 sm:justify-end">
+                        <span>Cada km adicional</span>
+                        {priceInput(row.perKm, (perKm) => setRow(i, { perKm }), "Precio por cada km adicional", "w-32")}
                       </div>
                     )}
                   </li>
@@ -276,11 +274,7 @@ export default function TarifasPage() {
             >
               <Plus size={14} /> Agregar rango
             </button>
-            {rangeError ? (
-              <p className="text-xs text-danger">{rangeError.error}</p>
-            ) : (
-              <p className="text-xs text-ink-3">El km adicional se cobra por fracción: 4,1 km ya paga uno.</p>
-            )}
+            {rangeError && <p className="text-xs text-danger">{rangeError.error}</p>}
           </div>
         </section>
 
@@ -288,7 +282,6 @@ export default function TarifasPage() {
         <section className="card overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-5 py-4 text-sm font-semibold">
             <MapPinned size={16} className="text-clapi" /> Ajuste por zona
-            <span className="ml-auto text-xs font-normal text-ink-3">Donde queda la entrega</span>
           </div>
           {zones === null ? (
             <p className="px-5 py-12 text-center text-sm text-ink-3">{zonesFailed ? "No se pudieron leer las zonas. Recarga la página." : "Cargando zonas…"}</p>
@@ -321,10 +314,6 @@ export default function TarifasPage() {
                 })}
             </ul>
           )}
-          <p className="border-t border-line px-4 py-3 text-xs text-ink-3 sm:px-5">
-            Se suma al precio de la tabla; con un menos adelante («-1.000») se resta. El total nunca baja de 0. Aplica desde la siguiente cotización: los pedidos
-            que ya tienen precio no cambian.
-          </p>
         </section>
       </div>
 

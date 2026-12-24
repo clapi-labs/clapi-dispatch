@@ -345,9 +345,9 @@ export default function RestaurantesPage() {
               {located ? (
                 <p className={`text-xs ${located.kind === "ok" ? "text-ok" : "text-danger"}`}>{located.text}</p>
               ) : coords.kind === "ok" ? (
-                <p className="text-xs text-ink-2">Punto marcado. Revisa que caiga en la puerta del local; para moverlo, arrástralo o toca otro lugar.</p>
+                <p className="text-xs text-ink-2">Punto marcado. Revisa que caiga en la puerta del local.</p>
               ) : (
-                <p className="text-xs text-ink-3">Escribe la dirección y toca «Ubicar con Google», o marca el local en el mapa.</p>
+                <p className="text-xs text-ink-3">Toca «Ubicar con Google» o marca el local en el mapa.</p>
               )}
               {form.address.trim() !== tried && coords.kind === "ok" && form.address.trim() !== "" && (
                 <p className="text-xs text-gold-ink">Cambiaste la dirección: toca «Ubicar con Google» para mover el pin.</p>
@@ -373,8 +373,7 @@ export default function RestaurantesPage() {
                     aria-label="Coordenadas"
                     className={`${input} font-mono ${coords.kind === "error" ? "ring-2 ring-danger/60" : ""}`}
                   />
-                  <p className="text-ink-3">Clic derecho sobre el local en Google Maps y clic en los números de arriba; en el celular, mantén presionado el local.</p>
-                  {coords.kind === "error" && <p className="text-danger">{coords.message}</p>}
+                                    {coords.kind === "error" && <p className="text-danger">{coords.message}</p>}
                 </div>
               </details>
             </div>
@@ -401,7 +400,7 @@ export default function RestaurantesPage() {
 
             <label className="flex w-fit items-center gap-2 text-sm">
               <input type="checkbox" checked={form.active} onChange={(e) => set({ active: e.target.checked })} className="h-4 w-4 accent-clapi" />
-              Activo (si no, el bot lo trata como un número desconocido)
+              Activo
             </label>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -420,24 +419,18 @@ export default function RestaurantesPage() {
             <p className="flex items-center gap-2 font-semibold">
               <Info size={16} /> Cómo ubicar el restaurante
             </p>
-            <ol className="flex list-decimal flex-col gap-2 pl-5">
+            <ol className="flex list-decimal flex-col gap-1.5 pl-5">
               <li>
-                Escribe la <b>dirección</b> como sale en Google Maps y toca <b>«Ubicar con Google»</b> (también se ubica sola al salir del campo).{" "}
+                Escribe la <b>dirección</b> y toca <b>«Ubicar con Google»</b>.{" "}
                 <a href={mapsSearch} target="_blank" rel="noreferrer" className="font-semibold underline">
                   ¿No la sabes? Búscalo en Google Maps
                 </a>
-                .
               </li>
               <li>
-                Mira en el mapa que el <b>pin amarillo</b> caiga en la puerta del local. Si no, arrástralo o toca el lugar correcto. En el celular, mueve el mapa hasta que la
-                mira quede sobre el local y toca <b>«Marcar aquí»</b>.
+                Revisa que el <b>pin amarillo</b> caiga en la puerta del local; si no, arrástralo o toca el lugar correcto.
               </li>
-              <li>Guarda. Si Google no la encuentra, marca el local en el mapa o pega las coordenadas.</li>
+              <li>Guarda.</li>
             </ol>
-            <p className="text-xs">
-              El bot cobra cada domicilio desde este punto, así que un punto corrido cobra mal todos los pedidos de ese
-              restaurante.
-            </p>
           </div>
         </form>
       )}
@@ -456,8 +449,8 @@ export default function RestaurantesPage() {
         ) : (
           <ul className="flex flex-col divide-y divide-line">
             {filtered.map((r) => (
-              <li key={r.id} className={`flex items-center gap-3 px-4 py-3 sm:px-5 ${r.active ? "" : "opacity-50"}`}>
-                <span className="shrink-0"><PhotoButton name={r.name} photo={r.photo} className="h-12 w-12 bg-clapi/15 text-sm text-clapi-ink" onChange={(photo) => setPhoto(r.id, photo)} /></span>
+              <li key={r.id} className={`flex items-center gap-2.5 px-4 py-3 sm:gap-3 sm:px-5 ${r.active ? "" : "opacity-50"}`}>
+                <span className="shrink-0"><PhotoButton name={r.name} photo={r.photo} className="h-10 w-10 bg-clapi/15 text-xs text-clapi-ink sm:h-12 sm:w-12 sm:text-sm" onChange={(photo) => setPhoto(r.id, photo)} /></span>
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                     {r.name}
@@ -471,8 +464,9 @@ export default function RestaurantesPage() {
                       <span className="rounded-md bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger">Sin ubicar</span>
                     )}
                   </p>
+                  {r.phone && <p className="text-xs text-ink-2 sm:hidden">{formatPhone(r.phone)}</p>}
                   <p className="truncate text-xs text-ink-2">
-                    {r.phone ? `${formatPhone(r.phone)} · ` : ""}
+                    {r.phone && <span className="max-sm:hidden">{formatPhone(r.phone)} · </span>}
                     {[r.knownPickupAddress, r.pickupDetail].filter(Boolean).join(", ") || "Sin dirección"}
                   </p>
                 </div>
@@ -482,7 +476,7 @@ export default function RestaurantesPage() {
                     target="_blank"
                     rel="noreferrer"
                     aria-label={`Ver ${r.name} en Google Maps`}
-                    className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-3 can-hover:hover:bg-sunken can-hover:hover:text-clapi"
+                    className="ease-ui flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-3 max-[359px]:hidden sm:h-10 sm:w-10 can-hover:hover:bg-sunken can-hover:hover:text-clapi"
                   >
                     <MapPin size={16} />
                   </a>
@@ -491,7 +485,7 @@ export default function RestaurantesPage() {
                   type="button"
                   onClick={() => open(r)}
                   aria-label={`Editar ${r.name}`}
-                  className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-3 can-hover:hover:bg-sunken can-hover:hover:text-clapi"
+                  className="ease-ui flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-3 sm:h-10 sm:w-10 can-hover:hover:bg-sunken can-hover:hover:text-clapi"
                 >
                   <Pencil size={16} />
                 </button>
@@ -499,7 +493,7 @@ export default function RestaurantesPage() {
                   type="button"
                   onClick={() => setDeleting(r)}
                   aria-label={`Borrar ${r.name}`}
-                  className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-3 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
+                  className="ease-ui flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-3 sm:h-10 sm:w-10 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
                 >
                   <Trash2 size={16} />
                 </button>

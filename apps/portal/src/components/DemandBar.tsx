@@ -27,10 +27,10 @@ export type DemandData = {
 export const STALE_MS = 60_000;
 
 export const LEVEL: Record<DemandLevel, { label: string; mode: string; dot: string; tone: string }> = {
-  baja: { label: DEMAND_LABEL.baja, mode: "valle", dot: "bg-ok", tone: "bg-ok-soft text-ok" },
-  normal: { label: DEMAND_LABEL.normal, mode: "normal", dot: "bg-ink-3", tone: "bg-sunken text-ink-2" },
-  alta: { label: DEMAND_LABEL.alta, mode: "pico", dot: "bg-warn", tone: "bg-warn-soft text-warn" },
-  muy_alta: { label: DEMAND_LABEL.muy_alta, mode: "pico", dot: "bg-danger", tone: "bg-danger-soft text-danger" },
+  baja: { label: DEMAND_LABEL.baja, mode: "valle", dot: "bg-ok", tone: "text-ink" },
+  normal: { label: DEMAND_LABEL.normal, mode: "normal", dot: "bg-ink-3", tone: "text-ink" },
+  alta: { label: DEMAND_LABEL.alta, mode: "pico", dot: "bg-warn", tone: "text-ink" },
+  muy_alta: { label: DEMAND_LABEL.muy_alta, mode: "pico", dot: "bg-danger", tone: "text-ink" },
 };
 
 const rises = (from: DemandLevel, to: DemandLevel) => DEMAND_LEVELS.indexOf(to) > DEMAND_LEVELS.indexOf(from);
@@ -88,7 +88,7 @@ export function DemandBar({ className = "" }: { className?: string }) {
   const { data } = useDemand();
   const now = useNow(30_000);
   const [open, setOpen] = useState(false);
-  if (!data) return <div className={`card h-10 ${className}`} />;
+  if (!data) return <div className={`card-line h-10 ${className}`} />;
 
   const level = LEVEL[data.level];
   const stale = !data.measuredAt || now - Date.parse(data.measuredAt) > STALE_MS;
@@ -96,15 +96,24 @@ export function DemandBar({ className = "" }: { className?: string }) {
   const rejected = rejectedLabel(data.rejected);
   const since = data.since ? `hace ${durationLabel((now - Date.parse(data.since)) / 1000)}` : null;
   return (
-    <div role="status" className={`card min-w-0 text-sm ${className}`} aria-label={`${level.label}: ${data.now.summary}`}>
+    <div role="status" className={`card-line min-w-0 text-sm ${className}`} aria-label={`${level.label}: ${data.now.summary}`}>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-10 w-full min-w-0 items-center gap-2 px-2.5 text-left sm:gap-3 sm:px-4"
+        className="flex h-10 w-full min-w-0 items-center gap-1.5 px-2.5 text-left sm:gap-3 sm:px-4"
       >
-        <span className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${level.tone}`}>
-          <Gauge size={13} /> {level.label}
+        {/* El nivel y, pegada, la flecha de hacia dónde va (sube, baja o se queda).  */}
+        <span className="flex min-w-0 flex-1 items-center justify-center sm:flex-none sm:justify-start">
+          <span className={`flex min-w-0 items-center gap-1.5 text-[13px] font-semibold ${level.tone}`}>
+            <Gauge size={14} className="shrink-0" />
+            <span className="truncate">{level.label}</span>
+            {data.pending && (
+              <span title={pending ?? undefined} className="shrink-0">
+                {rises(data.level, data.pending.to) ? <TrendingUp size={14} strokeWidth={2.5} /> : <TrendingDown size={14} strokeWidth={2.5} />}
+              </span>
+            )}
+          </span>
         </span>
         {/* El porqué, en una línea: en el celular no cabe y queda a un toque. */}
         <span className="hidden min-w-0 flex-1 truncate text-ink-2 sm:block">
@@ -112,15 +121,9 @@ export function DemandBar({ className = "" }: { className?: string }) {
           {since && <span className="text-ink-3"> · {since}</span>}
           {pending && <span className="font-medium text-ink"> · {pending}</span>}
         </span>
-        <span className="flex-1 sm:hidden" />
-        {pending && (
-          <span title={pending} className="shrink-0 text-ink-2 sm:hidden">
-            {data.pending && rises(data.level, data.pending.to) ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
-          </span>
-        )}
         {rejected && (
-          <span title={rejected} className="flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-xs font-semibold text-danger">
-            <Ban size={12} />
+          <span title={rejected} className="flex shrink-0 items-center gap-1 text-xs font-bold text-danger">
+            <Ban size={13} strokeWidth={2.5} />
             <span className="tabular-nums">{data.rejected.length}</span>
           </span>
         )}

@@ -51,10 +51,6 @@ export function DatafonoSurchargeCard() {
         <CreditCard size={16} className="text-clapi" /> Recargo por datáfono
       </div>
       <div className="flex flex-col gap-3 px-5 py-4">
-        <p className="text-xs leading-snug text-ink-3">
-          Cuando el cliente paga con datáfono, el restaurante le paga esto de más a la moto. Se suma solo al entregar y cuenta en Finanzas; el restaurante no lo ve en el
-          chat. 0 lo apaga.
-        </p>
         <div className="flex items-center gap-2">
           <label className="ease-ui flex h-10 w-36 items-center gap-1 rounded-lg bg-sunken px-3 focus-within:ring-2 focus-within:ring-clapi/30">
             <span className="text-xs text-ink-3">$</span>
