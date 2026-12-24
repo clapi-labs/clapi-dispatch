@@ -323,3 +323,54 @@ describe("resolveGeocode: la placa y el conjunto no coinciden (13/12)", () => {
     assert.equal(asked, 1, "sin conjunto no se consulta Places");
   });
 });
+
+describe("resolveGeocode: placa «-00» con el nombre de un lugar (L'mangue, 18/12)", () => {
+  // Google puso «Calle 5 # 83-00» en Tequendama; el Batallón Pichincha queda 3,7 km al sur.
+  const TEQUENDAMA = { lat: 3.4231, lng: -76.5413 };
+  const BATALLON = { lat: 3.3902, lng: -76.5421 };
+  const street: GoogleGeocodeResponse = {
+    status: "OK",
+    results: [
+      {
+        types: ["street_address"],
+        formatted_address: "Cl. 5 #83-00, Tequendama, Cali, Valle del Cauca, Colombia",
+        geometry: { location: TEQUENDAMA, location_type: "ROOFTOP" },
+        address_components: [
+          { long_name: "83-00", types: ["street_number"] },
+          { long_name: "Calle 5", types: ["route"] },
+          { long_name: "Tequendama", types: ["neighborhood"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  };
+  const places = (at: { lat: number; lng: number } | null): NonNullable<Parameters<typeof resolveGeocode>[2]>["places"] => async () => ({
+    kind: "response",
+    data: { places: at ? [{ displayName: { text: "Batallón Pichincha" }, formattedAddress: "Cl. 5 #83-00, Cali", location: { latitude: at.lat, longitude: at.lng } }] : [] },
+  });
+  const written = "Entrada al Batallón Pichincha, Calle 5 #83-00";
+
+  it("detecta la placa -00 con el nombre de un lugar, y no otras", async () => {
+    const { namesALandmarkOnZeroPlate } = await import("./geocode");
+    assert.equal(namesALandmarkOnZeroPlate(written), true);
+    assert.equal(namesALandmarkOnZeroPlate("Calle 5 #83-00"), false, "sin nombre de lugar no hay con qué contrastar");
+    assert.equal(namesALandmarkOnZeroPlate("Entrada al Batallón Pichincha, Calle 5 #83-10"), false);
+    assert.equal(namesALandmarkOnZeroPlate("Clínica Imbanaco, Calle 5 #38-100"), false, "100 no es -00");
+  });
+
+  it("Places ubica el lugar lejos de la placa: vale el lugar y se confirma (❓)", async () => {
+    const google = fakeGoogle(() => street);
+    const { outcome } = await resolveGeocode(written, google.request, { places: places(BATALLON) });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.deepEqual(outcome.location, BATALLON);
+    assert.equal(outcome.guessed, true);
+  });
+
+  it("Places coincide con la placa: vale la placa", async () => {
+    const google = fakeGoogle(() => street);
+    const { outcome } = await resolveGeocode(written, google.request, { places: places({ lat: TEQUENDAMA.lat + 0.001, lng: TEQUENDAMA.lng }) });
+    assert.equal(outcome.kind === "found" && outcome.location.lat, TEQUENDAMA.lat);
+  });
+});
+

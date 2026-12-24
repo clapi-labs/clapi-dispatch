@@ -14,7 +14,7 @@ type ReviewAddress = {
   id: number;
   text: string;
   municipality: string;
-  review: "not_found" | "guessed" | "mismatch" | "no_point";
+  review: "not_found" | "guessed" | "mismatch" | "no_point" | "far";
   reviewSince: string;
   uses: number;
   source: string | null;
@@ -33,6 +33,7 @@ const REASON: Record<ReviewAddress["review"], { label: string; help: string }> =
   not_found: { label: "No se ubicó", help: "Ni Google ni Places la encontraron y pasó a la central." },
   guessed: { label: "Adivinada", help: "Hay varios lugares con ese nombre y se tomó el más cercano al restaurante." },
   mismatch: { label: "No coincide", help: "El domiciliario entregó a más de 50 m del punto guardado." },
+  far: { label: "Lejos del punto", help: "Un domiciliario entregó a más de 1 km del punto guardado (y no en el restaurante), o Google la ubicó lejos de donde caen las direcciones parecidas. Mira las paradas verdes: si coinciden entre sí, el punto está mal." },
   no_point: { label: "Sin punto", help: "Se entregó sin punto: la central dio solo el precio. La parada de la entrega es la propuesta." },
 };
 
@@ -57,6 +58,8 @@ export default function DireccionesPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [invalidating, setInvalidating] = useState(false);
+  /** El punto elegido queda lejos del que tenía: se pide confirmar antes de guardarlo. */
+  const [farMove, setFarMove] = useState<{ id: number; distanceM: number } | null>(null);
   const [learning, setLearning] = useState<Learning | null>(null);
   const [matches, setMatches] = useState<{ id: number; list: Match[] } | null>(null);
 
@@ -75,7 +78,11 @@ export default function DireccionesPage() {
 
   const selected = list?.find((a) => a.id === selectedId) ?? list?.[0] ?? null;
   const chosen = selected && choice?.id === selected.id ? choice.point : null;
-  const setChosen = (point: MapPoint) => selected && setChoice({ id: selected.id, point });
+  const setChosen = (point: MapPoint) => {
+    if (!selected) return;
+    setFarMove(null);
+    setChoice({ id: selected.id, point });
+  };
 
   const markers = useMemo<AddressMarker[]>(() => {
     if (!selected) return [];
@@ -93,15 +100,21 @@ export default function DireccionesPage() {
     setTimeout(() => setNotice(null), 4000);
   }
 
-  async function decide(body: { action: "point"; lat: number; lng: number } | { action: "invalid" } | { action: "merge"; targetId: number; targetText: string }) {
+  async function decide(body: { action: "point"; lat: number; lng: number; confirm?: boolean } | { action: "invalid" } | { action: "merge"; targetId: number; targetText: string }) {
     if (!selected) return;
     setBusy(true);
     const res = await fetch(`/api/direcciones/${selected.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     setBusy(false);
     if (!res.ok) {
-      flash((await res.json().catch(() => null))?.error ?? "No se pudo guardar");
+      const data = await res.json().catch(() => null);
+      if (res.status === 409 && data?.error === "far") {
+        setFarMove({ id: selected.id, distanceM: Number(data.distanceM) || 0 });
+        return;
+      }
+      flash(data?.error ?? "No se pudo guardar");
       return;
     }
+    setFarMove(null);
     flash(
       body.action === "point"
         ? `«${selected.text}» quedó con su punto`
@@ -177,6 +190,21 @@ export default function DireccionesPage() {
               Toca un punto o el lugar exacto en el mapa para elegirlo, y arrastra el amarillo para afinarlo. En el celular también puedes mover el mapa hasta que la mira quede sobre
               el lugar y tocar «Marcar aquí».
             </p>
+
+            {farMove?.id === selected.id && point && (
+              <div className="flex flex-col gap-2 rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn" role="alert">
+                <p className="font-semibold">Ese punto queda a {farMove.distanceM >= 1000 ? `${(farMove.distanceM / 1000).toFixed(1)} km` : `${farMove.distanceM} m`} del que tenía.</p>
+                <p className="text-xs">Si no es el lugar de la puerta, los pedidos a esta dirección se cobrarán y se enviarán mal. Revisa el mapa: ¿es aquí la puerta?</p>
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => decide({ action: "point", lat: point.lat, lng: point.lng, confirm: true })} className="ease-ui h-10 rounded-xl bg-clapi px-4 text-sm font-semibold text-white disabled:opacity-50">
+                    Sí, guardar aquí
+                  </button>
+                  <button type="button" onClick={() => setFarMove(null)} className="ease-ui h-10 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2">
+                    Revisar otra vez
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <button

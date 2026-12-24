@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it, mock } from "node:test";
 import { eq } from "drizzle-orm";
 
 import { CANT_DO_MESSAGE, ERRAND_RECEIVED_MESSAGE, ESCALATION_MESSAGE, MAX_CLARIFICATION_ATTEMPTS, normalizeDraft, OTHER_DAY_APART_NOTE, OTHER_DAY_MESSAGE, type Interpretation, type OrderDraft } from "@dispatch/shared";
-import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, type Restaurant } from "@dispatch/shared/db";
+import { assignTripTo, db, schema, saveFareRanges, saveFareRule, createServiceZone, rememberAddress, resolveAddressReview, type Restaurant } from "@dispatch/shared/db";
 import {
   closeTestDatabase,
   createConversation,
@@ -2280,6 +2280,60 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.deepEqual(draft?.consultaAsesor?.entregas, [0]);
         assert.equal(draft?.entregas[0].nombreCliente, "Marta Ríos", "no se pierden los demás datos");
         assert.equal(draft?.entregas[0].ubicacionEntrega, null);
+      });
+
+      it("Google ubica la dirección a kilómetros de donde caen las parecidas de la malla: no se cotiza con ese punto, se pregunta a la central y no se guarda (Calle 48 # 94-80)", async () => {
+        await registered();
+        // Las confirmadas en la puerta por los domiciliarios, a la vuelta de Calle 48 # 94-80.
+        let n = 0;
+        for (const cal of [44, 46, 50, 52]) {
+          for (const car of [92, 96]) {
+            await rememberAddress({ kind: "street", key: `CL ${cal} # ${car}-10`, municipality: "cali", text: `Calle ${cal} # ${car}-10` }, { location: { lat: NEAR.lat + 0.0003 * ++n, lng: NEAR.lng }, source: "delivery" });
+          }
+        }
+        const { resetGridReferences } = await import("./address-directory");
+        resetGridReferences();
+        try {
+          geocodes.set("Calle 48 # 94-80", { kind: "found", location: FAR, neighborhood: "Cañaveralejo" });
+          const c = chat();
+          await c.say("domi a la Calle 48 # 94-80", understood([complete({ direccionEntrega: "Calle 48 # 94-80" })]));
+          await assertEscalated(c, /^Consulta de dirección: el mapa la ubicó lejos de donde caen las direcciones parecidas\./, "kept");
+          assert.match(c.reply, /Voy a confirmar con la central dónde queda «Calle 48 # 94-80»/);
+          assert.equal((await c.draft())?.entregas[0].ubicacionEntrega, null, "no se cotiza con ese punto");
+          assert.equal((await allTrips()).length, 0);
+          const [row] = (await db.select().from(schema.addresses)).filter((a) => a.key === "CL 48 # 94-80");
+          assert.equal(row.review, "far", "queda en «Direcciones» para la central");
+          assert.equal(row.location, null, "el punto de Google no se guarda");
+        } finally {
+          resetGridReferences();
+        }
+      });
+
+      it("un punto de Google donde caen las parecidas se cotiza normal, y uno que ya confirmó la central no se duda", async () => {
+        await registered();
+        let n = 0;
+        for (const cal of [44, 46, 50, 52]) {
+          for (const car of [92, 96]) {
+            await rememberAddress({ kind: "street", key: `CL ${cal} # ${car}-10`, municipality: "cali", text: `Calle ${cal} # ${car}-10` }, { location: { lat: NEAR.lat + 0.0003 * ++n, lng: NEAR.lng }, source: "delivery" });
+          }
+        }
+        const { resetGridReferences } = await import("./address-directory");
+        resetGridReferences();
+        try {
+          const c = chat();
+          await c.say("domi a la Calle 48 # 94-80", understood([complete({ direccionEntrega: "Calle 48 # 94-80" })]));
+          await assertNotEscalated(c);
+          assert.match(c.reply, /confírmame los datos|Serían|vale/i);
+          // La central fija ese punto lejos: ya es suyo y no se vuelve a dudar.
+          const [row] = await db.select().from(schema.addresses).where(eq(schema.addresses.key, "CL 48 # 94-80"));
+          await resolveAddressReview(row.id, { action: "point", location: FAR });
+          const d = chat("573009998877");
+          await db.insert(schema.restaurants).values({ name: "Otro", phone: "573009998877", knownPickupAddress: "Calle 5 # 38-10", knownPickupLocation: NEAR });
+          await d.say("otro a la Calle 48 # 94-80", understood([complete({ direccionEntrega: "Calle 48 # 94-80" })]));
+          await assertNotEscalated(d);
+        } finally {
+          resetGridReferences();
+        }
       });
 
       it("Google caído (down): lo mismo, con el motivo «el mapa no respondió»", async () => {

@@ -34,7 +34,6 @@ De la revisión de chats del 12 al 21/12 (quién tiene más roces con el bot y p
 - 6.5 «Veo dos direcciones» cuando completan la misma (Insane, 17/12).
 - El cobro justo después de confirmar («son 120.500 en efectivo»): lo lee el modelo y no tiene prueba propia.
 - 6.7 doble respuesta con mensajes partidos.
-- 6.8 Places con placa `-00`.
 - 6.9 motivo de cada pase a la central.
 - El aviso a la central de un borrador sin confirmar a los 10 min (el recordatorio de 3 min lo cubre en parte).
 - Alertas 3.3 («moto no ha leído» con la app: primero medir) y 3.4.
