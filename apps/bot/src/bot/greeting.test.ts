@@ -161,6 +161,16 @@ describe("isBareThanks: un gracias o un ok que no pide nada", () => {
       assert.equal(isBareThanks(t), false, t);
     }
   });
+  it("un agradecimiento que se alarga con cortesías también se calla (21/12)", () => {
+    for (const t of ["Muchas gracias expréss 🥭🙏🏻🛵 todos los domis de hoy", "Gracias por todo el servicio de hoy", "Muchas gracias por la ayuda, buenas noches", "Gracias a todo el equipo"]) {
+      assert.equal(isBareThanks(t), true, t);
+    }
+  });
+  it("pero no si trae algo que la central o el modelo deben leer", () => {
+    for (const t of ["Gracias, pasan por el reintegro del dinero", "Gracias ya el señor canceló", "Muchas gracias. Ya está listo", "Gracias, necesito otro domi", "Gracias por todo, mándame otro a la Cra 98 # 45-30", "Gracias por comunicarte con Darfresas. En este momento no podemos responder"]) {
+      assert.equal(isBareThanks(t), false, t);
+    }
+  });
   it("con un pedido a medio armar, solo agradecer: «dale», «ok» o un 👍 pueden ser confirmar", () => {
     assert.equal(isBareThanks("muchas gracias", { strict: true }), true);
     for (const t of ["dale", "ok", "👍", "listo gracias", "perfecto gracias"]) assert.equal(isBareThanks(t, { strict: true }), false, t);

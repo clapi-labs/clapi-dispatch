@@ -3,6 +3,8 @@ import type { schema } from "@dispatch/shared/db";
 
 import type { IncomingMessage, TurnButton, TurnPin } from "@/services/whatsapp/types";
 
+import { isBareThanks } from "./greeting";
+
 type Row = Pick<typeof schema.messages.$inferSelect, "id" | "waMessageId" | "createdAt" | "text" | "incoming">;
 
 type Sender = Pick<IncomingMessage, "phone" | "profileName">;
@@ -62,6 +64,24 @@ const idOf = (row: Row) => row.waMessageId ?? `msg-${row.id}`;
 /** Un texto con datos del pedido (una dirección, un teléfono), no un saludo. */
 const carriesData = (text: string) => /\d/.test(text) && text.trim().length >= 8;
 
+/**
+ * Lo que cita un turno de varios mensajes. La cita vale para el mensaje que la
+ * trae: un «Gracias» que señala el «entregado» de un pedido de ayer no debe
+ * pegarse al pedido nuevo que llegó en el mismo lote (747, 21/12: pasó a la
+ * central). Un agradecimiento o un «ok» no aporta cita; entre los demás, la del
+ * mensaje con los datos y, si no, la del primero que cita.
+ */
+function citeOfTurn(rows: Row[]): string | null {
+  const cites = rows.flatMap((row) => {
+    const payload = payloadOf(row);
+    const text = payload.kind === "text" ? payload.text : payload.kind === "image" ? (payload.caption ?? "") : "";
+    if (!payload.replyTo || (text.trim() && isBareThanks(text))) return [];
+    const data = payload.kind === "image" || payload.kind === "location" || (payload.kind === "text" && carriesData(payload.text));
+    return [{ replyTo: payload.replyTo, data }];
+  });
+  return (cites.find((c) => c.data) ?? cites[0])?.replyTo ?? null;
+}
+
 function base(row: Row, from: Sender) {
   return {
     phone: from.phone,
@@ -97,10 +117,8 @@ function combined(rows: Row[], from: Sender): IncomingMessage {
   const pins: TurnPin[] = [];
   const buttons: TurnButton[] = [];
   let unsupported = false;
-  let replyTo: string | null = null;
   for (const row of rows) {
     const payload = payloadOf(row);
-    replyTo ??= payload.replyTo ?? null;
     switch (payload.kind) {
       case "text":
         if (payload.text.trim()) texts.push(payload.text);
@@ -129,7 +147,7 @@ function combined(rows: Row[], from: Sender): IncomingMessage {
   return {
     ...base(rows[0], from),
     turnMessageIds: rows.map(idOf),
-    replyTo,
+    replyTo: citeOfTurn(rows),
     kind: "text",
     text: texts.join("\n"),
     ...(images.length ? { images, imageMessageIds } : {}),

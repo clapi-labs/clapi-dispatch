@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 
 import { db, recordMessageUsage, schema } from "@dispatch/shared/db";
 
@@ -40,6 +40,21 @@ export async function claimDraft(id: number): Promise<boolean> {
     .where(and(eq(schema.conversations.id, id), isNotNull(schema.conversations.draft)))
     .returning({ id: schema.conversations.id });
   return claimed.length > 0;
+}
+
+/** Guarda lo que el modelo leyó de estos mensajes del restaurante, para poder
+ *  revisar después por qué el bot respondió o pasó el chat a la central. Si
+ *  falla no estorba la respuesta. */
+export async function saveExtraction(conversationId: number, waMessageIds: string[], extraction: NonNullable<(typeof schema.messages.$inferInsert)["extraction"]>) {
+  if (!waMessageIds.length) return;
+  try {
+    await db
+      .update(schema.messages)
+      .set({ extraction })
+      .where(and(eq(schema.messages.conversationId, conversationId), inArray(schema.messages.waMessageId, waMessageIds)));
+  } catch (error) {
+    console.error("[bot] no se pudo guardar la lectura del modelo", error);
+  }
 }
 
 /** Anota el mensaje en el hilo y en las métricas (docs/METRICAS-Y-COSTOS.md).
