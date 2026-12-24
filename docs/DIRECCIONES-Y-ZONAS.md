@@ -56,7 +56,10 @@ Al marcar «Entregado» (`learnFromDelivery` en `packages/shared/src/db/addresse
 |---|---|
 | 50 m o menos | La confirma: el punto pasa a ser el de las entregas (la mediana de todas las que la confirmaron), nuestro y sin vencimiento. Lo que marcó la central no se mueve. |
 | De 50 a 300 m | No la cambia: va a la central como «No coincide». Una parada sola no mueve un punto. |
-| Más de 300 m | No se usa: entregó en otro lado o marcó tarde. |
+| De 300 m a 1 km | No se usa: entregó en otro lado o marcó tarde. |
+| Más de 1 km | No cambia el punto, pero va a la central como **«Lejos del punto»**, salvo que la parada esté a 200 m o menos del restaurante (ahí solo recogió: no prueba nada contra el punto). Antes todo lo de más de 300 m se ignoraba sin que nadie lo viera, y así un punto fijado a mano a 4 km cobró $15.000 en vez de $5.000 dos veces (Calle 48 # 94-80, 13 y 23/12). |
+
+`npm run direcciones:lejanas` revisa las paradas viejas con la misma regla y deja esas direcciones en «Direcciones» (con `-- --aplicar`; sin él solo las lista). No mueve ningún punto.
 
 Una dirección sin punto (la central dio solo el precio) va a la central como «Sin punto», con la parada como propuesta. Cada parada queda en `address_observations` con su distancia y lo que se hizo con ella. Las motos simuladas no enseñan nada.
 
@@ -67,11 +70,18 @@ En el portal, **Direcciones** (con la cantidad en el menú) muestra las que espe
 - **No se ubicó:** ni Google ni Places la encontraron y pasó a la central.
 - **Adivinada:** había varios lugares con ese nombre y se tomó el más cercano (❓); el punto adivinado no se guarda.
 - **No coincide:** el domiciliario entregó a más de 50 m del punto.
+- **Lejos del punto:** el domiciliario entregó a más de 1 km (y no en el restaurante), o Google la ubicó lejos de donde caen las direcciones parecidas (abajo). Si las paradas verdes coinciden entre sí, el punto está mal.
 - **Sin punto:** se entregó sin punto.
 
-Cada una trae su mapa: el punto que tiene (morado), dónde paró el domiciliario en cada entrega (verde) y el punto de cada pedido (gris). La central toca uno de esos puntos o el lugar exacto del mapa y lo guarda, o la marca **no válida**. El punto que guarda la central manda sobre todo y no vence; la dirección sale de la revisión y no le vuelve a llegar.
+Cada una trae su mapa: el punto que tiene (morado), dónde paró el domiciliario en cada entrega (verde) y el punto de cada pedido (gris). La central toca uno de esos puntos o el lugar exacto del mapa y lo guarda, o la marca **no válida**. El punto que guarda la central manda sobre todo y no vence; la dirección sale de la revisión y no le vuelve a llegar. **Si el punto nuevo queda a más de 1,5 km del que tenía, el portal pide confirmar** («Ese punto queda a 4,2 km del que tenía») y no lo guarda hasta que se confirme (`POINT_MOVE_CONFIRM_M`; la API responde 409). Cada punto que fija la central queda en `address_point_changes` (el anterior y su fuente, el nuevo, a cuántos metros y qué usuario).
 
 **¿Es la misma que otra?** Debajo del mapa salen las direcciones parecidas (en azul en el mapa) y un buscador. Se buscan por su clave con trigramas (`pg_trgm`, índice GIN sobre `addresses.key`, `searchAddresses`): «Unidad Reserva Campestre Pance» encuentra «Reserva Campestre», sin importar tildes ni «unidad», «conjunto». Son solo sugerencias: con «Es la misma», la central la deja como **alias** de la otra (`addresses.alias_of`, `mergeAddress`). Escrita así, sale con el punto de la otra; sus pedidos, sus paradas y sus propios alias pasan a la otra, y lo que Google ubique escrito como el alias se guarda en la otra (sin pisar un punto que mande más). No hay cadenas: unir a un alias es unir a su dirección.
+
+### Un punto lejos de la malla no se cotiza
+
+Cali es una malla de calles y carreras: «Calle 48 # 94-80» cae cerca de otras calles 4x con carreras 9x. Con las direcciones de calle y carrera que los domiciliarios ya confirmaron en la puerta (`source = 'delivery'`, `gridReferences`), el bot compara el punto de una dirección nueva con la mediana de sus 5 vecinas más cercanas de la malla (`gridDeviation`, `packages/shared/src/domain/grid-check.ts`). Si queda a **más de 3 km**, no cotiza con ese punto ni lo guarda: la deja en «Direcciones» como «Lejos del punto» y le pregunta a la central («Voy a confirmar con la central dónde queda…»), como cuando no se ubica. Solo opina con al menos 4 vecinas y no mira avenidas, nombres ni direcciones del oeste; un punto de la central, de las entregas o del pin del restaurante no se duda. Con los datos del 24/12 marcaba 6 de 469 direcciones, entre ellas la 403 y un punto de Google a 10 km (Calle 56 # 109-105).
+
+**Placa «-00» con nombre de lugar.** «Entrada al Batallón Pichincha, Calle 5 #83-00»: Google ubicó esa placa 3,7 km al norte (L'mangue, 18/12). Si la dirección trae esa placa y el nombre de un lugar, se contrasta con Places como con un conjunto: si difieren más de 800 m vale el lugar y el restaurante lo confirma (❓) (`namesALandmarkOnZeroPlate`).
 
 ### Cómo va aprendiendo
 

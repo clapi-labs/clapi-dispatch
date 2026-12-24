@@ -379,6 +379,13 @@
       "when": 1797821888246,
       "tag": "0053_solid_blob",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798118279367,
+      "tag": "0054_perfect_northstar",
+      "breakpoints": true
     }
   ]
 }

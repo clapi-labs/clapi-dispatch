@@ -289,6 +289,23 @@ describe("intake.ts: a quién va cada mensaje (Postgres)", { skip: integrationSk
   });
 
   describe("restaurantes", () => {
+    it("una nota de voz: el bot calla, deja el chat con la central y no toca lo que armaba", async () => {
+      const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
+      const phone = restaurant.phone!;
+      await db.insert(schema.conversations).values({ phone, draft: { ...emptyDraft(), entregas: [{ ...emptyDelivery(), direccionEntrega: "Calle 10 # 5-20" }] } });
+      const started = Date.now();
+      await intake.handleIncoming(from(phone, { kind: "unsupported", type: "audio" } as never));
+      assert.ok(Date.now() - started < 2_000, "no espera ni responde");
+      assert.equal(outbox.length, 0, "no le pide que escriba");
+      assert.equal(modelCalls.length, 0);
+      const conversation = await conversationByPhone(phone);
+      assert.equal(conversation.botPaused, true);
+      assert.equal(conversation.escalationReason, "Nota de voz: escúchala");
+      assert.equal(conversation.draft?.entregas[0]?.direccionEntrega, "Calle 10 # 5-20");
+      const [stored] = await messagesOf(conversation.id);
+      assert.equal(stored.text, "[Audio]");
+    });
+
     it("con un asesor al frente del chat, el bot escucha y calla: ni responde ni marca leído", async () => {
       const restaurant = await createRestaurant({ name: "Pizza Nona", knownPickupLocation: PICKUP, knownPickupAddress: "Calle 5 # 38-10" });
       await db.insert(schema.conversations).values({ phone: restaurant.phone!, botPaused: true, escalationReason: "x" });

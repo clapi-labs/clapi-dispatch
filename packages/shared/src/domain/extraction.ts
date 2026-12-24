@@ -311,6 +311,10 @@ export type Interpretation = {
   entregas: DeliveryFields[];
   /** Posiciones (desde 1) de las entregas ya capturadas que pidió quitar. */
   quitar?: number[];
+  /** Solo en lo que se guarda del mensaje (`messages.extraction`), para auditar
+   *  por qué el bot respondió o pasó el chat a la central: las banderas que dio
+   *  el modelo, no sus datos. */
+  lectura?: { intent: "cotizar" | "pedir" | null; query: "estado" | "cobertura" | null; confirms: boolean; confused: boolean; cancel: boolean; errand: boolean; claim: boolean; failed: boolean };
 };
 
 /** Lo que se puede exigir por agencia antes de crear el viaje. */

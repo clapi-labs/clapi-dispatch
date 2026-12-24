@@ -26,12 +26,7 @@ Estado al 23 de diciembre de 2026. Lo que ya está probado, y dónde: [PRUEBAS](
 
 De la revisión de chats del 12 al 21/12 (quién tiene más roces con el bot y por qué), y del plan de mejoras del 19/12 (solo queda lo que no se hizo).
 
-**De la revisión del 22/12**
-- **La cita de un «Gracias» se pega al pedido nuevo del mismo lote.** `bot/turns.ts` toma la primera cita (`replyTo ??=`) para todos los mensajes juntos. Caso 747 (21/12, pasó a la central un pedido nuevo) y Delicias de Isa (foto con «Listo» citando el «entregado» anterior, 3 veces). La cita debe valer solo para el mensaje que la trae, y un cambio de dirección sobre un pedido citado solo se acepta si el texto dice que es un cambio.
-- **«Listo», «Ok» o «?» cuentan como intento fallido.** Con `MAX_CLARIFICATION_ATTEMPTS = 2`, dos seguidos pasan a la central (Panadería la Fortaleza, 21/12: respondió «Listo» al «¿en cuánto tiempo?»). Responder lo preguntado (el precio de «¿cuánto vale?») antes de pedir el resto, y que «Listo» a la pregunta del tiempo valga como «ya está listo».
-- **Notas de voz** (54 en 12 días, 15 de L'mangue): que el bot pause el chat sin responder y deje el motivo «Nota de voz: escúchala», para que la central la escuche (las alertas al celular ya cubren los chats pausados). Opcional: un «Recibido 🙏» a los 3 min si nadie contestó.
-- **Reclamar «No encuentro el tiempo» a un mensaje que no era un intento** (L'mangue, 21/12): con la pregunta del tiempo abierta, un mensaje sin tiempo ni datos no se regaña; la pregunta sigue abierta.
-- **Un agradecimiento con más palabras** («Muchas gracias… todos los domis de hoy») pasó a la central: el modelo lo marcó confuso. Reconocer como agradecimiento todo mensaje que empiece con «gracias» y no traiga números ni pedido, y **guardar siempre la lectura del modelo** (`messages.extraction` queda vacío en esos mensajes y no se pudo auditar).
+**De la revisión del 22/12** (la tanda del 24/12 resolvió la cita del «Gracias» en un lote, «Listo»/«Ok»/«?» con la pregunta abierta, las notas de voz, el reclamo del tiempo, los agradecimientos largos y guardar la lectura del modelo; detalle en [BOT](BOT.md), «Menos pases innecesarios a la central»). Queda:
 - Un 20% de los traspasos a la central no tuvo ningún mensaje de ella en una hora (la mediana es menos de 1 minuto). Medir cuántos necesitaban respuesta.
 - **Restaurantes con más roces para repasar** (episodios de la central por cada 100 viajes): Insane Burguer, Tortas del Gordo, Panadería la Fortaleza, L'mangue y Koi Sushi; Kiosco Caney tiene el mayor número de avisos del bot a la central. Un mensaje de cómo pedir (todo en un solo mensaje, citar el pedido para confirmar) o una llamada de acompañamiento a los cinco primeros.
 
@@ -39,7 +34,6 @@ De la revisión de chats del 12 al 21/12 (quién tiene más roces con el bot y p
 - 6.5 «Veo dos direcciones» cuando completan la misma (Insane, 17/12).
 - El cobro justo después de confirmar («son 120.500 en efectivo»): lo lee el modelo y no tiene prueba propia.
 - 6.7 doble respuesta con mensajes partidos.
-- 6.8 Places con placa `-00`.
 - 6.9 motivo de cada pase a la central.
 - El aviso a la central de un borrador sin confirmar a los 10 min (el recordatorio de 3 min lo cubre en parte).
 - Alertas 3.3 («moto no ha leído» con la app: primero medir) y 3.4.

@@ -1,5 +1,5 @@
-import { canonicalAddress, haversineKm } from "@dispatch/shared";
-import { addressId, findAddress, markForReview, recordAddressLookup, rememberAddress, resolvedAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
+import { canonicalAddress, GRID_OUTLIER_M, gridDeviation, haversineKm, type GridReference } from "@dispatch/shared";
+import { addressId, findAddress, gridReferences, markForReview, recordAddressLookup, rememberAddress, resolvedAddress, type AddressReview, type DirectoryKey } from "@dispatch/shared/db";
 
 import { env } from "@/env";
 import { addressForMap, isGenericPlaceOnly, namesAPlace, requestedMunicipality, type GeocodeOutcome, type LatLng } from "@/services/google/geocode";
@@ -13,6 +13,8 @@ import { addressForMap, isGenericPlaceOnly, namesAPlace, requestedMunicipality, 
 
 /** Places busca un nombre a 6 km del restaurante: un nombre guardado más lejos puede ser otro lugar. */
 const NAME_NEAR_KM = 6;
+/** Más allá de esto de lo que dicen sus vecinas de la malla, el punto es dudoso (`GRID_OUTLIER_M`). */
+const GRID_FAR_M = GRID_OUTLIER_M;
 
 /** La clave de una dirección escrita, con su municipio. Un barrio suelto
  *  («Pance», «Valle del Lili») no es un punto: no tiene clave. */
@@ -26,7 +28,7 @@ export function directoryKey(address: string | null | undefined): DirectoryKey |
 }
 
 /** La dirección ya ubicada, como si la hubiera dado Google. */
-export async function knownAddress(address: string, near: LatLng | null): Promise<(GeocodeOutcome & { kind: "found" }) | null> {
+export async function knownAddress(address: string, near: LatLng | null): Promise<(GeocodeOutcome & { kind: "found"; trusted?: boolean }) | null> {
   const key = directoryKey(address);
   if (!key) return null;
   try {
@@ -45,6 +47,8 @@ export async function knownAddress(address: string, near: LatLng | null): Promis
       ...(row.unit ? { unit: true } : {}),
       ...(row.byName ? { byName: true } : {}),
       place: row.place,
+      // Un punto que confirmaron las entregas o la central (o el pin del restaurante) no se vuelve a dudar: el de Google, sí.
+      ...(row.source !== "google" ? { trusted: true } : {}),
     };
   } catch (error) {
     console.error("[direcciones] no se pudo consultar el directorio:", error);
@@ -128,5 +132,41 @@ export async function noteLookup(outcome: GeocodeOutcome, { fromDirectory = fals
     await recordAddressLookup(kind);
   } catch (error) {
     console.error("[direcciones] no se pudo anotar la consulta:", error);
+  }
+}
+
+/** Los puntos confirmados en la puerta se leen de la base cada tanto, no en cada consulta. */
+const REFERENCES_TTL_MS = 10 * 60_000;
+let references: { at: number; list: GridReference[] } | null = null;
+
+/** Para las pruebas: olvida los puntos leídos. */
+export function resetGridReferences() {
+  references = null;
+}
+
+async function gridReferenceList(now = Date.now()): Promise<GridReference[]> {
+  if (references && now - references.at < REFERENCES_TTL_MS) return references.list;
+  const list = await gridReferences();
+  references = { at: now, list };
+  return list;
+}
+
+/**
+ * ¿Google (o un punto suyo guardado) ubicó la dirección lejos de donde caen las
+ * direcciones parecidas de la malla de calles? Si sí, no se cotiza con ese punto:
+ * lo mira la central (Calle 56 # 109-105: 10 km; «Calle 48 # 94-80» a 4 km cobró
+ * $15.000 en vez de $5.000). Devuelve los kilómetros de diferencia, o `null` si
+ * está donde se espera o no hay con qué comparar.
+ */
+export async function farFromGrid(address: string, location: LatLng): Promise<number | null> {
+  if (env.geocodeSimulated) return null;
+  const key = directoryKey(address);
+  if (!key || key.kind !== "street") return null;
+  try {
+    const deviation = gridDeviation(key.key, location, await gridReferenceList(), address);
+    return deviation && deviation.meters > GRID_FAR_M ? deviation.meters / 1000 : null;
+  } catch (error) {
+    console.error("[direcciones] no se pudo comparar con la malla:", error);
+    return null;
   }
 }

@@ -164,6 +164,16 @@ const THANKS_KEYS = /\b(gracias|ok|okey|okay|oki|vale|dale|perfecto|genial|super
 const PURE_THANKS_WORDS = new Set(["gracias", "muchas", "muchisimas", "mil", "muy", "amable", "amables", "bendiciones", "dios", "le", "les", "pague", "igual", "para", "ti", "usted", "ustedes"]);
 const PURE_THANKS_KEYS = /\b(gracias|bendiciones|dios le pague)\b/;
 
+// Un agradecimiento que se alarga hablando de lo de hoy: «Muchas gracias express
+// 🥭🙏🏻🛵 todos los domis de hoy» (21/12 pasó a la central por confuso). Solo con
+// «gracias» adelante y estas palabras: lo que lleve otra cosa («gracias, ya está
+// listo», «gracias, pasan por el dinero») lo lee el modelo, que puede traer algo.
+const WARM_THANKS_WORDS = new Set([
+  "los", "las", "el", "la", "todo", "todos", "todas", "hoy", "domi", "domis", "domicilio", "domicilios", "domiciliario", "domiciliarios",
+  "servicio", "ayuda", "atencion", "trabajo", "equipo", "express", "expres", "clapi", "colaboracion", "dia", "noche", "tarde",
+  "buen", "buena", "buenos", "buenas", "dias", "tardes", "noches", "bendecido", "bendecida", "bendiciones", "por", "de", "del", "al", "a",
+]);
+
 /**
  * «Gracias», «muchas gracias», «ok 👍», «listo, buenas noches», o solo un
  * 👍 o 🙏: no pide nada. `strict` (hay un pedido a medio armar): solo
@@ -177,7 +187,10 @@ export function isBareThanks(text: string, { strict = false } = {}): boolean {
   if (words.length > 60) return false;
   const allowed = strict ? PURE_THANKS_WORDS : THANKS_WORDS;
   const keys = strict ? PURE_THANKS_KEYS : THANKS_KEYS;
-  return keys.test(words) && words.split(" ").every((w) => allowed.has(w) || GREETING_WORDS.has(w));
+  const list = words.split(" ");
+  if (keys.test(words) && list.every((w) => allowed.has(w) || GREETING_WORDS.has(w))) return true;
+  // Empieza dando las gracias y sigue con palabras de cortesía, sin cifras ni pedido.
+  return /^(muchas |muchisimas |mil )?gracias\b/.test(words) && list.every((w) => allowed.has(w) || GREETING_WORDS.has(w) || WARM_THANKS_WORDS.has(w));
 }
 
 // Aceptar lo que se le mostró, con palabras: «Si», «Okk», «Perfecto», «Todo

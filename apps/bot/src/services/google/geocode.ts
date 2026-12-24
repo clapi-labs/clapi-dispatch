@@ -89,6 +89,21 @@ export function namesAPlace(address: string): boolean {
   return NAMED_PLACE_RE.test(clean) && nameTokens(clean).size > 0;
 }
 
+/** Una placa que termina en «-00» («Calle 5 # 83-00») es «la cuadra», no una puerta: Google la pone donde quiere. */
+const ZERO_PLATE_RE = /#\s*\d+[a-z]?\s*-\s*0{2}(?!\d)/;
+const LANDMARK_RE = /\b(?:batallon|clinica|hospital|colegio|universidad|centro comercial|cc|sede|parque|estadio|terminal|fundacion|iglesia|cuartel|polideportivo|coliseo|club|entrada)\b/;
+
+/**
+ * La placa termina en «-00» y la dirección nombra un lugar («Entrada al
+ * Batallón Pichincha / Calle 5 # 83-00»): Geocoding ubicó esa placa 3,7 km al
+ * norte, en Tequendama, y el bot cotizó $15.000 (L'mangue, 18/12). Places con el
+ * nombre del lugar sí lo encuentra, así que se contrasta como con un conjunto.
+ */
+export function namesALandmarkOnZeroPlate(address: string): boolean {
+  const clean = plain(addressForMap(address));
+  return ZERO_PLATE_RE.test(clean) && LANDMARK_RE.test(clean) && nameTokens(clean).size > 0;
+}
+
 type GoogleGeocodeResult = {
   formatted_address?: string;
   partial_match?: boolean;
@@ -567,7 +582,7 @@ export async function resolveGeocode(
       // Con vía y placa y además el nombre del conjunto: Places lo comprueba.
       // Si el conjunto queda lejos del punto, vale el conjunto y el
       // restaurante lo confirma (❓); si coincide, se nombra el conjunto.
-      if (!byName && namesAPlace(clean)) {
+      if (!byName && (namesAPlace(clean) || namesALandmarkOnZeroPlate(clean))) {
         const check = await placesStep(clean, near, places);
         if (check?.kind === "found" && haversineKm(check.location, outcome.location) * 1000 > PLACE_MISMATCH_M) {
           console.warn(`[geocode] «${clean}»: Geocoding y Places difieren ${haversineKm(check.location, outcome.location).toFixed(1)} km; vale el conjunto`);
