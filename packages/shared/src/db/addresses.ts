@@ -3,7 +3,7 @@ import { and, count, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql 
 import { canonicalAddress, type AddressKey } from "../domain/address-key";
 import { haversineKm } from "../domain/dispatch/haversine";
 import { db } from "./client";
-import { addressLookups, addresses, addressObservations, assignments, couriers, restaurants, trips, type Address, type AddressLookupOutcome, type AddressReview, type AddressSource } from "./schema";
+import { addressLookups, addressPointChanges, addresses, addressObservations, assignments, couriers, restaurants, trips, type Address, type AddressLookupOutcome, type AddressReview, type AddressSource } from "./schema";
 
 /**
  * El directorio de direcciones (docs/DIRECCIONES-Y-ZONAS.md, «Directorio de
@@ -139,6 +139,10 @@ export async function expireGooglePoints(now = new Date()): Promise<number> {
 export const CONFIRM_M = 50;
 /** Más lejos que esto, la parada no se usa: entregó en otro lado o marcó tarde. */
 export const IGNORE_M = 300;
+/** Una parada a más de esto del punto, y lejos del restaurante, es una advertencia seria: va a la central aunque no se use. */
+export const FAR_M = 1_000;
+/** Una parada a esto o menos del restaurante es donde recogió, no donde entregó: no prueba nada contra el punto. */
+export const AT_RESTAURANT_M = 200;
 /** Una parada vale si duró al menos esto… */
 const STOP_MIN_MS = 60_000;
 /** …y terminó a lo más esto antes de marcar «Entregado». */
@@ -196,6 +200,13 @@ export async function learnFromDelivery(tripId: number, now = new Date()): Promi
   await db.insert(addressObservations).values({ addressId: address.id, tripId, location: stop, distanceM, outcome, at: now });
 
   if (outcome === "review") await markForReview(address.id, distanceM === null ? "no_point" : "mismatch", now);
+  // Lejos del punto y no en el restaurante: antes se ignoraba sin que nadie la viera, y fue así como un
+  // punto fijado a 4 km cobró $15.000 dos veces (Calle 48 # 94-80, 23/12). No cambia el punto: lo mira la central.
+  if (outcome === "ignored" && distanceM !== null && distanceM > FAR_M) {
+    const pickup = row.trip.pickupLocation;
+    const atRestaurant = !!pickup && haversineKm(stop, pickup) * 1000 <= AT_RESTAURANT_M;
+    if (!atRestaurant) await markForReview(address.id, "far", now);
+  }
   if (outcome === "confirmed" && address.source !== "central") {
     const confirmed = await db
       .select({ location: addressObservations.location })
@@ -206,6 +217,33 @@ export async function learnFromDelivery(tripId: number, now = new Date()): Promi
     await db.update(addresses).set({ location, source: "delivery", locatedAt: now, updatedAt: now }).where(eq(addresses.id, address.id));
   }
   return { outcome, distanceM };
+}
+
+/**
+ * Pone en «Direcciones» las direcciones cuyas paradas ya contradecían su punto
+ * antes de que existiera el motivo «lejos»: paradas ignoradas a más de 1 km del
+ * punto de hoy y fuera del restaurante. No cambia ningún punto. Sin `apply`
+ * solo cuenta cuáles serían.
+ */
+export async function flagContradictedAddresses({ apply = false, now = new Date() }: { apply?: boolean; now?: Date } = {}): Promise<{ id: number; text: string; stops: number; meters: number }[]> {
+  const rows = await db
+    .select({ address: addresses, stop: addressObservations.location, pickup: trips.pickupLocation })
+    .from(addressObservations)
+    .innerJoin(addresses, eq(addresses.id, addressObservations.addressId))
+    .leftJoin(trips, eq(trips.id, addressObservations.tripId))
+    .where(and(eq(addressObservations.outcome, "ignored"), isNull(addresses.review), isNull(addresses.invalidAt), isNull(addresses.aliasOf)));
+  const byAddress = new Map<number, { text: string; meters: number[] }>();
+  for (const { address, stop, pickup } of rows) {
+    if (!usablePoint(address, now) || !address.location) continue;
+    const meters = haversineKm(stop, address.location) * 1000;
+    if (meters <= FAR_M || (pickup && haversineKm(stop, pickup) * 1000 <= AT_RESTAURANT_M)) continue;
+    const entry = byAddress.get(address.id) ?? { text: address.text, meters: [] };
+    entry.meters.push(meters);
+    byAddress.set(address.id, entry);
+  }
+  const flagged = [...byAddress].map(([id, e]) => ({ id, text: e.text, stops: e.meters.length, meters: Math.round(Math.max(...e.meters)) }));
+  if (apply) for (const f of flagged) await markForReview(f.id, "far", now);
+  return flagged.sort((a, b) => b.meters - a.meters);
 }
 
 // ── La revisión de la central («Direcciones» en el portal) ──
@@ -296,17 +334,53 @@ export async function resolveAddressReview(
   id: number,
   decision: { action: "point"; location: { lat: number; lng: number } } | { action: "invalid" },
   now = new Date(),
+  userId: number | null = null,
 ): Promise<boolean> {
+  const [before] = await db.select().from(addresses).where(eq(addresses.id, id));
+  if (!before) return false;
   const values =
     decision.action === "point"
       ? { location: decision.location, source: "central" as const, locatedAt: now, invalidAt: null }
       : { invalidAt: now };
-  const rows = await db
+  await db
     .update(addresses)
     .set({ ...values, review: null, reviewSince: null, updatedAt: now })
-    .where(eq(addresses.id, id))
-    .returning({ id: addresses.id });
-  return rows.length > 0;
+    .where(eq(addresses.id, id));
+  if (decision.action === "point") {
+    await db.insert(addressPointChanges).values({
+      addressId: id,
+      oldLocation: before.location,
+      oldSource: before.source,
+      newLocation: decision.location,
+      movedM: before.location ? haversineKm(before.location, decision.location) * 1000 : null,
+      userId,
+      at: now,
+    });
+  }
+  return true;
+}
+
+/** Un punto nuevo a más de esto del anterior se confirma antes de guardarlo. */
+export const POINT_MOVE_CONFIRM_M = 1_500;
+
+/** A cuántos metros queda un punto nuevo del que tiene la dirección; `null` si no tenía uno vigente o no existe. */
+export async function pointMoveMeters(id: number, location: { lat: number; lng: number }, now = new Date()): Promise<number | null> {
+  const [row] = await db.select().from(addresses).where(eq(addresses.id, id));
+  if (!row || !usablePoint(row, now) || !row.location) return null;
+  return haversineKm(row.location, location) * 1000;
+}
+
+/**
+ * Las direcciones de calle y carrera que los domiciliarios ya confirmaron en la
+ * puerta: con ellas se ve si un punto cae donde caen sus vecinas de la malla
+ * (`gridDeviation`, domain/grid-check.ts).
+ */
+export async function gridReferences(): Promise<{ key: string; location: { lat: number; lng: number } }[]> {
+  const rows = await db
+    .select({ key: addresses.key, location: addresses.location })
+    .from(addresses)
+    .where(and(eq(addresses.source, "delivery"), eq(addresses.kind, "street"), isNotNull(addresses.location), isNull(addresses.invalidAt)));
+  return rows.flatMap((r) => (r.location ? [{ key: r.key, location: r.location }] : []));
 }
 
 // ── Alias: la misma dirección escrita de otra forma ──

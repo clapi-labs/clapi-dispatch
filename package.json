@@ -38,7 +38,8 @@
     "zonas:importar": "npm run zonas:importar --workspace=@dispatch/shared --",
     "calles:comparar": "npm run calles:comparar --workspace=@dispatch/shared --",
     "costos:historial": "npm run costos:historial --workspace=@dispatch/shared --",
-    "restaurant:create": "npm run restaurant:create --workspace=@dispatch/bot --"
+    "restaurant:create": "npm run restaurant:create --workspace=@dispatch/bot --",
+    "direcciones:lejanas": "npm run direcciones:lejanas --workspace=@dispatch/shared --"
   },
   "devDependencies": {
     "@types/node": "^20",

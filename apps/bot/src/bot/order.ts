@@ -117,7 +117,7 @@ import { greetingPending, inGreetingTurn, say } from "@/bot/messaging";
 import { dispatchTrip, simulatePickup } from "@/dispatch/engine";
 import { handleRestaurantDebtClaim, notifyAssigned, notifyCancelled } from "@/bot/notify";
 import { recognizeRestaurant } from "@/bot/restaurant-identity";
-import { flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
+import { farFromGrid, flagAddress, invalidAddress, knownAddress, noteLookup, rememberGeocode } from "@/bot/address-directory";
 import { COURIER_MESSAGE_TEXT, COURIER_PHONE_TEXT, HELP_REQUEST_TEXT, WAIT_A_MOMENT_TEXT, asksCourierMessage, asksCourierPhone, asksForHelp, courierMessageReason, courierPhoneReason, helpRequestReason, looksLikeAutoReply, saysWaitAMoment } from "@/bot/side-messages";
 import { pinAddress } from "@/bot/turns";
 import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
@@ -840,18 +840,21 @@ export const ADVISOR_QUERY_REASON = "Consulta de dirección:";
  * conserva; mientras el asesor responde en el portal, el bot no contesta en
  * ese chat. La respuesta la aplica `advisor.ts`.
  */
-type AdvisorWhy = "down" | "not_found" | "no_route";
+type AdvisorWhy = "down" | "not_found" | "no_route" | "far";
 
 async function askAdvisor(ctx: Context, draft: OrderDraft, pending: DeliveryDraft[], why: AdvisorWhy) {
   const list = pending.map((d) => `«${fullAddress(d)}»`).join(" y ");
-  const reason = why === "down" ? "el mapa no respondió" : why === "no_route" ? "no puedo medirla por calle" : "no la encuentro en el mapa";
+  const reason =
+    why === "down" ? "el mapa no respondió" : why === "no_route" ? "no puedo medirla por calle" : why === "far" ? "el mapa la ubicó lejos de donde caen las direcciones parecidas" : "no la encuentro en el mapa";
   const escalationReason = `${ADVISOR_QUERY_REASON} ${reason}. ¿Es válida ${list} y cuánto vale el domicilio?`;
   draft.consultaAsesor = { entregas: pending.map((d) => draft.entregas.indexOf(d)), desde: new Date().toISOString(), razon: escalationReason };
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason, draft, failedAttempts: 0 });
   const text =
     why === "down"
       ? `No puedo ubicar direcciones en este momento. Ya le pregunto a la central cuánto vale el domicilio a ${list}. Te aviso en un momento.`
-      : why === "no_route"
+      : why === "far"
+        ? `Voy a confirmar con la central dónde queda ${list} 🗺️ y cuánto vale el domicilio. Te aviso en un momento.`
+        : why === "no_route"
         ? `No puedo medir el domicilio a ${list} por calle. Ya le pregunto a la central cuánto vale. Te aviso en un momento.`
         : `No logro ubicar ${list} en el mapa 🗺️ Ya le pregunto a la central si la dirección está bien y cuánto vale el domicilio. Te aviso en un momento`;
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
@@ -1951,6 +1954,7 @@ async function respond(ctx: Context) {
   }
 
   const notFound: DeliveryDraft[] = [];
+  const farOffGrid: DeliveryDraft[] = [];
   let mapDown = false;
   for (const d of deliveries) {
     const unchanged = d.direccionEntrega === d.direccionUbicada;
@@ -1959,6 +1963,17 @@ async function respond(ctx: Context) {
     const known: GeocodeOutcome | null = mapDown ? null : await knownAddress(d.direccionEntrega!, pickupLocation);
     // Cerca del restaurante primero: un nombre («Unidad Santa Clara») puede ser de varios lugares.
     const geocoded: GeocodeOutcome = known ?? (mapDown ? { kind: "failed" } : await geocodeAddress(d.direccionEntrega!, { near: pickupLocation }));
+    // Un punto de Google a kilómetros de donde caen las direcciones parecidas no se usa para cotizar ni se guarda:
+    // lo mira la central (el domicilio cobrado sobre un punto malo es plata del restaurante o del domiciliario).
+    const farKm = geocoded.kind === "found" && !(known && "trusted" in known && known.trusted) && !geocoded.guessed ? await farFromGrid(d.direccionEntrega!, geocoded.location) : null;
+    if (farKm !== null) {
+      console.warn(`[direcciones] «${d.direccionEntrega}»: el punto queda a ${farKm.toFixed(1)} km de donde caen las parecidas; pasa a la central`);
+      await flagAddress(d.direccionEntrega!, "far");
+      await noteLookup({ kind: "not_found" });
+      Object.assign(d, { direccionUbicada: null, ubicacionEntrega: null, validadaPorAsesor: false, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
+      farOffGrid.push(d);
+      continue;
+    }
     if (!known) await rememberGeocode(d.direccionEntrega!, geocoded);
     // Lo que no se ubicó se cuenta abajo, solo si de verdad pasa a la central.
     if ((!mapDown || known) && geocoded.kind !== "not_found") await noteLookup(geocoded, { fromDirectory: !!known });
@@ -1998,8 +2013,8 @@ async function respond(ctx: Context) {
     d.validadaPorAsesor = false;
     d.cotizacion = null;
   }
-  if (notFound.length) {
-    await askAdvisor(ctx, draft, notFound, mapDown ? "down" : "not_found");
+  if (notFound.length || farOffGrid.length) {
+    await askAdvisor(ctx, draft, [...notFound, ...farOffGrid], mapDown ? "down" : notFound.length ? "not_found" : "far");
     return;
   }
 

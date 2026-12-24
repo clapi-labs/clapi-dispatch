@@ -15,14 +15,17 @@ import {
   addressReviewCount,
   expireGooglePoints,
   findAddress,
+  flagContradictedAddresses,
+  gridReferences,
   learnFromDelivery,
   markForReview,
+  pointMoveMeters,
   rememberAddress,
   resolveAddressReview,
   type DirectoryKey,
 } from "./addresses";
 import { db } from "./client";
-import { addresses, addressLookups, addressObservations, trips } from "./schema";
+import { addresses, addressLookups, addressObservations, addressPointChanges, trips } from "./schema";
 import { closeTestDatabase, createAssignment, createCourier, createTrip, integrationSkip, resetDatabase } from "./test-db";
 
 /** El directorio de direcciones contra Postgres de verdad. */
@@ -105,9 +108,13 @@ const north = (p: { lat: number; lng: number }, m: number) => ({ lat: p.lat + m 
 const MIN = 60_000;
 
 /** Un viaje a esa dirección, con la parada del domiciliario: quieto `stayed` ms, hasta `endedAgo` ms antes de NOW. */
-async function deliveredTo(id: number, stop: { lat: number; lng: number }, { stayed = 2 * MIN, endedAgo = MIN, simulated = false, tripLocation = A as { lat: number; lng: number } | null } = {}) {
+async function deliveredTo(
+  id: number,
+  stop: { lat: number; lng: number },
+  { stayed = 2 * MIN, endedAgo = MIN, simulated = false, tripLocation = A as { lat: number; lng: number } | null, pickup = null as { lat: number; lng: number } | null } = {},
+) {
   const courier = await createCourier({ simulated });
-  const trip = await createTrip({ addressId: id, deliveryLocation: tripLocation, status: "delivered" });
+  const trip = await createTrip({ addressId: id, deliveryLocation: tripLocation, pickupLocation: pickup, status: "delivered" });
   const last = new Date(NOW.getTime() - endedAgo);
   await createAssignment({ tripId: trip.id, courierId: courier.id, deliveryStop: stop, deliveryStopSince: new Date(last.getTime() - stayed), deliveryStopLast: last });
   return trip;
@@ -149,6 +156,49 @@ describe("las entregas confirman el punto (Postgres)", { skip: integrationSkip }
     const [row] = await db.select().from(addresses);
     assert.deepEqual(row.location, A);
     assert.equal(row.review, null);
+  });
+
+  it("a más de 1 km del punto y lejos del restaurante: sigue sin cambiarlo, pero va a la central como «lejos» (Calle 48 # 94-80, 23/12)", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "central" }, NOW);
+    const stop = north(A, 4_200);
+    const lesson = await learnFromDelivery((await deliveredTo(id, stop, { pickup: north(stop, 380) })).id, NOW);
+    assert.equal(lesson?.outcome, "ignored");
+    const [row] = await db.select().from(addresses);
+    assert.deepEqual(row.location, A, "lo que marcó la central no se mueve");
+    assert.equal(row.review, "far");
+    assert.equal(await addressReviewCount(), 1);
+  });
+
+  it("la parada lejos del punto pero en el restaurante (donde recogió) no prueba nada: no va a la central", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "google" }, NOW);
+    const stop = north(A, 2_000);
+    await learnFromDelivery((await deliveredTo(id, stop, { pickup: north(stop, 60) })).id, NOW);
+    const [row] = await db.select().from(addresses);
+    assert.equal(row.review, null);
+    assert.equal((await db.select().from(addressObservations))[0].outcome, "ignored", "igual queda anotada");
+  });
+
+  it("entre 300 m y 1 km sigue ignorándose sin avisar", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "google" }, NOW);
+    await learnFromDelivery((await deliveredTo(id, north(A, 900), { pickup: north(A, 3_000) })).id, NOW);
+    assert.equal((await db.select().from(addresses))[0].review, null);
+  });
+
+  it("flagContradictedAddresses: pone en revisión lo que ya estaba contradicho, sin mover puntos, y no repite", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "central" }, NOW);
+    const stop = north(A, 4_000);
+    await learnFromDelivery((await deliveredTo(id, stop, { pickup: north(stop, 300) })).id, NOW);
+    await db.update(addresses).set({ review: null, reviewSince: null });
+    const other = await rememberAddress({ ...KEY, key: "KR 7 # 38-50", text: "Carrera 7 # 38-50" }, { location: A, source: "google" }, NOW);
+    await learnFromDelivery((await deliveredTo(other, north(A, 2_000), { pickup: north(A, 2_020) })).id, NOW);
+    const plan = await flagContradictedAddresses({ now: NOW });
+    assert.deepEqual(plan.map((f) => [f.id, f.stops]), [[id, 1]], "la parada en el restaurante no cuenta");
+    assert.equal((await db.select().from(addresses).where(eq(addresses.id, id)))[0].review, null, "sin aplicar no cambia nada");
+    await flagContradictedAddresses({ apply: true, now: NOW });
+    const [row] = await db.select().from(addresses).where(eq(addresses.id, id));
+    assert.equal(row.review, "far");
+    assert.deepEqual(row.location, A);
+    assert.deepEqual(await flagContradictedAddresses({ now: NOW }), [], "ya en revisión: no se repite");
   });
 
   it("una parada corta (un semáforo) o de hace rato no cuenta", async () => {
@@ -195,6 +245,36 @@ describe("la central revisa (Postgres)", { skip: integrationSkip }, () => {
     assert.equal(row?.source, "central");
     await rememberAddress(KEY, { location: A, source: "google" }, NOW);
     assert.deepEqual((await findAddress(KEY, NOW))?.location, B, "Google ya no la cambia");
+  });
+
+  it("cada punto que fija la central queda anotado: el anterior, a cuánto se movió y quién", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "google" }, NOW);
+    await resolveAddressReview(id, { action: "point", location: B }, NOW, 7);
+    const [change] = await db.select().from(addressPointChanges);
+    assert.equal(change.addressId, id);
+    assert.deepEqual(change.oldLocation, A);
+    assert.equal(change.oldSource, "google");
+    assert.deepEqual(change.newLocation, B);
+    assert.ok(change.movedM! > 1_000);
+    assert.equal(change.userId, 7);
+    await resolveAddressReview(id, { action: "invalid" }, NOW);
+    assert.equal((await db.select().from(addressPointChanges)).length, 1, "marcarla no válida no es mover un punto");
+  });
+
+  it("pointMoveMeters: a cuánto queda un punto nuevo del vigente; sin punto vigente, nada", async () => {
+    const id = await rememberAddress(KEY, { location: A, source: "central" }, NOW);
+    const moved = await pointMoveMeters(id, north(A, 4_000), NOW);
+    assert.ok(Math.abs(moved! - 4_000) < 10, `${moved}`);
+    const noPoint = await addressId({ ...KEY, key: "KR 9 # 9-9", text: "Carrera 9 # 9-9" });
+    assert.equal(await pointMoveMeters(noPoint, A, NOW), null);
+    assert.equal(await pointMoveMeters(99_999, A, NOW), null);
+  });
+
+  it("gridReferences: solo las de calle y carrera que confirmaron las entregas", async () => {
+    await rememberAddress(KEY, { location: A, source: "delivery" }, NOW);
+    await rememberAddress({ ...KEY, key: "KR 6 # 38-50", text: "Carrera 6 # 38-50" }, { location: B, source: "google" }, NOW);
+    await rememberAddress({ kind: "name", key: "unidad sol", municipality: "cali", text: "Unidad Sol" }, { location: B, source: "delivery" }, NOW);
+    assert.deepEqual(await gridReferences(), [{ key: KEY.key, location: A }]);
   });
 
   it("marcarla no válida la saca de la revisión, no se usa para ubicar y no vuelve a entrar", async () => {

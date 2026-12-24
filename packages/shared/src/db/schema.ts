@@ -308,8 +308,34 @@ export type AddressLookupOutcome = "directory" | "google" | "places" | "not_foun
  * - `guessed`: había varios lugares con ese nombre y se tomó el más cercano (❓).
  * - `mismatch`: el domiciliario entregó a más de 50 m del punto guardado.
  * - `no_point`: se entregó una dirección sin punto (la central dio solo el precio).
+ * - `far`: una parada del domiciliario a más de 1 km del punto, fuera del
+ *   restaurante, o Google la ubicó lejos de donde caen las direcciones parecidas.
  */
-export type AddressReview = "not_found" | "guessed" | "mismatch" | "no_point";
+export type AddressReview = "not_found" | "guessed" | "mismatch" | "no_point" | "far";
+
+/**
+ * Cada vez que la central fija el punto de una dirección: el anterior, el nuevo
+ * y quién. Antes no quedaba rastro y no se podía saber cuándo ni quién movió
+ * un punto (Calle 48 # 94-80, 13/12).
+ */
+export const addressPointChanges = pgTable(
+  "address_point_changes",
+  {
+    id: serial("id").primaryKey(),
+    addressId: integer("address_id")
+      .notNull()
+      .references(() => addresses.id, { onDelete: "cascade" }),
+    oldLocation: jsonb("old_location").$type<{ lat: number; lng: number }>(),
+    oldSource: text("old_source"),
+    newLocation: jsonb("new_location").notNull().$type<{ lat: number; lng: number }>(),
+    /** A cuántos metros quedó del punto anterior; nulo si no tenía. */
+    movedM: real("moved_m"),
+    /** El usuario del portal que lo fijó. */
+    userId: integer("user_id"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("address_point_changes_address_idx").on(t.addressId)],
+);
 
 /**
  * Dónde paró el domiciliario a entregar cada pedido de una dirección
