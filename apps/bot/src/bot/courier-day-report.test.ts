@@ -10,7 +10,7 @@ import { assignedTrip, installMocks, outbox, plain, resetMocks, restoreMocks, se
 
 /**
  * El reporte del día a cada domiciliario: a quien tiene los avisos de la app
- * activos le llega «Mira tu reporte de hoy» al celular (lo tiene completo en
+ * activos le llega «Mira tu reporte de ayer» al celular (lo tiene completo en
  * Finanzas) y no se le escribe por WhatsApp; a los demás, el mensaje de siempre.
  * Sin `TEST_DATABASE_URL` se salta.
  */
@@ -60,14 +60,14 @@ describe("courier-day-report.ts: reporte del día (Postgres)", { skip: integrati
     await closeTestDatabase();
   });
 
-  it("con los avisos activados: llega «Mira tu reporte de hoy» al celular y no se escribe por WhatsApp", async () => {
+  it("con los avisos activados: llega «Mira tu reporte de ayer» al celular y no se escribe por WhatsApp", async () => {
     const { w, pushes } = await deliveredDay(true);
     const result = await report.sendCourierDayReports(DAY);
     assert.deepEqual({ sent: result.sent, viaApp: result.viaApp, failed: result.failed }, { sent: 1, viaApp: 1, failed: [] });
     assert.equal(sentTo(w.courier.phone).length, 0, "ni un mensaje por WhatsApp");
     assert.equal(pushes.length, 1);
     assert.equal(pushes[0].title, "Tu reporte");
-    assert.match(pushes[0].body, /Mira tu reporte de hoy: 1 viaje y \$ 6\.000 generados/);
+    assert.match(pushes[0].body, /Mira tu reporte de ayer: 1 viaje y \$ 6\.000 generados/);
     assert.equal(pushes[0].url, "/m/finanzas");
     const notes = await db.select().from(schema.messages).where(eq(schema.messages.role, "bot"));
     assert.ok(notes.some((m) => m.text.startsWith("🔔 Aviso en la app: reporte del")), "queda anotado en el chat");
