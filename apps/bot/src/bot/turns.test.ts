@@ -100,3 +100,35 @@ describe("mergeTurns", () => {
     );
   });
 });
+
+describe("mergeTurns: qué cita vale en un lote", () => {
+  const old = "wamid.entregado-de-ayer";
+  const price = "wamid.precio";
+
+  it("el «Gracias» que señala un pedido entregado no se pega al pedido nuevo del mismo lote (747, 21/12)", () => {
+    const [turn] = mergeTurns([row(text("Gracias", old)), row(text("Calle 5 # 38-10 apto 301 Cliente Ana 3001234567"))], FROM, isPick);
+    assert.equal(turn.replyTo, null);
+  });
+
+  it("un «ok» o un agradecimiento largo tampoco aportan cita", () => {
+    const [turn] = mergeTurns([row(text("Ok 👍", old)), row(text("Muchas gracias por todo", old)), row(text("Cra 98 # 45-30 torre 2"))], FROM, isPick);
+    assert.equal(turn.replyTo, null);
+  });
+
+  it("si el mensaje con los datos cita algo, esa es la cita aunque otro antes citara otra cosa", () => {
+    const [turn] = mergeTurns([row(text("sí", old)), row(text("este en 10 minutos", price))], FROM, isPick);
+    assert.equal(turn.replyTo, price);
+  });
+
+  it("sin datos en ningún mensaje, queda la del primero que cita (como antes)", () => {
+    const [turn] = mergeTurns([row(text("Listo")), row(text("pueden pasar", price))], FROM, isPick);
+    assert.equal(turn.replyTo, price);
+  });
+
+  it("la foto del pedido que cita el precio conserva su cita", () => {
+    const photo: Payload = { kind: "image", mediaId: "media-1", caption: "este", replyTo: price };
+    const [turn] = mergeTurns([row(text("Gracias", old)), row(photo)], FROM, isPick);
+    assert.equal(turn.replyTo, price);
+  });
+});
+

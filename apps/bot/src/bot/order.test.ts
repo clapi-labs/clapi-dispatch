@@ -2617,6 +2617,54 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         assert.equal(c.reply, ESCALATION_MESSAGE);
         assert.equal((await allTrips())[0].deliveryAddress, "Calle 10 # 5-20", "el viaje no se toca");
       });
+
+      it("citando un pedido ya creado (el «entregado» de antes) y mandando otra dirección sin decir que cambia: es un pedido nuevo, no pasa a la central (Delicias, 21/12)", async () => {
+        await registered();
+        const c = chat();
+        const trip = await placeOrder(c);
+        await c.say("Carrera 8 # 9-10 Ana 3009998877", understood([delivery({ direccionEntrega: "Carrera 8 # 9-10", nombreCliente: "Ana", telefonoCliente: "3009998877" })]), { replyTo: trip.sourceWaMessageId });
+        await assertNotEscalated(c);
+        assert.match(c.reply, /Serían \$ 5\.000/, "se cotiza como pedido nuevo");
+        assert.equal((await allTrips())[0].deliveryAddress, "Calle 10 # 5-20", "el pedido de antes no se toca");
+      });
+    });
+
+    describe("«Listo», «Ok» y «?» con una pregunta abierta (21/12)", () => {
+      const A = { direccionEntrega: "Carrera 94A # 48-56", nombreCliente: "Marta", telefonoCliente: "3162326645" };
+
+      it("«Listo» contestando «¿en cuánto tiempo está listo?»: la comida ya está lista, se pide confirmar (Panadería la Fortaleza)", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Carrera 94A # 48-56 Marta 3162326645", understood([delivery(A)]));
+        assert.match(c.reply, /¿En cuánto tiempo está listo/);
+        await c.say("Listo", understood([delivery(A)]));
+        assert.match(c.reply, /confírmame los datos/i);
+        assert.equal((await c.draft())?.entregas[0].listoEnMinutos, 0);
+        await assertNotEscalated(c);
+      });
+
+      it("«Ok» y un 👍 con la pregunta abierta: no se contesta ni cuentan como intento, aunque lleguen tres seguidos", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Carrera 94A # 48-56 Marta 3162326645", understood([delivery(A)]));
+        const sent = outbox.length;
+        for (const t of ["Ok", "👍", "Okey"]) await c.say(t, understood([]));
+        assert.equal(outbox.length, sent, "no contesta");
+        assert.equal((await c.conversation()).failedAttempts, 0);
+        await assertNotEscalated(c);
+        assert.equal((await c.draft())?.entregas[0].direccionEntrega, A.direccionEntrega, "el pedido sigue armado");
+      });
+
+      it("«?» repite la pregunta sin regañar y sin acercarlo a la central", async () => {
+        await registered();
+        const c = chat();
+        await c.say("Carrera 94A # 48-56 Marta 3162326645", understood([delivery(A)]));
+        for (let i = 0; i < 3; i++) {
+          await c.say("?", understood([]));
+          assert.equal(c.reply, "¿En cuánto tiempo está listo el pedido?");
+        }
+        await assertNotEscalated(c);
+      });
     });
 
     describe("cancelar un pedido ya creado", () => {

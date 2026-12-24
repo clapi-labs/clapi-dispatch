@@ -122,14 +122,14 @@ import { COURIER_MESSAGE_TEXT, COURIER_PHONE_TEXT, HELP_REQUEST_TEXT, WAIT_A_MOM
 import { pinAddress } from "@/bot/turns";
 import { FREED_OFFER_INTRO, FULL_TEXT, PROMISE_CHANGED_INTRO, STATUS_TRIP_PREFIX, answerStatus, confirmedText, estimatePickup, freedExpiredText, looksLikeDelayComplaint, looksLikeTimeObjection, promiseText, timeExplanationText } from "@/bot/status";
 import { PICK_TRIP_PREFIX, applyTripUpdate, customerComing, pickTrip, routeCustomerComing, routeReadyNow, routeTripUpdate, tripUpdateFrom } from "@/bot/trip-updates";
-import { claimDraft, updateConversation, type Conversation } from "@/db/queries/conversation";
+import { claimDraft, saveExtraction, updateConversation, type Conversation } from "@/db/queries/conversation";
 import { createTrip, getTrip, knownDelivery, knownUnitNear, openTrips, quotedOwnOrder, readyAtOf, tripFromCodeInText, tripFromQuote, tripPickedUp, type Trip } from "@/db/queries/trips";
 import { geocodeAddress, type GeocodeOutcome } from "@/services/google/geocode";
 import { mapsLinkIn } from "@/services/google/maps-link";
 import { interpretMessage, parseDelivery } from "@/services/openai/extract";
 
 import { carriesAddress, citedDeliveryIndex, isLiveCitation } from "./cited-order";
-import { saysReadyNow } from "./ready-now";
+import { isBareListo, isJustQuestionMark, saysReadyNow } from "./ready-now";
 import { downloadImage, type DownloadedImage } from "@/services/whatsapp/client";
 import type { IncomingMessage, TurnPin } from "@/services/whatsapp/types";
 
@@ -453,6 +453,10 @@ const QUOTE_SAID = /Serían \$|Serían \d+ domicilios|el domicilio vale \$|Los d
 
 /** «Ya no lo quiero», «olvídalo»: habla de una sola cosa. «Ya no los quiero», «nada», «todo»: de todo. */
 const DROPS_EVERYTHING = /\b(los|las|todo|todos|todas|nada|ninguno|ninguna|pedido|pedidos)\b/i;
+
+/** Dice que la dirección de un pedido ya creado cambia: «cambia la dirección», «mejor a…», «me equivoqué». */
+const ADDRESS_CHANGE = /\b(cambi\w*|corrig\w*|correg\w*|modific\w*|actualiz\w*|mejor|en vez|en lugar|equivoc\w*|error|otra direcci[oó]n|nueva direcci[oó]n|no es (?:la|el|a))\b/i;
+const saysAddressChange = (text: string) => ADDRESS_CHANGE.test(text);
 
 /** Lo que el bot no puede hacer solo: lo dice y pasa el chat a la central. */
 async function cantDo(ctx: Context, reason: string) {
@@ -1295,7 +1299,30 @@ async function respond(ctx: Context) {
     // dirección, abajo se junta con la cotización como siempre.
     const photoOverQuote = images.length > 0 && before.entregas.length === 1 && !before.entregas[0].telefonoCliente;
     // Retomando un pedido de arriba, el modelo lee su mensaje junto con lo que dice ahora.
+    // «Listo» contestando «¿en cuánto tiempo está listo?»: la comida ya está. Solo con una
+    // entrega a la que le falta el tiempo y sin resumen a la vista (ahí «listo» confirma).
+    const listoAnswersTimeQuestion =
+      onlyText &&
+      !resume &&
+      before.etapa === "cotizado" &&
+      !before.resumenMostrado &&
+      before.entregas.filter((d) => d.direccionEntrega && d.listoEnMinutos == null).length === 1 &&
+      isBareListo(text);
     const extraction = await interpretMessage(resume ? `${resume.text}\n${text}`.trim() : text, photoOverQuote ? emptyDraft() : draft, images);
+    // Queda en el mensaje lo que leyó el modelo, aunque después el bot pase el chat a la central.
+    await saveExtraction(conversation.id, message.turnMessageIds ?? [message.waMessageId], {
+      ...extraction.fields,
+      lectura: {
+        intent: extraction.intent,
+        query: extraction.query,
+        confirms: extraction.confirms,
+        confused: extraction.confused,
+        cancel: !!extraction.cancel,
+        errand: !!extraction.errand,
+        claim: !!extraction.claim,
+        failed: extraction.failed,
+      },
+    });
     if (resume) Object.assign(extraction, { confirms: false, cancel: null, query: null, intent: "pedir" as const });
     // Una foto de un ticket es un pedido de un cliente: los trozos de dirección
     // que el modelo haya partido vuelven a esa entrega (`foldTicket`). Con
@@ -1320,9 +1347,10 @@ async function respond(ctx: Context) {
           return i >= before.entregas.length || e.listoEnMinutos !== known ? { ...e, listoEnMinutos: said } : e;
         });
       }
-    } else if (!extraction.failed && saysReadyNow(text)) {
+    } else if (!extraction.failed && (saysReadyNow(text) || listoAnswersTimeQuestion)) {
       // «Ya está listo», «Esta listo»: es 0, aunque el modelo no lo anote (16/12,
-      // dos restaurantes: el bot volvía a preguntar el tiempo o callaba).
+      // dos restaurantes: el bot volvía a preguntar el tiempo o callaba). Un
+      // «Listo» a secas también, si la pregunta del tiempo está abierta.
       const count = Math.max(extraction.fields.entregas.length, extraction.fields.entregas.length ? 0 : before.entregas.length);
       extraction.fields.entregas = Array.from({ length: count }, (_, i) => {
         const e = extraction.fields.entregas[i] ?? parseDelivery({});
@@ -1421,10 +1449,11 @@ async function respond(ctx: Context) {
       message.replyTo && !images.length && !pins.length && !claim && !resume
         ? await quotedOwnOrder(conversation.id, message.replyTo, now, { throughBot: !before.entregas.length })
         : null;
-    const quoted =
+    const byCode = await tripFromCodeInText(conversation.id, text);
+    let quoted =
       (message.replyTo ? await tripFromQuote(conversation.id, message.replyTo) : null) ??
       (quotedOwn && "trip" in quotedOwn ? quotedOwn.trip : null) ??
-      (await tripFromCodeInText(conversation.id, text));
+      byCode;
 
     // Citó uno de sus mensajes con un pedido que no se creó (lo quitó o no lo
     // confirmó): «confirmado este también», «este sí, en 15». Ese caso se resolvió
@@ -1539,6 +1568,10 @@ async function respond(ctx: Context) {
       return;
     }
 
+    // Citar un pedido ya creado y mandar otra dirección no es cambiársela: solo lo es si lo dice
+    // («cambia la dirección», «mejor a…»). Si no, la cita se dejó por costumbre (la foto de un pedido
+    // nuevo señalando el «entregado» de antes, Delicias) y el mensaje es un pedido nuevo.
+    if (quoted && newAddress && !!message.replyTo && !byCode && !saysAddressChange(text)) quoted = null;
     if (quoted && newAddress) {
       noteTrips([quoted.id]);
       await escalate(ctx, `Pidió cambiar la dirección del pedido ${quoted.code}, que ya estaba creado.`);
@@ -2081,10 +2114,16 @@ async function respond(ctx: Context) {
       await save(ctx, draft);
       return;
     }
+    // Un «ok», un 👍 o un «gracias» con la pregunta abierta no es un intento: no se le regaña,
+    // no suma hacia la central y la pregunta sigue en pie (21/12, L'mangue y Fortaleza).
+    if (!priceChanged && !progressed && !corrected && onlyText && !query && intent === null && !resume && !before.resumenMostrado && isBareThanks(text)) {
+      await save(ctx, draft);
+      return;
+    }
     // Retomó un pedido de arriba: se le dice cuál, y sin repetir el precio si falta algo (ya lo vio).
     const retaken = resume ? `Retomé el pedido a ${listEs(draft.entregas.map((d) => d.direccionEntrega ?? deliveryLabel(d)))} ✅` : null;
     const intro = [placeNote, retaken].filter(Boolean).join("\n\n") || undefined;
-    const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: resume ? false : priceChanged, again: !priceChanged && !progressed, intro };
+    const quoteOpts = { config, restaurant, fromImage, coverageNote, withPrice: resume ? false : priceChanged, again: !priceChanged && !progressed && !isJustQuestionMark(text), intro };
     let reply = quoteMessage(draft, quoteOpts);
     // Escribió otra vez: se cotiza ahora; si sigue sin motos, `rejectForDemand` lo marca de nuevo.
     draft.rechazoDemanda = null;
@@ -2108,7 +2147,8 @@ async function respond(ctx: Context) {
     // Un precio nuevo siempre se muestra, sin contar intentos.
     const reason = reply.summary ? "sin confirmar el servicio" : "sin los datos que faltan";
     if (priceChanged) await save(ctx, draft);
-    else if (!(await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos ${reason}.`, corrected))) return;
+    else if (!isJustQuestionMark(text) && !(await countAttempt(ctx, draft, progressed, `${MAX_CLARIFICATION_ATTEMPTS} mensajes seguidos ${reason}.`, corrected))) return;
+    else if (isJustQuestionMark(text)) await save(ctx, draft);
     // Con varias cotizaciones seguidas, un «ya está listo» o un «en 10» sin citar se aplica a la
     // última (15/12). Se le dice a cuál, para que corrija si era otra.
     const onlyAddsToQuote =

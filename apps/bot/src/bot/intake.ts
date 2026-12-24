@@ -67,6 +67,15 @@ async function holdForCentral(conversationId: number, phone: string, reason: str
   if (claimed) await say(conversationId, phone, text);
 }
 
+export const VOICE_NOTE_REASON = "Nota de voz: escúchala";
+
+async function holdForVoiceNote(conversationId: number) {
+  await db
+    .update(schema.conversations)
+    .set({ botPaused: true, escalationReason: VOICE_NOTE_REASON, failedAttempts: 0 })
+    .where(and(eq(schema.conversations.id, conversationId), eq(schema.conversations.botPaused, false)));
+}
+
 /**
  * Cuánto espera el bot, desde el último mensaje del restaurante, antes de
  * responder. Cada mensaje nuevo reinicia la espera, así que un pedido enviado
@@ -235,6 +244,15 @@ export async function handleIncoming(received: IncomingMessage) {
     const removed = await findRemovedCourier(message.phone);
     if (removed) await holdRemovedCourier(conversation.id, message.phone, removed.name);
     else await holdUnknownNumber(conversation.id, message.phone);
+    await markHandled(conversation.id, messageId);
+    return;
+  }
+
+  // Una nota de voz: el bot no la oye, y pedirle que escriba lo que ya dijo hablando es lo que
+  // más molesta. Calla, deja el chat con la central (que ve la alerta en el celular y la
+  // escucha en el portal) y no toca lo que estaba armando. 54 en 12 días.
+  if (message.kind === "unsupported" && message.type === "audio") {
+    await holdForVoiceNote(conversation.id);
     await markHandled(conversation.id, messageId);
     return;
   }
