@@ -15,7 +15,7 @@ const pct = (part: number, total: number) => (total ? Math.round((part / total) 
 const min = (n: number | null) => (n === null ? "—" : `${n.toFixed(1).replace(".", ",")} min`);
 const signed = (n: number | null) => (n === null ? "—" : `${n > 0 ? "+" : ""}${n.toFixed(1).replace(".", ",")} min`);
 
-function Card({ icon: Icon, title, hint, children }: { icon: typeof Clock; title: string; hint: string; children: React.ReactNode }) {
+function Card({ icon: Icon, title, children }: { icon: typeof Clock; title: string; children: React.ReactNode }) {
   return (
     <section className="card flex flex-col gap-3 p-5">
       <div>
@@ -23,7 +23,6 @@ function Card({ icon: Icon, title, hint, children }: { icon: typeof Clock; title
           <Icon size={16} className="text-clapi-ink" />
           {title}
         </h2>
-        <p className="mt-0.5 text-xs text-ink-3">{hint}</p>
       </div>
       {children}
     </section>
@@ -87,7 +86,7 @@ export function TiemposView() {
 
       {data && (
         <>
-          <Card icon={Clock} title="Llegó a tiempo al restaurante" hint="Por el tiempo que se le dijo antes de confirmar. Cuenta «Llegué»; si no lo marcó, «Recogí».">
+          <Card icon={Clock} title="Llegó a tiempo al restaurante">
             {data.measured === 0 ? (
               <p className="text-sm text-ink-3">Ese día no hay domicilios entregados con tiempo dicho.</p>
             ) : (
@@ -115,12 +114,11 @@ export function TiemposView() {
           <Card
             icon={Smartphone}
             title="Con la app o por WhatsApp"
-            hint="Cuánto se pasó de la hora prometida al restaurante. «0–3» es lo que cubre el margen de la app. Cuenta un servicio como «app» si el domiciliario marcó algún paso desde ahí."
           >
             <ChannelTable app={data.byChannel.app} whatsapp={data.byChannel.whatsapp} />
           </Card>
 
-          <Card icon={Gauge} title="Calculado contra real" hint="Minutos hasta que la moto llegó al restaurante, menos lo que calculó el engine al confirmar. Positivo: llegó después de lo calculado.">
+          <Card icon={Gauge} title="Calculado contra real">
             {data.estimateDiff.count === 0 ? (
               <p className="text-sm text-ink-3">Sin datos ese día.</p>
             ) : (
@@ -137,7 +135,7 @@ export function TiemposView() {
             )}
           </Card>
 
-          <Card icon={ShoppingBag} title="Tiempo en la maleta" hint="De «Recogí» a la entrega, y cuántos pedidos llevaba la moto al recogerlo.">
+          <Card icon={ShoppingBag} title="Tiempo en la maleta">
             {data.bag.count === 0 ? (
               <p className="text-sm text-ink-3">Sin datos ese día.</p>
             ) : (
@@ -169,36 +167,31 @@ const BUCKET_LABEL: Record<LateBucket, string> = { early: "Antes", "0-3": "0–3
 /** De cada vía, qué parte llegó antes de lo prometido y qué parte se pasó, en tramos. */
 function ChannelTable({ app, whatsapp }: { app: ChannelResult; whatsapp: ChannelResult }) {
   if (app.total + whatsapp.total === 0) return <p className="text-sm text-ink-3">Ese día no hay domicilios entregados con tiempo dicho.</p>;
-  const row = (label: string, c: ChannelResult) => (
-    <tr className="border-t border-line">
-      <th scope="row" className="py-2 pr-3 text-left font-medium">
-        {label} <span className="font-normal text-ink-3">({c.total})</span>
-      </th>
-      {LATE_BUCKETS.map((b) => (
-        <td key={b} className="px-1 py-2 text-right tabular-nums">
-          {c.total === 0 ? "–" : `${pct(c.buckets[b], c.total)} %`}
-        </td>
-      ))}
-    </tr>
-  );
+  const cell = (c: ChannelResult, b: LateBucket) => (c.total === 0 ? "–" : `${pct(c.buckets[b], c.total)} %`);
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[26rem] text-sm">
-        <thead>
-          <tr className="text-xs text-ink-3">
-            <th />
-            {LATE_BUCKETS.map((b) => (
-              <th key={b} scope="col" className="px-1 pb-1 text-right font-medium">
-                {BUCKET_LABEL[b]}
-              </th>
-            ))}
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="text-xs text-ink-3">
+          <th />
+          <th scope="col" className="px-1 pb-1 text-right font-medium">
+            Con la app <span className="font-normal">({app.total})</span>
+          </th>
+          <th scope="col" className="px-1 pb-1 text-right font-medium">
+            Por WhatsApp <span className="font-normal">({whatsapp.total})</span>
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {LATE_BUCKETS.map((b) => (
+          <tr key={b} className="border-t border-line">
+            <th scope="row" className="py-2 pr-3 text-left font-medium">
+              {BUCKET_LABEL[b]}
+            </th>
+            <td className="px-1 py-2 text-right tabular-nums">{cell(app, b)}</td>
+            <td className="px-1 py-2 text-right tabular-nums">{cell(whatsapp, b)}</td>
           </tr>
-        </thead>
-        <tbody>
-          {row("Con la app", app)}
-          {row("Por WhatsApp", whatsapp)}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }

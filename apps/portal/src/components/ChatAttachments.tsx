@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronLeft, ChevronUp, FileText, Lock, Mic, Pause, Paperclip, Play, SendHorizontal, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronUp, FileText, Lock, LockOpen, Mic, Pause, Paperclip, Play, SendHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Modal } from "@/components/Modal";
@@ -203,7 +203,7 @@ export function AttachButton({ upload, disabled }: { upload: Upload; disabled?: 
         onClick={() => input.current?.click()}
         aria-label="Adjuntar foto o documento"
         title="Adjuntar foto o documento"
-        className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-2 hover:bg-sunken disabled:opacity-40"
+        className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-ink/5 hover:text-ink disabled:opacity-40"
       >
         <Paperclip size={18} />
       </button>
@@ -272,6 +272,9 @@ const CANCEL_PX = 110;
 /** Un toque corto (menos de esto, en ms) no es mantener: deja la grabación
  *  bloqueada, como un clic en WhatsApp Web. */
 const TAP_MS = 350;
+/** Cuánto dura a la vista el candado que se cierra y la papelera que se lleva la nota (ms): lo bastante para verlos. */
+const LOCK_SNAP_MS = 900;
+const DISCARD_MS = 1100;
 
 type Recording = { recorder: MediaRecorder; stream: MediaStream; chunks: Blob[]; started: number; context: AudioContext; analyser: AnalyserNode };
 /** `holding`: el dedo sigue en el micrófono; `locked`: graba sola, con papelera y enviar. */
@@ -297,12 +300,31 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Un momento después de bloquear (el candado se cierra) y de descartar (la papelera se lleva la nota). */
+  const [justLocked, setJustLocked] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   function setPhase(next: Phase) {
     if (phaseRef.current === next) return;
     phaseRef.current = next;
     setPhaseState(next);
-    onState(next !== "idle");
+  }
+
+  // La caja de escribir se queda escondida también mientras se ve la animación de descartar.
+  useEffect(() => onState(phase !== "idle" || discarding), [phase, discarding, onState]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  function later(fn: () => void, ms: number) {
+    timers.current.push(setTimeout(fn, ms));
+  }
+
+  function lock(vibrate = true) {
+    if (vibrate) navigator.vibrate?.(15);
+    setDrag({ x: 0, y: 0 });
+    setPhase("locked");
+    setJustLocked(true);
+    later(() => setJustLocked(false), LOCK_SNAP_MS);
   }
 
   // El tiempo y la onda en vivo mientras graba.
@@ -383,7 +405,13 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
   async function finish(send: boolean) {
     setDrag({ x: 0, y: 0 });
     setPhase("idle");
+    setJustLocked(false);
     const r = rec.current;
+    if (!send && r) {
+      navigator.vibrate?.([20, 40, 20]);
+      setDiscarding(true);
+      later(() => setDiscarding(false), DISCARD_MS);
+    }
     if (!r) {
       abandoned.current = true;
       return;
@@ -423,9 +451,7 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
     const x = Math.min(0, e.clientX - p.x);
     const y = Math.min(0, e.clientY - p.y);
     if (-y >= LOCK_PX) {
-      navigator.vibrate?.(15);
-      setDrag({ x: 0, y: 0 });
-      setPhase("locked");
+      lock();
     } else if (-x >= CANCEL_PX) {
       press.current = null;
       void finish(false);
@@ -444,29 +470,29 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
       return;
     }
     if (phaseRef.current !== "holding") return;
-    if (Date.now() - p.at < TAP_MS) {
-      setDrag({ x: 0, y: 0 });
-      setPhase("locked");
-    } else void finish(true);
+    if (Date.now() - p.at < TAP_MS) lock(false);
+    else void finish(true);
   }
 
   // Con el teclado (Enter o espacio): empieza bloqueada y el segundo la manda.
   function onKeyboardClick(e: React.MouseEvent<HTMLButtonElement>) {
     if (e.detail !== 0 || busy) return;
     if (phaseRef.current === "idle") {
-      setPhase("locked");
+      lock(false);
       void start();
     } else if (phaseRef.current === "locked") void finish(true);
   }
 
   const cancelProgress = Math.min(1, -drag.x / CANCEL_PX);
   const lockProgress = Math.min(1, -drag.y / LOCK_PX);
+  const showBar = phase !== "idle" || discarding;
+  const aboutToCancel = cancelProgress > 0.55;
 
   // El botón no cambia de lugar en el árbol: si se volviera a montar, el
   // navegador soltaría el dedo a mitad del gesto.
   return (
-    <div className={phase === "idle" ? "contents" : "flex min-w-0 flex-1 items-center gap-2"}>
-      {phase === "idle" && error && (
+    <div className={showBar ? "flex min-w-0 flex-1 items-center gap-1.5" : "contents"}>
+      {phase === "idle" && !discarding && error && (
         <p className="absolute bottom-full left-3 right-3 mb-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger lg:left-5 lg:right-5">{error}</p>
       )}
       {phase === "locked" && (
@@ -475,24 +501,40 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
           onClick={() => void finish(false)}
           aria-label="Descartar nota de voz"
           title="Descartar"
-          className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-3 hover:bg-danger-soft hover:text-danger"
+          className="animate-rec-in-left ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-danger hover:text-white active:scale-90"
         >
           <Trash2 size={18} />
         </button>
       )}
+
+      {/* Descartada: el punto rojo cae a la papelera, que se sacude, y el aviso se va. */}
+      {discarding && phase === "idle" && (
+        <div className="animate-rec-discard-bar flex h-10 min-w-0 flex-1 items-center gap-2.5 px-2">
+          <span className="relative flex h-6 w-6 shrink-0 items-center justify-center">
+            <span className="animate-rec-dot-fall absolute top-0 h-2.5 w-2.5 rounded-full bg-danger" />
+            <Trash2 size={20} className="animate-rec-trash text-danger" />
+          </span>
+          <span className="truncate text-sm font-semibold text-danger">Nota de voz descartada</span>
+        </div>
+      )}
+
       {phase !== "idle" && (
-        <div className="flex h-10 min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-xl bg-sunken px-3">
-          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${cancelProgress > 0.6 ? "bg-ink-3" : "animate-pulse bg-danger"}`} />
-          <span className="w-10 shrink-0 text-sm font-semibold tabular-nums text-ink">{clockOf(seconds)}</span>
+        <div className="animate-rec-bar-in flex h-10 min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2">
+          {aboutToCancel ? (
+            <Trash2 size={18} style={{ transform: `scale(${0.9 + cancelProgress * 0.5})` }} className="ease-ui shrink-0 text-danger" />
+          ) : (
+            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-danger" />
+          )}
+          <span className={`w-10 shrink-0 text-sm font-semibold tabular-nums ${aboutToCancel ? "text-danger" : "text-ink"}`}>{clockOf(seconds)}</span>
           {phase === "holding" ? (
             <span
-              style={{ transform: `translateX(${drag.x}px)`, opacity: 1 - cancelProgress * 0.8 }}
-              className="flex min-w-0 flex-1 select-none items-center justify-center gap-1 whitespace-nowrap text-xs font-medium text-ink-3"
+              style={{ transform: `translateX(${drag.x}px)`, opacity: 1 - cancelProgress * 0.7 }}
+              className={`flex min-w-0 flex-1 select-none items-center justify-center gap-1 whitespace-nowrap text-xs font-semibold ${aboutToCancel ? "text-danger" : "text-ink-3"}`}
             >
-              <ChevronLeft size={14} className="shrink-0" /> Desliza para cancelar
+              <ChevronLeft size={14} className="animate-rec-nudge shrink-0" /> {aboutToCancel ? "Suelta para descartar" : "Desliza para cancelar"}
             </span>
           ) : (
-            <span className="flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden">
+            <span className="animate-rec-bar-in flex h-6 min-w-0 flex-1 items-center justify-end gap-[2px] overflow-hidden">
               {levels.map((l, i) => (
                 <span key={i} style={{ height: `${Math.round(l * 100)}%` }} className="w-[3px] shrink-0 rounded-full bg-clapi/70" />
               ))}
@@ -501,18 +543,31 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
         </div>
       )}
       <span className="relative shrink-0">
+        {/* La cápsula del candado: se ve el camino hacia arriba, se va llenando y, al llegar, el candado se cierra. */}
         {phase === "holding" && (
-          <span
-            style={{ transform: `translate(-50%, ${drag.y * 0.6}px)`, opacity: 0.7 + lockProgress * 0.3 }}
-            className="pointer-events-none absolute bottom-full left-1/2 mb-3 flex flex-col items-center gap-1 rounded-full bg-surface px-2 pb-1.5 pt-2 text-ink-2 shadow-lg ring-1 ring-line"
-          >
-            <Lock size={15} className={lockProgress > 0.6 ? "text-clapi" : undefined} />
-            <ChevronUp size={14} className="animate-bounce" />
+          <span className="animate-rec-hint-in pointer-events-none absolute bottom-full left-1/2 mb-3 -translate-x-1/2">
+            <span className="relative flex h-24 w-11 flex-col items-center justify-between overflow-hidden rounded-full bg-surface py-3 text-ink-2 shadow-lg ring-1 ring-line">
+              <span style={{ height: `${lockProgress * 100}%` }} className="absolute inset-x-0 bottom-0 bg-clapi/20" />
+              {lockProgress > 0.6 ? <Lock size={18} className="relative text-clapi" /> : <LockOpen size={18} className="relative" />}
+              <span className="relative flex flex-col items-center -space-y-2">
+                <ChevronUp size={16} className="animate-rec-chev" style={{ animationDelay: "0.15s" }} />
+                <ChevronUp size={16} className="animate-rec-chev" />
+              </span>
+            </span>
           </span>
         )}
+        {/* Recién bloqueada: el candado se cierra en violeta y sube y se va. */}
+        {justLocked && phase === "locked" && (
+          <span className="animate-rec-lock-snap pointer-events-none absolute bottom-full left-1/2 mb-3 -translate-x-1/2">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-clapi text-white shadow-lg">
+              <Lock size={19} />
+            </span>
+          </span>
+        )}
+        {phase === "holding" && <span className="absolute inset-0 animate-ping rounded-full bg-clapi/30" />}
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || discarding}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -524,8 +579,10 @@ export function VoiceRecorder({ upload, onState }: { upload: Upload; onState: (r
           onContextMenu={(e) => e.preventDefault()}
           aria-label={phase === "locked" ? "Enviar nota de voz" : "Mantén presionado para grabar una nota de voz"}
           title={phase === "locked" ? "Enviar" : "Mantén presionado para grabar · desliza arriba para bloquear"}
-          style={phase === "holding" ? { transform: `translate(${drag.x * 0.3}px, ${drag.y * 0.3}px) scale(1.25)` } : undefined}
-          className="ease-ui flex h-10 w-10 touch-none select-none items-center justify-center rounded-xl bg-clapi text-white disabled:opacity-60 [-webkit-touch-callout:none]"
+          style={phase === "holding" ? { transform: `translate(${drag.x * 0.5}px, ${drag.y * 0.85}px) scale(1.3)` } : undefined}
+          className={`relative flex h-10 w-10 touch-none select-none items-center justify-center rounded-full text-white transition-transform duration-150 ease-out disabled:opacity-60 [-webkit-touch-callout:none] ${
+            aboutToCancel ? "bg-danger" : "bg-clapi"
+          }`}
         >
           {busy ? (
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />

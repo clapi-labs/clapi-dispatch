@@ -157,7 +157,6 @@ export function FareRulesCard({ zones }: { zones: { id: number; name: string }[]
     <section className="card overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-4 text-sm font-semibold">
         <Split size={16} className="text-clapi" /> Reglas por restaurante
-        <span className="ml-auto text-xs font-normal text-ink-3">Mandan sobre la tabla y el ajuste</span>
       </div>
 
       {error && (
@@ -169,7 +168,7 @@ export function FareRulesCard({ zones }: { zones: { id: number; name: string }[]
       {rules === null ? (
         <p className="px-5 py-8 text-center text-sm text-ink-3">{error ? "" : "Cargando reglas…"}</p>
       ) : rules.length === 0 && !draft ? (
-        <p className="px-5 py-6 text-center text-sm text-ink-3">Sin reglas: todos los precios salen de la tabla por km y del ajuste de la zona.</p>
+        <p className="px-5 py-6 text-center text-sm text-ink-3">Sin reglas</p>
       ) : (
         <ul className="flex flex-col divide-y divide-line">
           {rules.map((r) =>
@@ -179,7 +178,7 @@ export function FareRulesCard({ zones }: { zones: { id: number; name: string }[]
                   <Chips items={r.restaurants} />
                   <ArrowRight size={15} className="shrink-0 text-clapi" aria-label="hasta" />
                   <Chips items={r.zones} />
-                  <span className="shrink-0 text-sm font-semibold tabular-nums">: {formatCOP(r.price)}</span>
+                  <span className="shrink-0 text-sm font-bold tabular-nums">{formatCOP(r.price)}</span>
                 </div>
                 {confirmDelete === r.id ? (
                   <span className="flex shrink-0 items-center gap-2 text-xs">
@@ -264,10 +263,6 @@ export function FareRulesCard({ zones }: { zones: { id: number; name: string }[]
         >
           <Plus size={14} /> Agregar regla
         </button>
-        <p className="min-w-0 flex-1 text-xs text-ink-3">
-          De cualquiera de esos restaurantes a cualquiera de esas zonas, el domicilio cuesta ese precio, sin tabla ni ajuste. Sirve para los trayectos que el mapa
-          mide mal. Un restaurante con una zona va en una sola regla. Aplica desde la siguiente cotización: los pedidos que ya tienen precio no cambian.
-        </p>
       </div>
     </section>
   );

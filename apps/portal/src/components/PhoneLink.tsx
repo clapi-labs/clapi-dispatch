@@ -18,6 +18,8 @@ export function PhoneLink({
   call,
   iconOnly,
   wide,
+  line,
+  solid,
   className = "",
 }: {
   phone: string;
@@ -31,9 +33,13 @@ export function PhoneLink({
   iconOnly?: boolean;
   /** Con `iconOnly`: en vez de redondo, tan alto y de esquinas como los botones de su fila, y ocupa el ancho libre. */
   wide?: boolean;
+  /** Aro del violeta que se llena al pasar el cursor, en vez de la cápsula lavanda. */
+  line?: boolean;
+  /** Violeta lleno que pasa a lavanda al pasar el cursor: el patrón al revés del pastel. */
+  solid?: boolean;
   className?: string;
 }) {
-  const tint = "bg-clapi-soft text-clapi-ink active:bg-clapi active:text-white can-hover:hover:bg-clapi can-hover:hover:text-white";
+  const tint = line ? "btn-line" : solid ? "btn-solid" : "bg-clapi-soft text-clapi-ink active:bg-clapi active:text-white can-hover:hover:bg-clapi can-hover:hover:text-white";
   // En texto, el `after` agranda la zona que responde al dedo sin mover nada de sitio.
   // El botón de ícono ya la tiene: 40 px en celular, 32 el redondo donde hay cursor.
   const look = iconOnly

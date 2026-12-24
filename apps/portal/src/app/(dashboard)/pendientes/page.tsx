@@ -92,12 +92,12 @@ export default function PendientesPage() {
               const matching = groups.filter((g) => sameRestaurant(c, g) && (!c.reason || g.reason === c.reason));
               const label = c.reason ? REASON[c.reason].label : "Pendiente";
               return (
-                <li key={c.id} className="flex flex-wrap items-center gap-3 px-4 py-3.5 sm:px-5">
+                <li key={c.id} className="flex flex-col items-start gap-2.5 px-4 py-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:px-5">
                   <span className="flex items-center gap-1.5 rounded-full bg-danger px-2.5 py-1 text-xs font-semibold text-white">
                     {label}
                     {c.closing ? " · Cierra" : ""}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                     <p className="text-sm font-semibold">{c.restaurantName}</p>
                     <p className="text-xs text-ink-3">
                       {c.why} · reclamado a las {timeOfDay(c.updatedAt)}
@@ -108,7 +108,7 @@ export default function PendientesPage() {
                       <button
                         type="button"
                         onClick={() => act(matching[0].debts[0].id, "nudge")}
-                        className="ease-ui flex h-9 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                        className="ease-ui flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-sunken px-2.5 text-xs font-semibold sm:px-3 text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
                       >
                         <Send size={13} /> Mandar ya
                       </button>
@@ -116,7 +116,7 @@ export default function PendientesPage() {
                       <button
                         type="button"
                         onClick={() => setAdding({ restaurantId: c.restaurantId, reason: c.reason ?? "datafono" })}
-                        className="ease-ui flex h-9 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                        className="ease-ui flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-sunken px-2.5 text-xs font-semibold sm:px-3 text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
                       >
                         <Plus size={13} /> Registrar pendiente
                       </button>
@@ -124,7 +124,7 @@ export default function PendientesPage() {
                     <button
                       type="button"
                       onClick={() => act(c.id, "handle_claim")}
-                      className="ease-ui flex h-9 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
+                      className="ease-ui flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-clapi-soft px-2.5 text-xs font-semibold sm:px-3 text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
                     >
                       <Check size={13} /> Lo resuelvo yo
                     </button>
@@ -158,12 +158,12 @@ export default function PendientesPage() {
               const reminded = g.debts.map((d) => d.reminderAt).filter(Boolean).sort().pop();
               const waiting = g.reason === "datafono" && g.debts.every((d) => d.tripId !== null && d.deliveredAt === null);
               return (
-                <li key={g.key} className={`flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5 ${late ? "bg-danger-soft/50" : ""}`}>
+                <li key={g.key} className={`flex flex-col items-start gap-2.5 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:px-5 ${late ? "bg-danger-soft/50" : ""}`}>
                   <span className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${late ? "bg-danger text-white" : reason.tone}`}>
                     <Icon size={13} /> {reason.label}
                     {g.debts.length > 1 ? ` × ${g.debts.length}` : ""}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                     <p className="text-sm font-semibold">
                       {courier} <span className="font-normal text-ink-3">→</span> {g.restaurantName}
                     </p>
@@ -179,14 +179,14 @@ export default function PendientesPage() {
                     <button
                       type="button"
                       onClick={() => act(g.debts[0].id, "nudge")}
-                      className="ease-ui flex h-9 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                      className="ease-ui flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-sunken px-2.5 text-xs font-semibold sm:px-3 text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
                     >
                       <Send size={13} /> Mandar ya
                     </button>
                     <button
                       type="button"
                       onClick={() => setResolving({ id: g.debts[0].id, title: `${courier} → ${g.restaurantName}: ${reason.label.toLowerCase()}` })}
-                      className="ease-ui flex h-9 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
+                      className="ease-ui flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl bg-clapi-soft px-2.5 text-xs font-semibold sm:px-3 text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
                     >
                       <Check size={13} /> Resuelto
                     </button>

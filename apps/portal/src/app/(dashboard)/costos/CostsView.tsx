@@ -70,10 +70,10 @@ function Tile({ label, value, detail }: { label: string; value: string; detail?:
 
 /** La primera columna es texto; las demás, cifras. */
 function Table({ head, rows }: { head: string[]; rows: { key: string; cells: string[]; strong?: boolean }[] }) {
-  const align = (i: number) => (i === 0 ? "text-left" : "whitespace-nowrap pl-4 text-right tabular-nums");
+  const align = (i: number) => (i === 0 ? "text-left" : "whitespace-nowrap pl-2 text-right tabular-nums sm:pl-4");
   return (
-    <div className="max-h-96 overflow-auto">
-      <table className="w-full text-sm">
+    <div className="overflow-x-auto sm:max-h-96 sm:overflow-auto">
+      <table className="w-full text-xs sm:text-sm">
         <thead className="sticky top-0 bg-surface">
           <tr>
             {head.map((title, i) => (
@@ -179,7 +179,7 @@ function Report({ report }: { report: UsageReport }) {
         <Tile label="Con el gasto sin servicio repartido" value={cop(report.allInCop)} detail={`${usd(report.allInUsd, 4)} por servicio`} />
       </div>
 
-      <Card title="En qué se fue" hint="Lo que costó cada cosa en estos días. Google se estima con las llamadas contadas; lo demás sale de lo que reportan Meta y OpenAI.">
+      <Card title="En qué se fue">
         <Table
           head={["", "En servicios", "Posventa", "Sin servicio", "Total USD", "Total COP"]}
           rows={PROVIDERS.map((p) => ({
@@ -190,7 +190,7 @@ function Report({ report }: { report: UsageReport }) {
         />
       </Card>
 
-      <Card title="Por servicio" hint="Servicios confirmados en estos días y ya medidos, con su posventa. No incluye el gasto sin servicio.">
+      <Card title="Por servicio">
         <Table
           head={["", "Promedio", "Mediana", "90 % más alto"]}
           rows={[
@@ -242,7 +242,7 @@ function Report({ report }: { report: UsageReport }) {
               }))}
             />
           </Card>
-          <Card title="Tiempos" hint="De los servicios medidos.">
+          <Card title="Tiempos">
             <Table
               head={["", "Promedio", "Mediana", "90 % más alto"]}
               rows={[
@@ -256,7 +256,7 @@ function Report({ report }: { report: UsageReport }) {
         </div>
       </div>
 
-      <Card title="Cómo terminaron y dónde se complicó" hint="Cuántos servicios: uno puede estar en varias filas.">
+      <Card title="Cómo terminaron y dónde se complicó">
         <Table
           head={["", "Servicios"]}
           rows={[
@@ -269,7 +269,7 @@ function Report({ report }: { report: UsageReport }) {
         />
       </Card>
 
-      <Card title="Servicios por hora del día" hint="Suma de todos los días del rango, hora de Cali. El detalle de cada día y hora está en la descarga «Horas».">
+      <Card title="Servicios por hora del día">
         <HoursChart hours={hours} />
       </Card>
 
@@ -313,7 +313,7 @@ const DOWNLOADS = [
   ["restaurantes", "Restaurantes"],
 ] as const;
 
-const FIELD = "h-10 rounded-lg bg-sunken px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/30";
+const FIELD = "h-10 w-full rounded-lg bg-sunken px-3 text-sm outline-none focus:ring-2 focus:ring-clapi/30 sm:w-auto";
 const CHIP = "ease-ui flex h-10 items-center gap-1.5 rounded-lg bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:brightness-95";
 
 export function CostsView() {
@@ -360,7 +360,6 @@ export function CostsView() {
         </span>
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-semibold">Costos y volumen</h1>
-          <p className="text-sm text-ink-3">Cuánto cuesta cada servicio y cuántos hay. Solo conteos y costos, nunca los mensajes.</p>
         </div>
         <button
           type="button"
@@ -380,6 +379,7 @@ export function CostsView() {
         <button type="button" className={CHIP} onClick={() => setRange(lastMonth())}>
           Mes pasado
         </button>
+        <div className="grid w-full grid-cols-2 gap-2 sm:contents">
         <label className="flex flex-col gap-1 text-xs text-ink-3">
           Desde
           <input type="date" className={FIELD} value={range.from} max={range.to} onChange={(e) => e.target.value && setRange((r) => ({ ...r, from: e.target.value }))} />
@@ -388,6 +388,7 @@ export function CostsView() {
           Hasta
           <input type="date" className={FIELD} value={range.to} min={range.from} onChange={(e) => e.target.value && setRange((r) => ({ ...r, to: e.target.value }))} />
         </label>
+        </div>
         <div className="flex flex-wrap gap-2 lg:ml-auto">
           {DOWNLOADS.map(([table, label]) => (
             <a key={table} className={CHIP} href={`/api/costos/csv?tabla=${table}&${query}`} download>

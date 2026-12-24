@@ -119,7 +119,7 @@ export default function FlotaPage() {
     <div className="mx-auto flex max-w-[1500px] flex-col gap-5 px-4 py-5 lg:px-8 lg:py-7">
       {/* Una sola pieza: cuántos hay en cada estado, que también filtra, y la barra de abajo reparte la flota. */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="card overflow-hidden lg:w-xl lg:shrink-0">
+        <div className="card-line overflow-hidden lg:w-xl lg:shrink-0">
           <div className="grid grid-cols-4 divide-x divide-line">
             {FILTERS.map((s) => (
               <button
@@ -127,13 +127,10 @@ export default function FlotaPage() {
                 type="button"
                 aria-pressed={filter === s.key}
                 onClick={() => setFilter(filter === s.key ? null : s.key)}
-                className={`ease-ui flex min-w-0 flex-col items-center gap-0.5 px-1 py-2 active:bg-clapi-soft ${filter === s.key ? "bg-clapi-soft" : "can-hover:hover:bg-sunken"}`}
+                className={`ease-ui flex min-w-0 flex-col items-center gap-0.5 px-1 py-2.5 ${filter === s.key ? "bg-clapi text-white" : "can-hover:hover:bg-sunken"}`}
               >
-                <span className="flex items-center gap-1.5 text-lg font-bold leading-tight tabular-nums">
-                  <span className={`h-2 w-2 rounded-full ${s.dot}`} />
-                  {counts[s.key]}
-                </span>
-                <span className={`text-[10px] tracking-tight xs:text-[11px] ${filter === s.key ? "font-semibold text-clapi-ink" : "text-ink-3"}`}>{s.label}</span>
+                <span className="text-xl font-extrabold leading-none tabular-nums">{counts[s.key]}</span>
+                <span className={`text-[10px] tracking-tight xs:text-[11px] ${filter === s.key ? "font-semibold text-white/85" : "text-ink-3"}`}>{s.label}</span>
               </button>
             ))}
           </div>
@@ -145,14 +142,14 @@ export default function FlotaPage() {
         </div>
 
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <label className="ease-ui flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl bg-sunken px-3.5 focus-within:ring-2 focus-within:ring-clapi/30">
+          <label className="card-line ease-ui flex h-11 min-w-0 flex-1 items-center gap-2 px-3.5 focus-within:ring-2 focus-within:ring-clapi/30">
             <Search size={16} className="shrink-0 text-ink-3" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setSearching(true)}
               onBlur={() => setSearching(false)}
-              placeholder="Buscar por nombre o número"
+              placeholder="Buscar motorizado"
               className="w-full min-w-0 bg-transparent text-sm outline-none"
             />
           </label>
@@ -161,20 +158,20 @@ export default function FlotaPage() {
       </div>
 
       {/* Señal de GPS. El mapa de las motos vive en Viajes. */}
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-ok" /> <strong className="tabular-nums">{live}</strong> en vivo
+      <p className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="tag tag-soft-ok">
+          <strong className="tabular-nums">{live}</strong> en vivo
         </span>
         {offlineLive > 0 && (
-          <span className="flex items-center gap-1.5 text-ink-3">
-            <span className="h-2 w-2 rounded-full border border-ok bg-ink-3/30" /> <strong className="tabular-nums">{offlineLive}</strong> fuera de turno con GPS
+          <span className="tag tag-mute">
+            <strong className="tabular-nums">{offlineLive}</strong> fuera de turno con GPS
           </span>
         )}
-        <span className={`flex items-center gap-1.5 ${lost ? "text-warn" : ""}`}>
-          <span className={`h-2 w-2 rounded-full ${lost ? "bg-warn" : "bg-ink-3"}`} /> <strong className="tabular-nums">{lost}</strong> sin señal
+        <span className={`tag ${lost ? "tag-soft-warn" : "tag-mute"}`}>
+          <strong className="tabular-nums">{lost}</strong> sin señal
         </span>
         {unconfigured > 0 && (
-          <span className="text-ink-3">
+          <span className="tag tag-mute">
             <strong className="tabular-nums">{unconfigured}</strong> GPS sin configurar
           </span>
         )}

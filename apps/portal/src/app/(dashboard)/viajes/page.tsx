@@ -155,16 +155,16 @@ export default function ViajesPage() {
           aria-label={mapOpen ? "Cerrar el mapa" : "Ver el mapa de las motos"}
           title={mapOpen ? "Cerrar el mapa" : "Mapa de las motos"}
           onClick={() => setMapOpen((v) => !v)}
-          className={`card ease-ui flex h-10 shrink-0 items-center justify-center gap-1.5 px-3 text-sm font-semibold active:scale-95 ${
-            mapOpen ? "bg-clapi text-white" : "text-clapi-ink can-hover:hover:bg-clapi-soft"
+          className={`ease-ui flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold active:scale-95 ${
+            mapOpen ? "border-[1.5px] border-ink bg-ink text-white" : "btn-solid"
           }`}
         >
           <MapIcon size={17} />
-          <span className="hidden xs:inline">Mapa</span>
+          <span className="hidden sm:inline">Mapa</span>
         </button>
         {/* Buscador por código: pequeño, sin botón. Se escribe «j49» y lleva al viaje. */}
         <input
-          type="search"
+          type="text"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -176,7 +176,7 @@ export default function ViajesPage() {
           }}
           maxLength={6}
           // 16 px: en iPhone menos que eso hace zoom al tocar el campo.
-          className={`card h-10 w-[4.5rem] shrink-0 bg-surface px-2 text-center text-base font-semibold uppercase outline-none placeholder:font-normal placeholder:normal-case placeholder:text-ink-3 focus:ring-2 focus:ring-clapi/40 ${
+          className={`card-line h-10 w-14 shrink-0 bg-surface px-0 text-center text-sm font-semibold uppercase outline-none sm:w-16 placeholder:font-normal placeholder:normal-case placeholder:text-ink-3 focus:ring-2 focus:ring-clapi/40 ${
             missing ? "ring-2 ring-danger/60" : ""
           }`}
           placeholder="J-49"
@@ -204,21 +204,26 @@ export default function ViajesPage() {
         {/* Celular: control segmentado. Escritorio: no hace falta, se ven las tres.
             Cada pestaña toma el ancho de su texto, no un tercio fijo. En celulares angostos
             se va el punto y baja la letra: así caben las tres sin partirse ni salirse. */}
-        <div className="flex gap-1 rounded-xl bg-sunken p-1 xs:gap-2 lg:hidden">
-          {COLUMNS.map((c) => (
-            <button
-              key={c.key}
-              type="button"
-              onClick={() => setTab(c.key)}
-              className={`ease-ui flex h-10 min-w-0 flex-auto items-center justify-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold xs:text-xs sm:px-3 ${
-                tab === c.key ? "bg-surface text-clapi-ink shadow-sm" : "text-ink-3"
-              }`}
-            >
-              <span className={`hidden h-1.5 w-1.5 shrink-0 rounded-full xs:block ${c.dot}`} />
-              <span className="truncate">{c.title}</span>
-              <span className="shrink-0 tabular-nums text-ink-3">{groups[c.key].length}</span>
-            </button>
-          ))}
+        <div className="card-line flex gap-1 p-1 xs:gap-1.5 lg:hidden">
+          {COLUMNS.map((c) => {
+            const active = tab === c.key;
+            return (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => setTab(c.key)}
+                aria-pressed={active}
+                className={`ease-ui flex h-10 min-w-0 flex-auto items-center justify-center gap-2 rounded-xl px-2 text-[13px] font-semibold sm:px-3 ${
+                  active ? "bg-clapi text-white" : "text-ink-2 can-hover:hover:text-ink"
+                }`}
+              >
+                <span className="truncate">{c.title}</span>
+                <span className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums ${active ? "bg-white/20 text-white" : "bg-sunken text-ink-2"}`}>
+                  {groups[c.key].length}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <LayoutGroup>
@@ -236,14 +241,14 @@ export default function ViajesPage() {
                   <div className="hidden items-center gap-2 px-1 lg:flex">
                     <span className={`h-2 w-2 rounded-full ${c.dot}`} />
                     <h2 className="text-sm font-semibold">{c.title}</h2>
-                    <span className="rounded-full bg-clapi-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-clapi-ink">{groups[c.key].length}</span>
+                    <span className="tag tag-mute tabular-nums">{groups[c.key].length}</span>
                   </div>
 
                   {/* Las tarjetas van directo sobre el fondo del tablero. El margen negativo le deja
                       aire al anillo de urgente, que el scroll recortaría. Vacía, la columna no se estira. */}
                   <div
                     className={`no-scrollbar flex flex-col gap-3 ${
-                      empty ? "" : "-mx-2 -mt-1.5 min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-1.5"
+                      empty ? "" : "-mx-3 -mt-3 min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-3"
                     }`}
                   >
                     {!loaded ? (

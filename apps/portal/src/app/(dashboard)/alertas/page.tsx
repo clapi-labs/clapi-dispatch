@@ -41,12 +41,12 @@ const STATUS: Record<PushStatus, { label: string; tone: "ok" | "off" | "bad"; te
   on: {
     label: "Activas en este equipo",
     tone: "ok",
-    text: "Te llegan los chats que piden ayuda, las motos que no recogen o no entregan y los datáfonos sin devolver, aunque el portal esté cerrado y el celular bloqueado.",
+    text: "Te llegan los avisos aunque el portal esté cerrado.",
   },
   off: {
     label: "Apagadas en este equipo",
     tone: "off",
-    text: "Actívalas para que te lleguen los chats que piden ayuda, las motos que no recogen o no entregan y los datáfonos sin devolver con el portal cerrado.",
+    text: "Actívalas para recibir los avisos con el portal cerrado.",
   },
   denied: {
     label: "Bloqueadas en los ajustes",
@@ -263,7 +263,6 @@ export default function AlertasPage() {
           </span>
           <div className="min-w-0 flex-1">
             <h1 className="text-base font-semibold">Alertas al celular</h1>
-            <p className="text-sm text-ink-3">Las mismas alertas que suenan en el portal, como notificación del celular.</p>
           </div>
         </header>
 
@@ -348,7 +347,6 @@ export default function AlertasPage() {
         <section className="card overflow-hidden">
           <div className="border-b border-line px-5 py-4">
             <h2 className="text-sm font-semibold">Sesiones abiertas</h2>
-            <p className="text-xs text-ink-3">Si se pierde un celular, cierra aquí su sesión: pide la contraseña otra vez y deja de recibir alertas.</p>
           </div>
           {sessions.map((s) => (
             <div key={s.id} className="flex items-center gap-3 border-b border-line px-5 py-3.5 last:border-0">

@@ -156,9 +156,6 @@ export function SystemHealthView() {
           <Row label="Usado" value={formatBytes(disk.used)} />
           <Row label="Libre" value={formatBytes(disk.free)} />
           <Row label="Total" value={formatBytes(disk.total)} />
-          <p className="text-xs text-ink-3">
-            Avisa al celular desde el {DISK_WARNING_PCT} % (advertencia) y el {DISK_CRITICAL_PCT} % (crítico).
-          </p>
         </Card>
       ) : null}
 
@@ -170,8 +167,11 @@ export function SystemHealthView() {
               <thead className="bg-sunken text-left text-xs text-ink-3">
                 <tr>
                   <th className="px-3 py-2 font-medium">Tabla</th>
-                  <th className="px-3 py-2 text-right font-medium">Filas (aprox.)</th>
-                  <th className="px-3 py-2 text-right font-medium">Peso</th>
+                  <th className="px-3 py-2 text-right font-medium">
+                    <span className="sm:hidden">Peso</span>
+                    <span className="hidden sm:inline">Filas (aprox.)</span>
+                  </th>
+                  <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Peso</th>
                 </tr>
               </thead>
               <tbody>
@@ -181,8 +181,14 @@ export function SystemHealthView() {
                       <span className="block">{TABLE_LABEL[t.name] ?? t.name}</span>
                       <span className="font-mono text-[11px] text-ink-3">{t.name}</span>
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{t.rows.toLocaleString("es-CO")}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatBytes(t.bytes)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      <span className="hidden sm:inline">{t.rows.toLocaleString("es-CO")}</span>
+                      <span className="sm:hidden">
+                        <span className="block font-semibold">{formatBytes(t.bytes)}</span>
+                        <span className="block text-[11px] text-ink-3">{t.rows.toLocaleString("es-CO")} filas</span>
+                      </span>
+                    </td>
+                    <td className="hidden px-3 py-2 text-right tabular-nums sm:table-cell">{formatBytes(t.bytes)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -224,9 +230,6 @@ export function SystemHealthView() {
             />
           ) : null}
           <Row label="Proceso del portal" value={formatBytes(mem.processRss)} />
-          <p className="text-xs text-ink-3">
-            El detalle por contenedor (bot, Postgres, OSRM…) se ve en el servidor con <code className="font-mono">docker stats</code>.
-          </p>
         </Card>
       ) : null}
     </div>

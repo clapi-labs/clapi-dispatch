@@ -5,7 +5,7 @@ import { Check, Clock } from "lucide-react";
 import { useState } from "react";
 
 const time =
-  "ease-ui h-11 w-full min-w-0 rounded-xl bg-sunken px-3.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40";
+  "ease-ui h-11 w-full min-w-0 rounded-xl bg-sunken px-2.5 text-sm outline-none focus:ring-2 focus:ring-clapi/40 sm:px-3.5";
 
 /**
  * El horario de Express: desde qué hora se reciben servicios (para todos) y la
@@ -44,13 +44,13 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceHours; onSa
       <p className="flex items-center gap-2 text-sm font-semibold">
         <Clock size={16} className="text-clapi" /> Horario para pedir
       </p>
-      <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-2">Inicio de Express (todos los restaurantes)</span>
+          <span className="text-xs font-medium text-ink-2">Inicio de Express</span>
           <input type="time" value={form.opensAt} onChange={(e) => setForm({ ...form, opensAt: e.target.value })} className={time} />
         </label>
         <label className="flex flex-col gap-1.5">
-          <span className="text-xs font-medium text-ink-2">Hora límite por defecto</span>
+          <span className="text-xs font-medium text-ink-2">Hora límite</span>
           <input
             type="time"
             value={form.defaultDeadline}
@@ -62,16 +62,11 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceHours; onSa
           type="button"
           onClick={save}
           disabled={!dirty || saving || !form.opensAt || !form.defaultDeadline}
-          className="ease-ui flex h-11 items-center justify-center gap-2 rounded-xl bg-clapi px-5 text-sm font-semibold text-white shadow-sm disabled:opacity-40"
+          className="ease-ui col-span-2 flex h-11 items-center justify-center gap-2 rounded-xl bg-clapi px-5 text-sm font-semibold text-white shadow-sm disabled:opacity-40 sm:col-span-1"
         >
           {saving ? "Guardando…" : "Guardar"}
         </button>
       </div>
-      <p className="text-xs text-ink-3">
-        Se reciben servicios desde las {formatClock(hours.opensAt)} hasta la hora límite de cada restaurante; si no tiene una
-        propia, hasta las {formatClock(hours.defaultDeadline)}. La hora límite puede pasar la medianoche (01:30 es esa
-        misma noche). Fuera de horario el bot no recibe pedidos nuevos.
-      </p>
       {error && <p className="text-sm text-danger">{error}</p>}
       {saved && (
         <p className="flex items-center gap-1.5 text-sm text-ok">

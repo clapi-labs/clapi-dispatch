@@ -61,6 +61,10 @@ export function CourierCard({
   const [confirmingDues, setConfirmingDues] = useState(false);
   // Con muchos motorizados la tarjeta se queda en el resumen; el resto se abre a pedido.
   const [expanded, setExpanded] = useState(false);
+  // En el celular, el GPS va en una etiqueta a la derecha, junto a los viajes de hoy; en pantalla grande, en su caja.
+  const since = courier.locationUpdatedAt ? elapsedLabel(new Date(courier.locationUpdatedAt), new Date(now)) : null;
+  const gpsShort = unconfigured ? "Sin configurar" : signal === "live" ? `En vivo${since ? ` · ${since}` : ""}` : signal === "still" ? `Quieto${since ? ` · ${since}` : ""}` : `Sin señal${signal !== "none" && since ? ` · ${since}` : ""}`;
+  const gpsShortTone = unconfigured ? "bg-sunken text-ink-3" : signal === "live" || signal === "still" ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn";
 
   return (
     <article className={`card flex flex-col gap-4 p-4 ${emergency ? "ring-2 ring-danger" : ""}`}>
@@ -72,6 +76,7 @@ export function CourierCard({
           />
         </span>
         <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-2">
           <p className="flex min-w-0 items-center gap-1.5 font-semibold">
             <span className="truncate">{courier.name}</span>
             {/* Admin de la agencia que también domicilia: el algoritmo lo prefiere en empates (#120). */}
@@ -81,6 +86,13 @@ export function CourierCard({
               </span>
             )}
           </p>
+          {/* Celular: los viajes de hoy a la derecha del nombre, en su misma línea. */}
+          <span className="shrink-0 whitespace-nowrap sm:hidden" title="Viajes de hoy">
+            <span className="text-xl font-extrabold tabular-nums leading-none">{courier.deliveriesThisShift}</span> <span className="text-[11px] text-ink-3">hoy</span>
+          </span>
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-start gap-x-2 gap-y-1">
+          <div className="mr-auto min-w-0">
           <span className={`mt-0.5 inline-block rounded-md px-2 py-0.5 text-xs font-semibold ${status.chip}`}>
             {current ? `${PHASE_LABEL[tripPhase(current)]} · ${current.code}${open.length > 1 ? ` · +${open.length - 1}` : ""}` : status.label}
           </span>
@@ -119,10 +131,22 @@ export function CourierCard({
                   : `🧪 Número de prueba${courier.simulator.partner ? ` · controla a ${courier.simulator.partner}` : " · libre"}`}
             </span>
           )}
+          </div>
+          {/* Celular: el GPS a la derecha, en la línea del estado. */}
+          <a
+            href={located && signal !== "none" ? `https://www.google.com/maps?q=${courier.lat},${courier.lng}` : undefined}
+            target="_blank"
+            rel="noreferrer"
+            aria-disabled={!located || signal === "none"}
+            className={`ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold sm:hidden ${gpsShortTone} ${located && signal !== "none" ? "" : "pointer-events-none"}`}
+          >
+            {gpsShort}
+          </a>
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-xs">
+      <div className="hidden grid-cols-2 gap-2 text-xs sm:grid">
         <div className="rounded-xl bg-sunken px-3 py-2">
           <p className="text-ink-3">Viajes hoy</p>
           <p className="text-base font-bold tabular-nums">{courier.deliveriesThisShift}</p>
