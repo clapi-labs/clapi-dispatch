@@ -92,7 +92,7 @@ export function PortalUsersCard() {
       <ul className="flex flex-col divide-y divide-line">
         {(users ?? []).map((u) => (
           <li key={u.id} className="flex flex-col gap-2 py-2.5">
-            <div className="flex items-center justify-between gap-3 text-sm">
+            <div className="flex flex-col gap-2 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3">
               <span className="min-w-0">
                 <span className="block truncate font-medium">{u.name}</span>
                 <span className="font-mono text-xs text-ink-3">
@@ -105,9 +105,9 @@ export function PortalUsersCard() {
                   type="button"
                   disabled={busy}
                   onClick={() => void generate(u)}
-                  className="flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink disabled:opacity-50"
+                  className="flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink disabled:opacity-50 sm:w-auto"
                 >
-                  <Link2 size={14} /> Generar enlace de contraseña
+                  <Link2 size={14} /> Generar enlace
                 </button>
               ) : null}
             </div>
@@ -123,14 +123,13 @@ export function PortalUsersCard() {
           </li>
         ))}
       </ul>
-      <form onSubmit={create} className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+      <form onSubmit={create} className="flex flex-col gap-2 border-t border-line pt-3 sm:flex-row sm:flex-wrap sm:items-center">
         <input name="usuario" required placeholder="Usuario (Admin)" autoCapitalize="none" autoCorrect="off" className={field} />
         <input name="nombre" required placeholder="Nombre (William)" className={field} />
-        <button type="submit" disabled={busy} className="flex h-10 items-center gap-1.5 rounded-xl bg-clapi px-3 text-xs font-semibold text-white disabled:opacity-60">
+        <button type="submit" disabled={busy} className="flex h-10 items-center justify-center gap-1.5 rounded-xl bg-clapi px-3 text-xs font-semibold text-white disabled:opacity-60">
           <UserPlus size={14} /> Crear
         </button>
       </form>
-      <p className="text-xs text-ink-3">El usuario nuevo entra solo cuando abre su enlace y escribe su contraseña.</p>
     </section>
   );
 }

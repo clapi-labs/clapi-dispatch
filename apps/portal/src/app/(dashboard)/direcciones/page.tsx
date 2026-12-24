@@ -124,12 +124,11 @@ export default function DireccionesPage() {
       {list && list.length === 0 && (
         <section className="card px-5 py-10 text-center">
           <p className="text-sm font-semibold">No hay direcciones por revisar</p>
-          <p className="mt-1 text-xs text-ink-3">Aquí llegan las que no se ubicaron, las adivinadas y las que no coinciden con la entrega.</p>
-        </section>
+                  </section>
       )}
 
       {selected && list && (
-        <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <section className="card overflow-hidden">
             <div className="border-b border-line px-5 py-3.5 text-sm font-semibold">Por revisar ({list.length})</div>
             <ul className="flex max-h-[32rem] flex-col divide-y divide-line overflow-y-auto">
@@ -151,7 +150,7 @@ export default function DireccionesPage() {
             </ul>
           </section>
 
-          <section className="card flex flex-col gap-4 p-4 sm:p-5">
+          <section className="card flex min-w-0 flex-col gap-4 p-4 sm:p-5">
             <div>
               <h2 className="text-base font-semibold">{selected.text}</h2>
               <p className="mt-0.5 text-xs text-ink-3">
@@ -173,10 +172,7 @@ export default function DireccionesPage() {
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#2563eb] align-middle" />Dirección parecida</span>
               <span><span className="mr-1 inline-block size-2.5 rounded-full bg-[#d97706] align-middle" />El que elegiste</span>
             </p>
-            <p className="text-xs text-ink-2">
-              Toca un punto o el lugar exacto en el mapa para elegirlo, y arrastra el amarillo para afinarlo. En el celular también puedes mover el mapa hasta que la mira quede sobre
-              el lugar y tocar «Marcar aquí».
-            </p>
+            <p className="text-xs text-ink-2">Toca el mapa para elegir el punto y arrastra el amarillo para afinarlo.</p>
 
             <div className="flex flex-col gap-2 sm:flex-row">
               <button
@@ -310,13 +306,37 @@ function LearningCard({ learning }: { learning: Learning }) {
       <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line px-5 py-3.5">
         <p className="text-sm font-semibold">Cómo va aprendiendo</p>
         <p className="text-xs text-ink-3">
-          {learning.knownAddresses} direcciones con punto · {learning.confirmedAddresses} confirmadas (entregas, pin o central) · {learning.pending} por revisar
+          {learning.knownAddresses} con punto · {learning.confirmedAddresses} confirmadas · {learning.pending} por revisar
         </p>
       </div>
       {learning.weeks.length === 0 ? (
         <p className="px-5 py-6 text-center text-xs text-ink-3">Todavía no hay entregas ubicadas desde que se guarda el directorio.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        {/* Celular: una tarjeta por semana, sin tabla que haya que deslizar. */}
+        <ul className="divide-y divide-line md:hidden">
+          {learning.weeks.map((w) => (
+            <li key={w.week} className="px-4 py-3">
+              <p className="text-sm font-semibold">{weekLabel(w.week)}</p>
+              <dl className="mt-2 grid grid-cols-3 gap-x-3 gap-y-2 text-xs">
+                {[
+                  ["Ubicadas", String(w.lookups)],
+                  ["Directorio", `${w.directory} (${percent(w.directory, w.lookups)})`],
+                  ["Google", String(w.google)],
+                  ["Places", String(w.places)],
+                  ["A la central", `${w.central} (${percent(w.central, w.lookups)})`],
+                  ["Confirmadas", w.mismatched ? `${w.confirmed} · ${w.mismatched} no coinciden` : String(w.confirmed)],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-ink-3">{label}</dt>
+                    <dd className="text-sm font-semibold tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[40rem] text-sm">
             <thead className="text-left text-xs text-ink-3">
               <tr className="[&>th]:px-5 [&>th]:py-2.5 [&>th]:font-medium">
@@ -351,6 +371,7 @@ function LearningCard({ learning }: { learning: Learning }) {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </section>
   );

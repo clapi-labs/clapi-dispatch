@@ -508,24 +508,25 @@ function Composer({
           </button>
         </div>
       )}
-      <div className="flex items-end gap-2">
+      {/* Una sola barra, como en WhatsApp: el clip, la caja y el botón de enviar o grabar comparten el mismo fondo. */}
+      <div className="ease-ui flex items-end gap-1 rounded-[1.75rem] bg-sunken p-1.5 focus-within:ring-2 focus-within:ring-clapi/30">
         {!recording && <AttachButton upload={upload} />}
         {!recording && (
-        <textarea
-          ref={inputRef}
-          value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) send(e);
-          }}
-          rows={1}
-          placeholder="Escribe como la central…"
-          className="max-h-32 min-h-10 flex-1 resize-none rounded-xl bg-sunken px-3.5 py-2.5 text-sm leading-5 outline-none focus:ring-2 focus:ring-clapi/30"
-        />
+          <textarea
+            ref={inputRef}
+            value={draftText}
+            onChange={(e) => setDraftText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) send(e);
+            }}
+            rows={1}
+            placeholder="Escribe como la central…"
+            className="max-h-32 min-h-10 flex-1 resize-none bg-transparent px-1.5 py-2.5 text-sm leading-5 outline-none placeholder:text-ink-3"
+          />
         )}
         {/* Como en WhatsApp: con la caja vacía, el micrófono; con texto, enviar. */}
         {draftText.trim() && !recording ? (
-          <button type="submit" aria-label="Enviar" className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-clapi text-white">
+          <button type="submit" aria-label="Enviar" className="ease-ui flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-clapi text-white active:scale-90">
             <SendHorizontal size={16} />
           </button>
         ) : (

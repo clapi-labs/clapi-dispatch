@@ -2,7 +2,7 @@
 
 import { isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
-import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Pencil, ShoppingBag, TriangleAlert, X } from "lucide-react";
+import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Clock, Hand, Pencil, Radar, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -24,17 +24,17 @@ import { clock, useAfter, useNow } from "@/lib/use-now";
 function Timer({ trip }: { trip: Trip }) {
   // Solo los que corren se actualizan cada segundo; un entregado no cambia.
   const now = useNow(trip.status === "pending" || trip.status === "en_route" ? 1000 : null);
-  const pill = "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums";
+  const pill = "tag gap-1.5 tabular-nums";
   if (trip.status === "pending") {
     const s = (now - new Date(trip.createdAt).getTime()) / 1000;
     // Con un plan del engine (moto elegida que espera su hora), el rojo cuenta desde esa hora: antes no es demora (K-05, 18/12).
     const since = Math.max(new Date(trip.createdAt).getTime(), trip.dispatchAt && trip.dispatchCourierName ? Date.parse(trip.dispatchAt) : 0);
-    const tone = (now - since) / 1000 > 120 ? "bg-danger-soft text-danger" : "bg-warn-soft text-warn";
+    const tone = (now - since) / 1000 > 120 ? "tag-danger" : "tag-soft-warn";
     return <span className={`${pill} ${tone}`}>{clock(s)}</span>;
   }
   if (trip.status === "en_route" && trip.assignedAt) {
     const s = (now - new Date(trip.assignedAt).getTime()) / 1000;
-    const tone = s > 35 * 60 ? "bg-danger-soft text-danger" : s > 25 * 60 ? "bg-warn-soft text-warn" : "bg-clapi-soft text-clapi-ink";
+    const tone = s > 35 * 60 ? "tag-danger" : s > 25 * 60 ? "tag-soft-warn" : "tag-soft-brand";
     return (
       <span className={`${pill} ${tone}`}>
         <span className="h-1.5 w-1.5 rounded-full bg-current" />
@@ -45,7 +45,7 @@ function Timer({ trip }: { trip: Trip }) {
   if (trip.status === "delivered") {
     const at = trip.deliveredAt ? new Date(trip.deliveredAt) : null;
     return (
-      <span className={`${pill} bg-clapi-soft text-clapi-ink`}>
+      <span className={`${pill} tag-soft-mute`}>
         <CheckCircle2 size={13} className="text-ok" />
         {at ? at.toLocaleTimeString("es-CO", { hour: "2-digit", hourCycle: "h23", minute: "2-digit" }) : "Finalizado"}
       </span>
@@ -55,19 +55,19 @@ function Timer({ trip }: { trip: Trip }) {
 }
 
 const PHASE_TONE: Record<TripPhase, string> = {
-  pending: "bg-warn-soft text-warn",
-  unread: "bg-warn-soft text-warn",
-  read: "bg-warn-soft text-warn",
-  going: "bg-clapi-soft text-clapi-ink",
-  at_pickup: "bg-clapi-soft text-clapi-ink",
-  carrying: "bg-clapi-soft text-clapi-ink",
-  at_delivery: "bg-clapi-soft text-clapi-ink",
-  waiting_customer: "bg-warn-soft text-warn",
-  undelivered: "bg-warn-soft text-warn",
-  delivered: "bg-ok-soft text-ok",
+  pending: "tag-soft-warn",
+  unread: "tag-soft-warn",
+  read: "tag-soft-warn",
+  going: "tag-soft-brand",
+  at_pickup: "tag-soft-brand",
+  carrying: "tag-soft-brand",
+  at_delivery: "tag-soft-brand",
+  waiting_customer: "tag-soft-warn",
+  undelivered: "tag-soft-warn",
+  delivered: "tag-soft-ok",
   // Resalta: es lo que el restaurante tiene que avisarle a su cliente.
-  gate: "bg-gold-soft text-gold-ink",
-  cancelled: "bg-sunken text-ink-3",
+  gate: "tag-soft-gold",
+  cancelled: "tag-soft-mute",
 };
 
 /**
@@ -84,7 +84,7 @@ function PhaseBadge({ trip, alert }: { trip: Trip; alert: boolean }) {
   const min = since && !closed ? Math.max(0, Math.floor((now - since.getTime()) / 60_000)) : null;
   const reminded = (phase === "unread" || phase === "read" ? trip.seenReminderAt : phase === "going" || phase === "at_pickup" ? trip.pickupReminderAt : null) ? " · recordado" : "";
   return (
-    <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${alert ? "bg-danger text-white" : PHASE_TONE[phase]}`}>
+    <span className={`tag ${alert ? "tag-danger" : PHASE_TONE[phase]}`}>
       {PHASE_LABEL[phase]}
       {phase === "carrying" && trip.leftDeliveryAt ? " · se fue sin marcar la entrega" : ""}
       {min !== null ? ` · ${min} min` : ""}
@@ -103,7 +103,7 @@ function PromiseBadge({ trip }: { trip: Trip }) {
   const phase = tripPhase(trip);
   if (!late || !(phase === "pending" || phase === "unread" || phase === "read" || phase === "going")) return null;
   return (
-    <span className="flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-semibold text-danger" title={`Se prometió en ${trip.promisedPickupMin} min`}>
+    <span className="tag tag-danger" title={`Se prometió en ${trip.promisedPickupMin} min`}>
       <TriangleAlert size={12} /> Promesa vencida
     </span>
   );
@@ -112,13 +112,13 @@ function PromiseBadge({ trip }: { trip: Trip }) {
 function ErrandBadge({ trip }: { trip: Trip }) {
   const going = trip.status === "en_route" && trip.assignedAt !== null;
   const now = useNow(going ? 20_000 : null);
-  if (trip.status === "pending") return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE.pending}`}>Por asignar</span>;
+  if (trip.status === "pending") return <span className={`tag ${PHASE_TONE.pending}`}>Por asignar</span>;
   if (going) {
     const min = Math.max(0, Math.floor((now - Date.parse(trip.assignedAt!)) / 60_000));
-    return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE.going}`}>En el encargo · {min} min</span>;
+    return <span className={`tag ${PHASE_TONE.going}`}>En el encargo · {min} min</span>;
   }
   const phase = tripPhase(trip);
-  return <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${PHASE_TONE[phase]}`}>{PHASE_LABEL[phase]}</span>;
+  return <span className={`tag ${PHASE_TONE[phase]}`}>{PHASE_LABEL[phase]}</span>;
 }
 
 const OUTCOMES: { label: string; outcome: DeliveryOutcome }[] = [
@@ -320,7 +320,7 @@ const CHARGE_LABEL = { domicilio: "Domicilio", recargo: "Recargo datáfono", cob
 function ChargeHistory({ trip }: { trip: Trip }) {
   if (!trip.chargeAdjustments?.length) return null;
   return (
-    <ul className="flex w-full flex-col gap-1 rounded-xl bg-gold-soft px-3 py-2 text-xs leading-snug text-gold-ink">
+    <ul className="flex w-full flex-col gap-1 rounded-xl border border-gold px-3 py-2 text-xs leading-snug text-ink">
       {trip.chargeAdjustments.map((a, i) => (
         <li key={i}>
           <span className="font-semibold">
@@ -375,15 +375,15 @@ export const TripCard = memo(function TripCard({
       transition={{ type: "spring", stiffness: 380, damping: 32 }}
       id={`pedido-${trip.id}`}
       onClick={toggle}
-      className={`card flex cursor-pointer flex-col gap-2.5 p-3.5 ${urgent || phaseAlert ? "animate-urgent" : ""} ${justAssigned ? "animate-assigned" : ""} ${
+      className={`card-line flex cursor-pointer flex-col gap-2.5 p-3.5 ${urgent || phaseAlert ? "animate-urgent" : ""} ${justAssigned ? "animate-assigned" : ""} ${
         focused ? "ring-2 ring-clapi ring-offset-2 ring-offset-canvas" : ""
       }`}
     >
       <header className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="text-sm font-semibold tracking-tight">{trip.code}</span>
+          <span className="rounded-full bg-gold px-2.5 py-0.5 text-sm font-bold tracking-tight text-clapi-deep">{trip.code}</span>
           {errand && (
-            <span className="flex items-center gap-1 rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-bold text-gold-ink">
+            <span className="tag tag-line-ink text-[11px]">
               <ShoppingBag size={11} /> Encargo
             </span>
           )}
@@ -417,7 +417,7 @@ export const TripCard = memo(function TripCard({
           )}
           {/* La central aprobó la dirección escrita: sin punto no hay Waze ni GPS en la entrega. Solo informa. */}
           {!errand && trip.deliveryLocation === null && (
-            <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-warn-soft px-2 py-0.5 text-[11px] font-semibold text-warn">
+            <p className="tag tag-soft-warn mt-1 text-[11px]">
               <TriangleAlert size={12} /> Sin ubicación en el mapa
             </p>
           )}
@@ -426,10 +426,10 @@ export const TripCard = memo(function TripCard({
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-3">
-          {tag && <span className="rounded-full bg-gold px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-deep">{tag}</span>}
+          {tag && <span className="tag tag-mute tabular-nums">{tag}</span>}
           {/* La hora en que el restaurante dijo que estaría listo: así se ve sin abrir la tarjeta. */}
           {!errand && trip.readyAt && (
-            <span title="Cuándo dijo el restaurante que estaría listo" className="rounded-full bg-clapi-soft px-2.5 py-0.5 text-xs font-bold tabular-nums text-clapi-ink">
+            <span title="Cuándo dijo el restaurante que estaría listo" className="tag tag-soft-brand tabular-nums">
               Listo {timeOfDay(trip.readyAt)}
             </span>
           )}
@@ -441,7 +441,7 @@ export const TripCard = memo(function TripCard({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-label={open ? "Ocultar información adicional" : "Ver información adicional"}
-          className="ease-ui flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 can-hover:hover:bg-clapi-soft"
+          className="ease-ui flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-3 can-hover:hover:text-clapi"
         >
           <ChevronDown size={16} className={`ease-ui ${open ? "rotate-180" : ""}`} />
         </button>
@@ -464,17 +464,17 @@ export const TripCard = memo(function TripCard({
             <ChargeHistory trip={trip} />
             {/* Las indicaciones que el bot sacó del pedido: referencias del lugar, con cuánto paga, etc. */}
             {trip.notes && !errand && <p className="text-xs leading-snug text-ink">{trip.notes}</p>}
-            {!trip.notes && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="rounded-full bg-sunken px-2.5 py-0.5 text-xs text-ink-3">Sin información adicional</span>}
+            {!trip.notes && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="tag tag-mute font-normal">Sin información adicional</span>}
             {/* El teléfono y las acciones en una fila, todos del mismo alto. El cliente
                 final no tiene chat con el bot: su número solo llama. */}
             <div className="flex w-full flex-wrap items-center gap-2">
-              {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call className="h-8! rounded-xl! px-3! text-xs!" />}
+              {trip.customerPhone && <PhoneLink phone={trip.customerPhone} name="Cliente" pill call line className="h-8! rounded-xl! px-3! text-xs!" />}
               {/* Siempre se puede pasar a otra moto, también con el pedido ya recogido: a quien sigue por WhatsApp, sin botón «Recogí», el GPS le marca solo la recogida. */}
               {trip.status === "en_route" && (
                 <button
                   type="button"
                   onClick={() => setAssigning(true)}
-                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                  className="btn-quiet ease-ui h-8 gap-1.5 rounded-xl px-3 text-xs font-semibold"
                 >
                   <ArrowRightLeft size={13} /> Pasar a otra moto
                 </button>
@@ -483,7 +483,7 @@ export const TripCard = memo(function TripCard({
                 <button
                   type="button"
                   onClick={() => setAdjusting(true)}
-                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-clapi-soft can-hover:hover:text-clapi-ink"
+                  className="btn-quiet ease-ui h-8 gap-1.5 rounded-xl px-3 text-xs font-semibold"
                 >
                   <Pencil size={13} /> Ajustar valor
                 </button>
@@ -492,7 +492,7 @@ export const TripCard = memo(function TripCard({
                 <button
                   type="button"
                   onClick={() => setCancelling(true)}
-                  className="ease-ui flex h-8 items-center gap-1.5 rounded-xl bg-sunken px-3 text-xs font-semibold text-ink-2 can-hover:hover:bg-danger-soft can-hover:hover:text-danger"
+                  className="btn-quiet-danger ease-ui h-8 gap-1.5 rounded-xl px-3 text-xs font-semibold"
                 >
                   <X size={13} /> Cancelar {errand ? "encargo" : "pedido"}
                 </button>
@@ -503,35 +503,30 @@ export const TripCard = memo(function TripCard({
       </div>
 
       {/* Una sola línea: avatar, nombre, chat y llamada; al final, lo que le falta marcar. */}
-      <footer className="flex items-center gap-2 border-t border-gray-100 pt-2.5">
+      <footer className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-gray-100 pt-2.5">
         {trip.courierName ? (
           <>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-clapi lg:h-8 lg:w-8 text-[11px] font-bold text-white">
               {initials(trip.courierName)}
             </span>
-            <p className="min-w-0 wrap-break-word text-xs font-medium leading-tight">{trip.courierName}</p>
+            <p className="min-w-[4.25rem] flex-1 text-xs font-medium leading-tight">{trip.courierName}</p>
             {/* Del motorizado no se muestra el número: un botón abre su chat y el otro lo llama. */}
             {trip.courierPhone && (
               <div className="flex shrink-0 items-center gap-1.5 text-ink-3">
-                <PhoneLink phone={trip.courierPhone} name={trip.courierName} iconOnly className="h-9! w-9! lg:h-8! lg:w-8!" />
-                <PhoneLink phone={trip.courierPhone} name={trip.courierName} call iconOnly className="h-9! w-9! lg:h-8! lg:w-8!" />
+                <PhoneLink phone={trip.courierPhone} name={trip.courierName} iconOnly line className="h-9! w-9! lg:h-8! lg:w-8!" />
+                <PhoneLink phone={trip.courierPhone} name={trip.courierName} call iconOnly line className="h-9! w-9! lg:h-8! lg:w-8!" />
               </div>
             )}
           </>
         ) : (
-          <div className="flex min-w-0 items-center gap-2 text-xs leading-tight text-ink-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-dashed lg:h-8 lg:w-8 border-ink-3/40">
-              <span className="h-1.5 w-1.5 rounded-full bg-warn" />
-            </span>
-            {errand ? "Lo asignas tú" : dispatchLine(trip)}
-          </div>
+          <DispatchStatus trip={trip} errand={errand} />
         )}
 
         {trip.status === "pending" && (
           <button
             type="button"
             onClick={() => setAssigning(true)}
-            className={`ease-ui ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white`}
+            className="btn-solid ease-ui ml-auto h-8 shrink-0 gap-1.5 rounded-xl px-3 text-xs"
           >
             <Bike size={14} />
             Asignar
@@ -542,7 +537,7 @@ export const TripCard = memo(function TripCard({
           <button
             type="button"
             onClick={() => setConfirmingDeliver(true)}
-            className="ease-ui ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-clapi-soft px-3 text-xs font-semibold text-clapi-ink can-hover:hover:bg-clapi can-hover:hover:text-white"
+            className="btn-solid ease-ui ml-auto h-8 shrink-0 gap-1.5 rounded-xl px-3 text-xs"
           >
             <Check size={14} />
             Entregado
@@ -566,10 +561,30 @@ export const TripCard = memo(function TripCard({
  * elegida deba salir para llegar cuando la comida esté lista, y «Por asignar»
  * parecía una demora (10/12): se dice a quién y a qué hora se asigna.
  */
-function dispatchLine(trip: Trip): string {
+/** Qué pasa con un pedido que todavía no tiene moto: título corto y, debajo, el porqué. */
+function dispatchInfo(trip: Trip, errand: boolean): { title: string; note: string | null; icon: "search" | "clock" | "hand" } {
+  if (errand) return { title: "Asignación manual", note: "Lo asignas tú", icon: "hand" };
   if (trip.dispatchAt && trip.dispatchCourierName && Date.parse(trip.dispatchAt) > Date.now()) {
     const at = new Date(trip.dispatchAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "America/Bogota" });
-    return `Se asigna a ${trip.dispatchCourierName.trim().split(/\s+/)[0]} a las ${at}`;
+    return { title: "Asignación programada", note: `Se asigna a ${trip.dispatchCourierName.trim().split(/\s+/)[0]} a las ${at}`, icon: "clock" };
   }
-  return trip.dispatchNote ?? "Buscando moto libre…";
+  return { title: "Buscando moto", note: trip.dispatchNote ?? "Revisando las motos libres…", icon: "search" };
+}
+
+/** El hueco de la moto en la tarjeta: un aro con el ícono (el que busca late) y, al lado, qué está pasando. */
+function DispatchStatus({ trip, errand }: { trip: Trip; errand: boolean }) {
+  const { title, note, icon } = dispatchInfo(trip, errand);
+  const Icon = icon === "clock" ? Clock : icon === "hand" ? Hand : Radar;
+  return (
+    <div className="flex min-w-0 items-center gap-2.5">
+      <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-[1.5px] border-clapi text-clapi lg:h-8 lg:w-8">
+        {icon === "search" && <span className="absolute inset-0 animate-ping rounded-full border-[1.5px] border-clapi/40" />}
+        <Icon size={16} />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-xs font-semibold leading-tight text-ink">{title}</span>
+        {note && <span className="block text-xs leading-snug text-ink-3">{note}</span>}
+      </span>
+    </div>
+  );
 }
