@@ -1,7 +1,7 @@
 "use client";
 
 import { Crosshair } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { LEAFLET_CSS, loadLeaflet, OSM_TILES, type Leaflet } from "@/lib/leaflet";
 
@@ -70,6 +70,9 @@ export function AddressMap({
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const touch = useTouchScreen();
+  // Qué puntos hay, sin importar si la lista se volvió a pedir: la lista de Direcciones se refresca sola con cada cambio en los viajes y trae objetos nuevos aunque sean los mismos puntos.
+  const framing = useMemo(() => markers.map((p) => `${p.kind}:${p.lat.toFixed(6)},${p.lng.toFixed(6)}`).join("|"), [markers]);
+  const framed = useRef<string | null>(null);
 
   useEffect(() => {
     choose.current = onChoose;
@@ -92,10 +95,20 @@ export function AddressMap({
       cancelled = true;
       map.current?.remove();
       map.current = null;
+      framed.current = null;
     };
   }, []);
 
-  // Los puntos de la dirección: se redibujan al cambiar de dirección y el mapa los encuadra.
+  // Si la caja del mapa cambia de tamaño (la barra del navegador del celular, el teclado, el formulario que se acomoda), Leaflet sigue creyendo el tamaño viejo y su centro deja de coincidir con la mira.
+  useEffect(() => {
+    const el = mapEl.current;
+    if (!ready || !el || typeof ResizeObserver === "undefined") return;
+    const watcher = new ResizeObserver(() => map.current?.invalidateSize());
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, [ready]);
+
+  // Los puntos de la dirección: se redibujan cuando cambian, y el mapa los encuadra solo cuando son otros (no al refrescarse la lista, que le quitaba el zoom al usuario).
   useEffect(() => {
     const leaflet = L.current;
     const m = map.current;
@@ -104,16 +117,19 @@ export function AddressMap({
     for (const p of markers) {
       const size = p.kind === "current" ? 20 : 14;
       const marker = leaflet
-        .marker([p.lat, p.lng], { icon: dot(leaflet, COLOR[p.kind], size, touch ? 12 : 0), zIndexOffset: p.kind === "current" ? 500 : 0 })
+        .marker([p.lat, p.lng], { icon: dot(leaflet, COLOR[p.kind], size, touch ? 6 : 0), zIndexOffset: p.kind === "current" ? 500 : 0 })
         .addTo(layer.current);
       marker.bindTooltip(esc(p.label), { direction: "top", offset: [0, -10] });
-      marker.on("click", () => choose.current({ lat: p.lat, lng: p.lng }));
+      // Con el mouse, un clic en un punto lo elige. Con el dedo no: varios puntos quedan pegados y cualquier toque cerca caía en el de al lado, no donde se quería. Un toque solo muestra su nombre; el lugar exacto se marca con la mira.
+      if (!touch) marker.on("click", () => choose.current({ lat: p.lat, lng: p.lng }));
     }
+    if (framed.current === framing) return;
+    framed.current = framing;
     if (markers.length === 1) m.setView([markers[0].lat, markers[0].lng], FOCUS_ZOOM);
     else if (markers.length > 1) m.fitBounds(markers.map((p) => [p.lat, p.lng]), { padding: [40, 40], maxZoom: 18 });
     // Sin ningún punto: Cali entera, para buscar el lugar.
     else m.setView(CALI, 13);
-  }, [ready, markers, touch]);
+  }, [ready, markers, touch, framing]);
 
   // Un punto al que acercarse (lo declara quien usa el mapa): va después de encuadrar los puntos para ganarles.
   const focusLat = focus?.lat;
@@ -124,7 +140,7 @@ export function AddressMap({
     m.setView([focusLat, focusLng], Math.max(m.getZoom(), FOCUS_ZOOM));
   }, [ready, focusLat, focusLng]);
 
-  // El punto elegido: se arrastra para afinarlo y, al soltarlo, queda elegido donde cayó.
+  // El punto elegido: con el mouse se arrastra para afinarlo y, al soltarlo, queda elegido donde cayó. Con el dedo no se agarra: su zona de toque le quitaba los toques al mapa de alrededor y arrastrarlo lo dejaba corrido del dedo; se mueve el mapa y se vuelve a marcar con la mira.
   const chosenLat = chosen?.lat;
   const chosenLng = chosen?.lng;
   useEffect(() => {
@@ -135,7 +151,7 @@ export function AddressMap({
     chosenMarker.current = null;
     if (chosenLat == null || chosenLng == null) return;
     const marker = leaflet
-      .marker([chosenLat, chosenLng], { icon: dot(leaflet, COLOR.chosen, 22, touch ? 10 : 4), zIndexOffset: 1000, draggable: true, autoPan: false, keyboard: false })
+      .marker([chosenLat, chosenLng], { icon: dot(leaflet, COLOR.chosen, 22, 4), zIndexOffset: 1000, draggable: !touch, interactive: !touch, autoPan: false, keyboard: false })
       .addTo(m);
     marker.on("dragend", () => {
       const at = marker.getLatLng();

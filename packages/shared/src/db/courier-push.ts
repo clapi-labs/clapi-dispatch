@@ -81,7 +81,7 @@ export function dayReportPush(totals: { trips: number; earned: number }, at = Da
   return {
     severity: "attention",
     title: "Tu reporte",
-    body: `Mira tu reporte de hoy: ${totals.trips} ${totals.trips === 1 ? "viaje" : "viajes"} y ${pesos} generados. Toca para verlo.`,
+    body: `Mira tu reporte de ayer: ${totals.trips} ${totals.trips === 1 ? "viaje" : "viajes"} y ${pesos} generados. Toca para verlo.`,
     url: "/m/finanzas",
     tag: "reporte-dia",
     at,
