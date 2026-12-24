@@ -2,27 +2,42 @@ import assert from "node:assert/strict";
 import { after, beforeEach, describe, it } from "node:test";
 
 import { dayStart } from "../domain/week";
-import { claimCourierDayReport, courierDayTotals, getCourierDayReportConfig, setCourierDayReportAuto } from "./courier-day-report";
+import { claimCourierDayReport, courierDayTotals, getCourierDayReportConfig, setCourierDayReportTime, validateReportTime } from "./courier-day-report";
 import { closeTestDatabase, createAssignment, createCourier, createTrip, integrationSkip, resetDatabase } from "./test-db";
 
-/** Lunes 14/12, 01:00 en Cali: media hora antes del corte, se manda la jornada del domingo 13. */
-const AFTER_CLOSE = new Date(dayStart("2026-12-14").getTime() - 30 * 60_000);
-const BEFORE_ONE = new Date(dayStart("2026-12-14").getTime() - 31 * 60_000);
-const AFTERNOON = new Date(dayStart("2026-12-13").getTime() + 14 * 3600_000);
+/** Lunes 14/12 a las 12:00 en Cali (la jornada empieza a la 1:30): sale la del domingo 13. */
+const NOON = new Date(dayStart("2026-12-14").getTime() + 10.5 * 3600_000);
+const BEFORE_NOON = new Date(NOON.getTime() - 60_000);
+const NIGHT = new Date(dayStart("2026-12-14").getTime() + 22 * 3600_000);
+const NEXT_NOON = new Date(NOON.getTime() + 24 * 3600_000);
 
 describe("reporte del día a los domiciliarios (Postgres)", { skip: integrationSkip }, () => {
   beforeEach(resetDatabase);
   after(closeTestDatabase);
 
-  it("al prenderlo no envía la jornada anterior; al cerrar la del día la envía una sola vez", async () => {
-    assert.equal(await claimCourierDayReport(AFTER_CLOSE), null, "apagado no envía");
-    await setCourierDayReportAuto(true, AFTERNOON);
-    assert.equal(await claimCourierDayReport(AFTERNOON), null, "prenderlo a media tarde no manda la de ayer");
-    assert.equal(await claimCourierDayReport(BEFORE_ONE), null, "a las 12:59 todavía no");
-    assert.equal(await claimCourierDayReport(AFTER_CLOSE), "2026-12-13");
-    assert.equal(await claimCourierDayReport(AFTER_CLOSE), null, "la misma jornada no sale dos veces");
-    await setCourierDayReportAuto(false, AFTER_CLOSE);
-    assert.equal((await getCourierDayReportConfig()).auto, false);
+  it("sale sola a las 12:00 con la jornada que cerró esa madrugada, una vez al día, sin tener que prenderla", async () => {
+    assert.equal(await claimCourierDayReport(BEFORE_NOON), null, "a las 11:59 todavía no");
+    assert.equal(await claimCourierDayReport(NOON), "2026-12-13");
+    assert.equal(await claimCourierDayReport(NOON), null, "la misma jornada no sale dos veces");
+    assert.equal(await claimCourierDayReport(NIGHT), null, "en la noche no manda la jornada que sigue abierta");
+    assert.equal(await claimCourierDayReport(NEXT_NOON), "2026-12-14", "al otro día, la siguiente");
+  });
+
+  it("la hora se puede cambiar: rige desde ahí, no acepta antes de las 2:00 y no repite lo ya enviado", async () => {
+    assert.equal((await getCourierDayReportConfig()).sendAt, "12:00", "por defecto, el mediodía");
+    assert.ok("error" in validateReportTime("01:00"), "antes de las 2:00 la jornada apenas cerró");
+    assert.ok("error" in validateReportTime("25:00"));
+    assert.ok("error" in validateReportTime("mediodía"));
+    assert.deepEqual(validateReportTime("15:30"), { sendAt: "15:30" });
+
+    await setCourierDayReportTime("15:00");
+    assert.equal(await claimCourierDayReport(NOON), null, "a las 12:00 ya no sale: ahora es a las 3");
+    const three = new Date(NOON.getTime() + 3 * 3600_000);
+    assert.equal(await claimCourierDayReport(three), "2026-12-13");
+
+    await setCourierDayReportTime("13:00");
+    assert.equal((await getCourierDayReportConfig()).lastSent, "2026-12-13", "cambiar la hora no borra lo ya enviado");
+    assert.equal(await claimCourierDayReport(new Date(NOON.getTime() + 3600_000)), null, "la jornada de hoy ya salió: no se repite por mover la hora");
   });
 
   it("los totales por moto de la jornada: entregados con recargo y cancelados con cobro; sin simuladas", async () => {

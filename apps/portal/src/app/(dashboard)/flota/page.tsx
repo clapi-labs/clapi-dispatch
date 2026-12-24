@@ -6,6 +6,7 @@ import { useCallback, useState } from "react";
 
 import { AddCourierForm } from "@/components/AddCourierForm";
 import { CourierCard } from "@/components/CourierCard";
+import { CourierReportHourCard } from "@/components/CourierReportHourCard";
 import type { Courier } from "@/lib/types";
 import { useLive } from "@/lib/live";
 import { useNow } from "@/lib/use-now";
@@ -197,6 +198,8 @@ export default function FlotaPage() {
           <p className="col-span-full py-12 text-center text-sm text-ink-3">Todavía no hay motorizados. Agrega el primero.</p>
         )}
       </div>
+
+      <CourierReportHourCard />
     </div>
   );
 }

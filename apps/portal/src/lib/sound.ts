@@ -78,34 +78,43 @@ export function playAlarm() {
 }
 
 /**
- * El aviso de un pedido nuevo para el domiciliario, con la app a la vista: dos
- * «tin-tón» fuertes (≈ 1,8 s) y una vibración, solo para avisar. El pedido ya
+ * El aviso de un pedido nuevo para el domiciliario, con la app a la vista: una
+ * campanita que sube (Mi5 → Sol♯5 → Si5 → Mi6), dicha dos veces (≈ 2,4 s), y una
+ * vibración. Suena redonda y clara, sin ser un susto; solo avisa, el pedido ya
  * está en su ruta. Con la app cerrada o el celular bloqueado avisa la
  * notificación (sw.js).
  */
-function ping(start: number, audio: AudioContext) {
-  [988, 740, 988, 740].forEach((freq, i) => {
-    const osc = audio.createOscillator();
-    const gain = audio.createGain();
-    const t = start + i * 0.22;
-    osc.type = "square";
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.3, t + 0.02);
-    gain.gain.setValueAtTime(0.3, t + 0.14);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-    osc.connect(gain);
-    gain.connect(audio.destination);
-    osc.start(t);
-    osc.stop(t + 0.22);
+function bell(start: number, audio: AudioContext) {
+  const notes = [659.3, 830.6, 987.8, 1318.5];
+  notes.forEach((freq, i) => {
+    const last = i === notes.length - 1;
+    const t = start + i * 0.15;
+    // Un par de armónicos flojitos le dan cuerpo de campana a la nota.
+    [
+      { mult: 1, peak: 0.17 },
+      { mult: 2, peak: 0.05 },
+      { mult: 3, peak: 0.015 },
+    ].forEach(({ mult, peak }) => {
+      const osc = audio.createOscillator();
+      const gain = audio.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq * mult;
+      gain.gain.setValueAtTime(0, t);
+      gain.gain.linearRampToValueAtTime(peak, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (last ? 1.1 : 0.55));
+      osc.connect(gain);
+      gain.connect(audio.destination);
+      osc.start(t);
+      osc.stop(t + (last ? 1.15 : 0.6));
+    });
   });
 }
 
 export function playNewOrder() {
   navigator.vibrate?.([350, 120, 350, 120, 350]);
   if (!ctx || ctx.state !== "running") return;
-  ping(ctx.currentTime, ctx);
-  ping(ctx.currentTime + 0.95, ctx);
+  bell(ctx.currentTime, ctx);
+  bell(ctx.currentTime + 1.3, ctx);
 }
 
 /**

@@ -43,7 +43,7 @@ Código: `packages/shared/src/domain/weekly-dues.ts` (el plazo y los textos), `p
 
 ### Reporte del día
 
-En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le avisa a cada moto que trabajó en la jornada. A quien tiene los **avisos de la app** activos le llega una notificación «Tu reporte · Mira tu reporte de hoy: 12 viajes y $ 84.000 generados» que abre Finanzas en la app, donde tiene el reporte completo, y **no se le escribe por WhatsApp** (en su chat queda anotado «🔔 Aviso en la app»). A quien no los tiene, o si el aviso no sale, le llega el mensaje por WhatsApp de siempre, que lleva:
+Todos los días, por defecto a las **12:00 del mediodía**, el bot le manda a cada moto que trabajó en la jornada anterior (la que cerró a la 1:30 a. m.) su reporte; la hora se cambia en **Flota**, tarjeta «Reporte a domiciliarios» (de las 02:00 a las 23:59); ya no hay interruptor ni botón en Finanzas. A quien tiene los **avisos de la app** activos le llega una notificación «Tu reporte · Mira tu reporte de ayer: 12 viajes y $ 84.000 generados» que abre Finanzas en la app, donde tiene el reporte completo, y **no se le escribe por WhatsApp** (en su chat queda anotado «🔔 Aviso en la app»). A quien no los tiene, o si el aviso no sale, le llega el mensaje por WhatsApp de siempre, que lleva:
 - la fecha («Cierre del domingo 13 de diciembre»);
 - las gracias por su turno;
 - cuántos viajes completó y el total que generó;
@@ -51,10 +51,9 @@ En **Finanzas**, la tarjeta **«Reporte a domiciliarios»** le avisa a cada moto
 
 Cuenta lo mismo que Finanzas: entregados con su recargo por datáfono y cancelados con cobro. No cuenta las motos simuladas.
 
-- **«Enviar reporte de hoy»** (o del día elegido) lo manda ya, después de confirmar. Si se envía dos veces, llega dos veces. Al terminar dice a cuántas les salió y a quién no (las que fueron por la app cuentan como enviadas); WhatsApp no deja escribirle a quien no ha escrito en 24 horas.
-- **«Enviar solo al cierre»** lo deja automático: el tick lo manda a la **1:00 a. m.**, una sola vez por jornada (lo que se entregue entre la 1:00 y la 1:30, el corte de la jornada, no alcanza a salir en ese reporte). Al prenderlo no se envía la jornada anterior; el primero sale en el próximo cierre.
+Sale solo, una vez por jornada, a la hora guardada (por defecto 12:00, hora de Cali): el tick del bot reclama la jornada con un UPDATE condicional, así que dos ticks a la vez no la mandan dos veces. Siempre está prendido: la hora se cambia en **Flota**, tarjeta «Reporte a domiciliarios» (de las 02:00 a las 23:59); ya no hay interruptor ni botón en Finanzas. Si un domiciliario no escribió en las últimas 24 horas y no tiene los avisos de la app, WhatsApp no deja escribirle y queda en el registro del bot.
 
-Código: `packages/shared/src/domain/courier-day-report.ts` (el texto y el 10 %), `packages/shared/src/db/courier-day-report.ts` (los totales y el interruptor, en `settings.courier_day_report`), `apps/bot/src/bot/courier-day-report.ts` (el envío) y `/api/settlement/day-report` en el portal.
+Código: `packages/shared/src/domain/courier-day-report.ts` (el texto y el 10 %), `packages/shared/src/db/courier-day-report.ts` (los totales, la hora y la jornada ya enviada, en `settings.courier_day_report`), `/api/settlement/day-report` y la tarjeta `CourierReportHourCard` en el portal y `apps/bot/src/bot/courier-day-report.ts` (el envío).
 
 ### Activación (la primera vez)
 

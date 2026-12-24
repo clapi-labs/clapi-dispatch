@@ -8,10 +8,9 @@ import { conversationForOutbound, recordMessage } from "@/db/queries/conversatio
 export type DayReportResult = { sent: number; viaApp: number; failed: string[] };
 
 /**
- * El reporte de la jornada `ymd` a cada moto que trabajó (Finanzas, «Reporte a
- * domiciliarios»): viajes, lo que generó y la parte de la agencia. Uno por
+ * El reporte de la jornada `ymd` a cada moto que trabajó: viajes, lo que generó y la parte de la agencia. Uno por
  * moto. A quien tiene los avisos de la app activos le llega «Mira tu reporte de
- * hoy» al celular (el reporte lo tiene completo en Finanzas) y no se le escribe
+ * ayer» al celular (el reporte lo tiene completo en Finanzas) y no se le escribe
  * por WhatsApp; a los demás, el mensaje de siempre. Si WhatsApp no lo acepta
  * (por ejemplo, fuera de la ventana de 24 h), sigue con las demás y devuelve a
  * quién no le salió.
@@ -40,7 +39,7 @@ export async function sendCourierDayReports(ymd: string): Promise<DayReportResul
   return result;
 }
 
-/** Lo corre el tick: con el envío solo prendido, a la 1:00 a. m. manda la jornada que termina, una sola vez. */
+/** Lo corre el tick: a las 12:00 del mediodía manda la jornada que cerró esa madrugada, una sola vez. */
 export async function runCourierDayReports(now = new Date()): Promise<DayReportResult | null> {
   const day = await claimCourierDayReport(now);
   if (!day) return null;
