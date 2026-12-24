@@ -76,7 +76,6 @@ export function CourierCard({
           />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline justify-between gap-2">
           <p className="flex min-w-0 items-center gap-1.5 font-semibold">
             <span className="truncate">{courier.name}</span>
             {/* Admin de la agencia que también domicilia: el algoritmo lo prefiere en empates (#120). */}
@@ -86,15 +85,16 @@ export function CourierCard({
               </span>
             )}
           </p>
-          {/* Celular: los viajes de hoy a la derecha del nombre, en su misma línea. */}
-          <span className="shrink-0 whitespace-nowrap sm:hidden" title="Viajes de hoy">
-            <span className="text-xl font-extrabold tabular-nums leading-none">{courier.deliveriesThisShift}</span> <span className="text-[11px] text-ink-3">hoy</span>
-          </span>
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-start gap-x-2 gap-y-1">
-          <div className="mr-auto min-w-0">
+          <div className="min-w-0">
           <span className={`mt-0.5 inline-block rounded-md px-2 py-0.5 text-xs font-semibold ${status.chip}`}>
-            {current ? `${PHASE_LABEL[tripPhase(current)]} · ${current.code}${open.length > 1 ? ` · +${open.length - 1}` : ""}` : status.label}
+            {current ? (
+              <>
+                {PHASE_LABEL[tripPhase(current)]} · <span className="whitespace-nowrap">{current.code}</span>
+                {open.length > 1 ? ` · +${open.length - 1}` : ""}
+              </>
+            ) : (
+              status.label
+            )}
           </span>
           {/* Pendientes de regreso: lo que le debe a un restaurante. No lo deja ocupado. */}
           {courier.returnDebts && (
@@ -132,16 +132,20 @@ export function CourierCard({
             </span>
           )}
           </div>
-          {/* Celular: el GPS a la derecha, en la línea del estado. */}
-          <a
-            href={located && signal !== "none" ? `https://www.google.com/maps?q=${courier.lat},${courier.lng}` : undefined}
-            target="_blank"
-            rel="noreferrer"
-            aria-disabled={!located || signal === "none"}
-            className={`ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold sm:hidden ${gpsShortTone} ${located && signal !== "none" ? "" : "pointer-events-none"}`}
-          >
-            {gpsShort}
-          </a>
+          {/* Celular: una fila aparte para que nada compita con el nombre ni con el estado. */}
+          <div className="mt-2 flex items-center justify-between gap-2 sm:hidden">
+            <a
+              href={located && signal !== "none" ? `https://www.google.com/maps?q=${courier.lat},${courier.lng}` : undefined}
+              target="_blank"
+              rel="noreferrer"
+              aria-disabled={!located || signal === "none"}
+              className={`min-w-0 truncate whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-semibold ${gpsShortTone} ${located && signal !== "none" ? "" : "pointer-events-none"}`}
+            >
+              {gpsShort}
+            </a>
+            <span className="shrink-0 whitespace-nowrap" title="Viajes de hoy">
+              <span className="text-xl font-extrabold tabular-nums leading-none">{courier.deliveriesThisShift}</span> <span className="text-[11px] text-ink-3">hoy</span>
+            </span>
           </div>
         </div>
       </div>
