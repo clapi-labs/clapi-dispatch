@@ -5,7 +5,6 @@ import { eq } from "drizzle-orm";
 
 import { courierAppHome, db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess, setWebPushSenderForTests } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
-import { NEEDS_PUSH_MESSAGE } from "@dispatch/shared";
 
 import { assignedTrip, engineCalls, getAssignment, getConversation, getCourier, getTrip, installMocks, liveCourier, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
 
@@ -249,24 +248,12 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
       assert.equal((await getCourier(w.courier.id)).shiftEndingAt, null);
     });
 
-    it("quien usa la app no se pone en turno sin los avisos activados; con ellos, sí", async () => {
+    it("quien usa la app se pone en turno aunque no tenga los avisos activados", async () => {
       const w = await appWorld();
       await db.update(schema.couriers).set({ status: "offline", simulated: false, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date(), locationMoving: true }).where(eq(schema.couriers.id, w.courier.id));
       await db.insert(schema.courierProfiles).values({ courierId: w.courier.id, onboardingCompletedAt: new Date(), gpsConsentAt: new Date() });
-      const blocked = await actions.performCourierAppAction(w.courier.id, { action: "shift_on" });
-      assert.deepEqual(blocked, { ok: false, reason: "blocked", message: NEEDS_PUSH_MESSAGE });
-      assert.equal((await getCourier(w.courier.id)).status, "offline");
-
-      await addPush(w.courier.id);
       assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_on" }), { ok: true });
       assert.equal((await getCourier(w.courier.id)).status, "available");
-    });
-
-    it("con la app como vista más (no reemplaza a WhatsApp), los avisos no son obligatorios", async () => {
-      const w = await appWorld({ replacesWhatsapp: false });
-      await db.update(schema.couriers).set({ status: "offline", simulated: false, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date(), locationMoving: true }).where(eq(schema.couriers.id, w.courier.id));
-      await db.insert(schema.courierProfiles).values({ courierId: w.courier.id, onboardingCompletedAt: new Date(), gpsConsentAt: new Date() });
-      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_on" }), { ok: true });
     });
 
     it("no se conecta sin ubicación reciente; con ella, sí", async () => {
