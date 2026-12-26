@@ -37,7 +37,7 @@ export async function handleClosing(now = new Date()): Promise<number[]> {
   const pending = drafts.filter((c) => normalizeDraft(c.draft).entregas.length > 0);
   if (!pending.length) return [];
 
-  const hours = await getServiceHours();
+  const hours = await getServiceHours(now);
   const byPhone = new Map(
     (await listRestaurants()).filter((r) => r.active && r.phone).map((r) => [normalizePhone(r.phone!).slice(-10), r] as const),
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { googleMapsLink, inServiceArea, parseCoordinates } from "@dispatch/shared/domain/coordinates";
-import { formatClock, type ServiceHours } from "@dispatch/shared/domain/service-hours";
+import { formatClock, type ServiceSchedule } from "@dispatch/shared/domain/service-hours";
 import { Check, Clock, ExternalLink, Info, MapPin, Pencil, Plus, Search, Store, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -97,7 +97,7 @@ export default function RestaurantesPage() {
   const [error, setError] = useState<string | null>(null);
   const [savedName, setSavedName] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Restaurant | null>(null);
-  const [hours, setHours] = useState<ServiceHours | null>(null);
+  const [hours, setHours] = useState<ServiceSchedule | null>(null);
   /** A dónde acercar el mapa: el punto que ubicó Google o el que ya tenía el restaurante. */
   const [focus, setFocus] = useState<MapPoint | null>(null);
   const [locating, setLocating] = useState(false);
@@ -133,7 +133,7 @@ export default function RestaurantesPage() {
   useEffect(() => {
     fetch("/api/service-hours", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: ServiceHours | null) => {
+      .then((data: ServiceSchedule | null) => {
         if (data) setHours(data);
       });
     fetch("/api/restaurants", { cache: "no-store" })

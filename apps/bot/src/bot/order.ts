@@ -987,8 +987,8 @@ async function respond(ctx: Context) {
   let { restaurant } = ctx;
   const config = await getBotConfig();
   // Se mide con la hora en que el restaurante envió el mensaje.
-  const hours = await getServiceHours();
   const now = message.timestamp;
+  const hours = await getServiceHours(now);
   const open = isOpen(now, hoursFor(restaurant, hours));
 
   let known = stale ? emptyDraft() : rawKnown;

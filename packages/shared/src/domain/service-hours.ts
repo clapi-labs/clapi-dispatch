@@ -1,11 +1,15 @@
 /**
  * El horario en que se reciben servicios (docs/BOT.md, «Horario»): una hora de
- * inicio para todos y una hora límite por restaurante, igual todos los días.
+ * inicio para todos y una hora límite por restaurante. Puede cambiar según el
+ * día de la semana (`ServiceSchedule`); el resto del código trabaja con el
+ * horario del momento (`ServiceHours`, ver `hoursAt`).
  * Las horas son de Cali y se guardan como "HH:MM" en 24 horas.
  *
  * La hora límite puede pasar la medianoche: con inicio a las 10:00 y límite a
  * la 01:30, se recibe de 10:00 a 23:59 y de 00:00 a 01:29.
  */
+
+import { parseYmd, weekdayIndex } from "./week";
 
 export type ServiceHours = {
   /** Desde qué hora se reciben servicios, para todos los restaurantes. */
@@ -15,6 +19,43 @@ export type ServiceHours = {
 };
 
 export const DEFAULT_SERVICE_HOURS: ServiceHours = { opensAt: "10:00", defaultDeadline: "23:30" };
+
+/** El horario de unos días de la semana (0 = lunes … 6 = domingo, como en `domain/week.ts`). */
+export type DaySchedule = ServiceHours & { days: number[] };
+
+/**
+ * Una fecha con horario especial (1 de enero, 24 de diciembre…): vale en vez
+ * del horario de ese día de la semana. `yearly`: se repite cada año en esa fecha.
+ * `notified`: cuándo y a cuántos restaurantes se les avisó (botón de la central).
+ */
+export type SpecialDate = ServiceHours & {
+  /** `YYYY-MM-DD`. */
+  date: string;
+  yearly?: boolean;
+  /** Para qué es («Navidad»); sale en el aviso a los restaurantes. */
+  label?: string;
+  notified?: { at: string; sent: number; skipped: number };
+};
+
+/**
+ * El horario guardado: el general y, aparte, los días que tienen el suyo
+ * («martes y jueves de tal a tal hora y el resto de tal a tal») y las fechas
+ * especiales. Manda la fecha especial, luego el día de la semana y, si no hay,
+ * el general. El día es el de calendario en que abre: lo que pasa después de
+ * la medianoche sigue el horario del día que abrió.
+ */
+export type ServiceSchedule = ServiceHours & { byDay: DaySchedule[]; special: SpecialDate[] };
+
+/** Lo mismo con los grupos opcionales: lo que reciben las funciones que solo leen el horario. */
+export type ScheduleInput = ServiceHours & { byDay?: DaySchedule[]; special?: SpecialDate[] };
+
+export const DEFAULT_SERVICE_SCHEDULE: ServiceSchedule = { ...DEFAULT_SERVICE_HOURS, byDay: [], special: [] };
+
+const SPECIAL_LABEL_MAX = 60;
+
+const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"] as const;
+
+const WEEKDAY_NAMES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"] as const;
 
 /** Minutos antes de la hora límite en que sale el recordatorio. */
 export const CLOSING_REMINDER_MINUTES = 10;
@@ -55,6 +96,173 @@ export function formatClock(value: string): string {
 function caliMinutes(now: Date) {
   const utc = Math.floor(now.getTime() / MINUTE_MS);
   return (((utc + CALI_OFFSET_MINUTES) % DAY) + DAY) % DAY;
+}
+
+/** `YYYY-MM-DD` del día que lleva ese número de días desde 1970-01-01. */
+function ymdOfDayNumber(n: number): string {
+  return new Date(n * DAY * MINUTE_MS).toISOString().slice(0, 10);
+}
+
+/** El horario de un día de la semana (0 = lunes … 6 = domingo). */
+export function hoursOnDay(schedule: ScheduleInput, weekday: number): ServiceHours {
+  const group = schedule.byDay?.find((g) => g.days.includes(weekday));
+  return { opensAt: group?.opensAt ?? schedule.opensAt, defaultDeadline: group?.defaultDeadline ?? schedule.defaultDeadline };
+}
+
+/** ¿Esta fecha especial cae en ese día (`YYYY-MM-DD`)? */
+export function matchesDate(special: Pick<SpecialDate, "date" | "yearly">, ymd: string): boolean {
+  return special.date === ymd || (!!special.yearly && special.date.slice(5) === ymd.slice(5));
+}
+
+/** La fecha especial de un día, si la hay. Una fecha exacta le gana a una que se repite cada año. */
+export function specialOn(schedule: ScheduleInput, ymd: string): SpecialDate | null {
+  const matches = (schedule.special ?? []).filter((s) => matchesDate(s, ymd));
+  return matches.find((s) => s.date === ymd) ?? matches[0] ?? null;
+}
+
+/** El horario de un día de calendario (`YYYY-MM-DD`): el de su fecha especial, si la tiene, o el de su día de la semana. */
+export function hoursOnDate(schedule: ScheduleInput, ymd: string): ServiceHours {
+  const special = specialOn(schedule, ymd);
+  return special ? { opensAt: special.opensAt, defaultDeadline: special.defaultDeadline } : hoursOnDay(schedule, weekdayIndex(ymd));
+}
+
+/** Cuánto dura la jornada de un horario, en minutos (igual inicio y límite: todo el día). */
+function lengthOf(hours: ServiceHours) {
+  const open = parseClock(hours.opensAt) ?? 0;
+  return ((parseClock(hours.defaultDeadline) ?? open) - open + DAY) % DAY || DAY;
+}
+
+/**
+ * El horario que rige en este momento: el de la jornada abierta (la de hoy o,
+ * pasada la medianoche, la que abrió ayer). Fuera de horario, el de la próxima
+ * apertura, para decirle al restaurante a qué hora volvemos.
+ */
+export function hoursAt(schedule: ScheduleInput, now: Date): ServiceHours {
+  const utc = Math.floor(now.getTime() / MINUTE_MS);
+  const dayNumber = Math.floor((utc + CALI_OFFSET_MINUTES) / DAY);
+  const minutes = caliMinutes(now);
+  const on = (offset: number) => hoursOnDate(schedule, ymdOfDayNumber(dayNumber + offset));
+  const today = on(0);
+  const yesterday = on(-1);
+  const elapsedToday = minutes - (parseClock(today.opensAt) ?? 0);
+  if (elapsedToday >= 0 && elapsedToday < lengthOf(today)) return today;
+  if (minutes + DAY - (parseClock(yesterday.opensAt) ?? 0) < lengthOf(yesterday)) return yesterday;
+  return elapsedToday < 0 ? today : on(1);
+}
+
+/** Las fechas especiales válidas, por fecha: lo inválido y las fechas repetidas se descartan. */
+function normalizeSpecial(raw: unknown): SpecialDate[] {
+  const out: SpecialDate[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const s = (item ?? {}) as Record<string, unknown>;
+    const opensAt = normalizeClock(s.opensAt);
+    const defaultDeadline = normalizeClock(s.defaultDeadline);
+    const date = typeof s.date === "string" && parseYmd(s.date) ? s.date : null;
+    if (!opensAt || !defaultDeadline || !date) continue;
+    const yearly = s.yearly === true;
+    if (out.some((o) => o.date === date && !!o.yearly === yearly)) continue;
+    const label = typeof s.label === "string" ? s.label.trim().slice(0, SPECIAL_LABEL_MAX) : "";
+    const n = (s.notified ?? null) as Record<string, unknown> | null;
+    const notified =
+      n && typeof n.at === "string" && Number.isFinite(Date.parse(n.at)) && Number.isInteger(n.sent) && Number.isInteger(n.skipped)
+        ? { at: n.at, sent: n.sent as number, skipped: n.skipped as number }
+        : undefined;
+    out.push({ date, opensAt, defaultDeadline, ...(yearly ? { yearly } : {}), ...(label ? { label } : {}), ...(notified ? { notified } : {}) });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Lo que llega del portal o de la base, ya limpio: lo inválido se descarta. */
+export function normalizeSchedule(value: unknown): ServiceSchedule {
+  const saved = (value ?? {}) as Partial<Record<keyof ServiceSchedule, unknown>>;
+  const byDay: DaySchedule[] = [];
+  const taken = new Set<number>();
+  for (const raw of Array.isArray(saved.byDay) ? saved.byDay : []) {
+    const group = (raw ?? {}) as Record<string, unknown>;
+    const opensAt = normalizeClock(group.opensAt);
+    const defaultDeadline = normalizeClock(group.defaultDeadline);
+    const days = (Array.isArray(group.days) ? group.days : []).filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6 && !taken.has(d));
+    if (!opensAt || !defaultDeadline || !days.length) continue;
+    days.forEach((d) => taken.add(d));
+    byDay.push({ days: [...new Set(days)].sort((a, b) => a - b), opensAt, defaultDeadline });
+  }
+  return {
+    opensAt: normalizeClock(saved.opensAt) ?? DEFAULT_SERVICE_HOURS.opensAt,
+    defaultDeadline: normalizeClock(saved.defaultDeadline) ?? DEFAULT_SERVICE_HOURS.defaultDeadline,
+    byDay,
+    special: normalizeSpecial(saved.special),
+  };
+}
+
+/** Revisa el horario que manda el portal; a diferencia de `normalizeSchedule`, avisa qué está mal. */
+export function validateSchedule(body: unknown): { schedule: ServiceSchedule } | { error: string } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (!normalizeClock(b.opensAt)) return { error: "La hora de inicio no es válida" };
+  if (!normalizeClock(b.defaultDeadline)) return { error: "La hora límite no es válida" };
+  if (b.byDay !== undefined && !Array.isArray(b.byDay)) return { error: "Los horarios por día no son válidos" };
+  const groups = (b.byDay ?? []) as unknown[];
+  const taken = new Set<number>();
+  for (const raw of groups) {
+    const group = (raw ?? {}) as Record<string, unknown>;
+    const days = Array.isArray(group.days) ? group.days : [];
+    if (!days.length || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) return { error: "Cada horario por día necesita al menos un día" };
+    if (!normalizeClock(group.opensAt) || !normalizeClock(group.defaultDeadline)) return { error: "Cada horario por día necesita su hora de inicio y su hora límite" };
+    for (const d of days as number[]) {
+      if (taken.has(d)) return { error: `${capitalize(WEEKDAY_NAMES[d])} está en dos horarios: déjalo en uno solo` };
+      taken.add(d);
+    }
+  }
+  if (b.special !== undefined && !Array.isArray(b.special)) return { error: "Las fechas especiales no son válidas" };
+  const dates = new Set<string>();
+  for (const raw of (b.special ?? []) as unknown[]) {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    if (typeof item.date !== "string" || !parseYmd(item.date)) return { error: "Cada fecha especial necesita una fecha válida" };
+    if (!normalizeClock(item.opensAt) || !normalizeClock(item.defaultDeadline)) return { error: "Cada fecha especial necesita su hora de inicio y su hora límite" };
+    const key = `${item.date}|${item.yearly === true}`;
+    if (dates.has(key)) return { error: `El ${item.date} está dos veces en las fechas especiales` };
+    dates.add(key);
+  }
+  return { schedule: normalizeSchedule(body) };
+}
+
+const capitalize = (text: string) => text[0].toUpperCase() + text.slice(1);
+
+/**
+ * La fecha en que cae esa fecha especial: la suya, o la próxima en que se repite
+ * (`today` y después) si es de cada año.
+ */
+export function nextOccurrence(special: Pick<SpecialDate, "date" | "yearly">, today: string): string {
+  if (!special.yearly) return special.date;
+  const year = Number(today.slice(0, 4));
+  const monthDay = special.date.slice(5);
+  for (const y of [year, year + 1]) {
+    const candidate = `${y}-${monthDay}`;
+    if (parseYmd(candidate) && candidate >= today) return candidate;
+  }
+  return special.date;
+}
+
+/** «jueves 24 de diciembre». */
+export function describeDate(ymd: string): string {
+  const p = parseYmd(ymd);
+  if (!p) return ymd;
+  return `${WEEKDAY_NAMES[weekdayIndex(ymd)]} ${p.d} de ${MONTH_NAMES[p.m - 1]}`;
+}
+
+/** El aviso a los restaurantes por un horario especial, para el día `ymd` en que cae. */
+export function specialDateNotice(special: SpecialDate, ymd: string): string {
+  const why = special.label ? ` por ${special.label}` : "";
+  return `📅 Horario especial${why}: el ${describeDate(ymd)} recibimos servicios de ${formatClock(special.opensAt)} a ${formatClock(special.defaultDeadline)}. ¡Te esperamos!`;
+}
+
+/** Los días de un horario, dichos como se leen: «lunes a jueves», «martes y jueves», «sábado». */
+export function describeDays(days: number[]): string {
+  const sorted = [...new Set(days)].sort((a, b) => a - b);
+  const names = sorted.map((d) => WEEKDAY_NAMES[d]);
+  if (sorted.length === 1) return names[0];
+  const consecutive = sorted.every((d, i) => i === 0 || d === sorted[i - 1] + 1);
+  if (consecutive && sorted.length >= 3) return `${names[0]} a ${names.at(-1)}`;
+  return `${names.slice(0, -1).join(", ")} y ${names.at(-1)}`;
 }
 
 /** El último momento en que abrió (la hora de inicio de hoy o, si todavía no

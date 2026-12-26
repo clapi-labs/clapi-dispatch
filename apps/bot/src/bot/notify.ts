@@ -753,7 +753,7 @@ export async function remindCouriers(): Promise<number[]> {
 export async function noticeLostGps(now = new Date()): Promise<number[]> {
   // Con todo cerrado no hay pedidos que perder: a la moto que olvidó
   // desconectarse no se le escribe de madrugada.
-  const [hours, restaurants] = await Promise.all([getServiceHours(), listRestaurants()]);
+  const [hours, restaurants] = await Promise.all([getServiceHours(now), listRestaurants()]);
   if (!isOpen(now, hoursFor(null, hours)) && !restaurants.some((r) => isOpen(now, hoursFor(r, hours)))) return [];
   const lost = await lostGpsCouriers(now);
   const entered = await newlyIn("courier_gps_lost_whatsapp", lost.map((c) => c.id));
@@ -1194,7 +1194,7 @@ export async function remindClosingDebts(now = new Date()): Promise<number[]> {
   const [debts, config, hours, restaurants, demand] = await Promise.all([
     openReturnDebts(),
     getBotConfig(),
-    getServiceHours(),
+    getServiceHours(now),
     listRestaurants(),
     getDemandLevel(),
   ]);
