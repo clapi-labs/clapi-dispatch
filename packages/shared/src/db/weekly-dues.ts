@@ -1,6 +1,6 @@
 import { and, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 
-import { addDays, dayStart } from "../domain/week";
+import { addDays, dayStart, JORNADA_CUTOFF_MS } from "../domain/week";
 import { duesDeadline, lastDueWeek, nextWeekStart } from "../domain/weekly-dues";
 import { db } from "./client";
 import { assignments, courierWeekPayments, couriers, settings, trips } from "./schema";
@@ -39,8 +39,14 @@ export async function getDuesStart(now = new Date()): Promise<string> {
   return (await read()) ?? nextWeekStart(now);
 }
 
-/** El lunes (`YYYY-MM-DD`, hora de Colombia) de cada instante, en SQL. */
-const mondayOf = (instant: unknown) => sql<string>`to_char(date_trunc('week', ${instant} at time zone 'America/Bogota'), 'YYYY-MM-DD')`;
+/**
+ * El lunes (`YYYY-MM-DD`) de la semana de cada instante, en SQL, por jornada y
+ * no por calendario: lo del lunes antes de la 1:30 es de la semana anterior,
+ * como en Finanzas (`domain/week.ts`). Si las dos cuentas no coinciden, la moto
+ * queda debiendo una semana distinta de la que la central marca como pagada.
+ */
+const mondayOf = (instant: unknown) =>
+  sql<string>`to_char(date_trunc('week', (${instant} at time zone 'America/Bogota') - make_interval(secs => ${sql.raw(String(JORNADA_CUTOFF_MS / 1000))})), 'YYYY-MM-DD')`;
 
 /**
  * Las semanas en que cada moto generó algo entre `from` (lunes) y `to` (lunes,
