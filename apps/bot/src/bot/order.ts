@@ -19,6 +19,7 @@ import {
   ESCALATION_MESSAGE,
   MAX_CLARIFICATION_ATTEMPTS,
   closedMessage,
+  type ServiceHoursNow,
   closedNoticeDue,
   correctedFields,
   countFields,
@@ -324,10 +325,11 @@ async function escalateIdentity(ctx: Context, draft: OrderDraft, reason: string)
  * estuviera a medio armar se descarta y el chat no pasa a la central. El aviso
  * sale una vez por cierre; si sigue escribiendo esa noche, no se repite.
  */
-async function closedForOrders(ctx: Context, opensAt: string, now: Date) {
+async function closedForOrders(ctx: Context, hours: ServiceHoursNow, now: Date) {
+  const { opensAt } = hours;
   const due = closedNoticeDue(now, opensAt, ctx.conversation.closedNoticeAt);
   await updateConversation(ctx.conversation.id, { draft: null, failedAttempts: 0, ...(due ? { closedNoticeAt: now } : {}) });
-  if (due) await say(ctx.conversation.id, ctx.message.phone, closedMessage(now, opensAt));
+  if (due) await say(ctx.conversation.id, ctx.message.phone, closedMessage(now, opensAt, hours.reopens));
 }
 
 /**
@@ -1042,7 +1044,7 @@ async function respond(ctx: Context) {
     if (buttons.includes(IDENTITY_NO_BUTTON_ID) || /^\s*no\b/i.test(text)) {
       // Fuera de horario no pasa a la central: el pedido igual no se recibe.
       if (!open) {
-        await closedForOrders(ctx, hours.opensAt, now);
+        await closedForOrders(ctx, hours, now);
         return;
       }
       await escalateIdentity(ctx, draft, `Escribe desde el número de ${restaurant?.name ?? "un restaurante registrado"}, pero dice que no es ese restaurante.`);
@@ -1120,7 +1122,7 @@ async function respond(ctx: Context) {
   if (onlyText && isBareGreeting(text)) {
     // Fuera de horario, salvo con pedidos en la calle: a esos se les sigue atendiendo.
     if (!open && !(await openTrips(conversation.id)).length) {
-      await closedForOrders(ctx, hours.opensAt, now);
+      await closedForOrders(ctx, hours, now);
       return;
     }
     const midOrder = known.entregas.some((d) => d.direccionEntrega);
@@ -1224,7 +1226,7 @@ async function respond(ctx: Context) {
     // Confirmar pasada la hora límite: el pedido ya no se recibe (y el tick
     // pudo haberlo descartado), así que va el aviso de fuera de horario.
     if (pressedConfirm && !open) {
-      await closedForOrders(ctx, hours.opensAt, now);
+      await closedForOrders(ctx, hours, now);
       return;
     }
     // Solo botones, o algo que todavía no se lee (un audio, un sticker).
@@ -1387,7 +1389,7 @@ async function respond(ctx: Context) {
     // sus «direcciones» son la tienda, no un cliente.
     if (extraction.errand && !claim) {
       if (!open && !(await openTrips(conversation.id)).length) {
-        await closedForOrders(ctx, hours.opensAt, now);
+        await closedForOrders(ctx, hours, now);
         return;
       }
       await updateConversation(conversation.id, { botPaused: true, escalationReason: errandReason(text), draft: null, failedAttempts: 0 });
@@ -1398,7 +1400,7 @@ async function respond(ctx: Context) {
       // Fuera de horario no pasa a la central, salvo que tenga un pedido en
       // curso: lo ya confirmado se atiende igual («el domi no ha llegado»).
       if (!open && !(await openTrips(conversation.id)).length) {
-        await closedForOrders(ctx, hours.opensAt, now);
+        await closedForOrders(ctx, hours, now);
         return;
       }
       // Sin un pedido a medio armar, puede ser un reclamo de uno ya hecho.
@@ -1564,7 +1566,7 @@ async function respond(ctx: Context) {
       (!before.entregas.some((e) => e.direccionEntrega) || before.etapa === "cotizado");
     if (extraction.query === "cobertura" && asksAddress) {
       if (!open) {
-        await closedForOrders(ctx, hours.opensAt, now);
+        await closedForOrders(ctx, hours, now);
         return;
       }
       await say(conversation.id, message.phone, "Envíame la dirección o la ubicación y te digo si llegamos y cuánto vale 🛵");
@@ -1779,7 +1781,7 @@ async function respond(ctx: Context) {
       await escalate(ctx, `Escribió después del cierre, con ${active.map((t) => t.code).join(", ")} en curso: «${text.trim().slice(0, 200)}»`);
       return;
     }
-    await closedForOrders(ctx, hours.opensAt, now);
+    await closedForOrders(ctx, hours, now);
     return;
   }
 

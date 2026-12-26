@@ -30,11 +30,16 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceSchedule; o
   const [noticing, setNoticing] = useState(false);
   const [notice, setNotice] = useState<{ date: string; result: NoticeResult } | null>(null);
 
+  /** Los días que no están en ningún horario por día: son los del horario de arriba. */
+  const coveredDays = new Set(form.byDay.flatMap((g) => g.days));
+  const generalDays = [0, 1, 2, 3, 4, 5, 6].filter((d) => !coveredDays.has(d));
+  const generalLabel = generalDays.length === 7 ? "Todos los días" : describeDays(generalDays).replace(/^./, (c) => c.toUpperCase());
+
   const dirty = JSON.stringify(form) !== JSON.stringify(hours);
   const complete =
     Boolean(form.opensAt && form.defaultDeadline) &&
     form.byDay.every((g) => g.days.length > 0 && g.opensAt && g.defaultDeadline) &&
-    form.special.every((d) => d.date && d.opensAt && d.defaultDeadline);
+    form.special.every((d) => d.date && (d.closed || (d.opensAt && d.defaultDeadline)));
 
   function change(index: number, next: Partial<DaySchedule>) {
     setForm({ ...form, byDay: form.byDay.map((g, i) => (i === index ? { ...g, ...next } : g)) });
@@ -96,19 +101,21 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceSchedule; o
         <Clock size={16} className="text-clapi" /> Horario para pedir
       </p>
 
-      <div className="flex flex-col gap-2">
-        <p className="text-xs font-medium text-ink-2">{form.byDay.length ? "Los demás días" : "Todos los días"}</p>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs text-ink-3">Inicio de Express</span>
-            <input type="time" value={form.opensAt} onChange={(e) => setForm({ ...form, opensAt: e.target.value })} className={time} />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-xs text-ink-3">Hora límite</span>
-            <input type="time" value={form.defaultDeadline} onChange={(e) => setForm({ ...form, defaultDeadline: e.target.value })} className={time} />
-          </label>
+      {generalDays.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <p className="text-xs font-medium text-ink-2">{generalLabel}</p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs text-ink-3">Inicio de Express</span>
+              <input type="time" value={form.opensAt} onChange={(e) => setForm({ ...form, opensAt: e.target.value })} className={time} />
+            </label>
+            <label className="flex flex-col gap-1.5">
+              <span className="text-xs text-ink-3">Hora límite</span>
+              <input type="time" value={form.defaultDeadline} onChange={(e) => setForm({ ...form, defaultDeadline: e.target.value })} className={time} />
+            </label>
+          </div>
         </div>
-      </div>
+      )}
 
       {form.byDay.map((group, index) => {
         const takenByOthers = new Set(form.byDay.flatMap((g, i) => (i === index ? [] : g.days)));
@@ -161,7 +168,7 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceSchedule; o
         <p className="flex items-center gap-2 text-sm font-semibold">
           <CalendarDays size={16} className="text-clapi" /> Fechas especiales
         </p>
-        <p className="text-xs text-ink-3">Un día con horario propio (1 de enero, 24 de diciembre…): ese día manda este horario, no el de la semana.</p>
+        <p className="text-xs text-ink-3">Un día con horario propio, o sin servicio (1 de enero, 24 de diciembre…): ese día manda esto, no el horario de la semana.</p>
         {form.special.map((d, index) => {
           const past = !d.yearly && d.date < today;
           const savedDate = hours.special.find((x) => x.date === d.date && !!x.yearly === !!d.yearly);
@@ -188,16 +195,22 @@ export function ServiceHoursCard({ hours, onSaved }: { hours: ServiceSchedule; o
                   <Trash2 size={16} />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs text-ink-3">Inicio</span>
-                  <input type="time" value={d.opensAt} onChange={(e) => changeSpecial(index, { opensAt: e.target.value })} className={time} />
-                </label>
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-xs text-ink-3">Hora límite</span>
-                  <input type="time" value={d.defaultDeadline} onChange={(e) => changeSpecial(index, { defaultDeadline: e.target.value })} className={time} />
-                </label>
-              </div>
+              <label className="flex items-center gap-2 text-xs text-ink-2">
+                <input type="checkbox" checked={!!d.closed} onChange={(e) => changeSpecial(index, { closed: e.target.checked })} className="h-4 w-4 accent-clapi" />
+                Sin servicio ese día
+              </label>
+              {!d.closed && (
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs text-ink-3">Inicio</span>
+                    <input type="time" value={d.opensAt} onChange={(e) => changeSpecial(index, { opensAt: e.target.value })} className={time} />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="text-xs text-ink-3">Hora límite</span>
+                    <input type="time" value={d.defaultDeadline} onChange={(e) => changeSpecial(index, { defaultDeadline: e.target.value })} className={time} />
+                  </label>
+                </div>
+              )}
               <label className="flex items-center gap-2 text-xs text-ink-2">
                 <input type="checkbox" checked={!!d.yearly} onChange={(e) => changeSpecial(index, { yearly: e.target.checked })} className="h-4 w-4 accent-clapi" />
                 Se repite cada año
