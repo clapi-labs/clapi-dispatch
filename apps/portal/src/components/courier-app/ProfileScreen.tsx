@@ -9,6 +9,7 @@ import { useNow } from "@/lib/use-now";
 import { canPromptInstall, isStandalone, onInstallChange, platform, promptInstall } from "@/lib/push";
 
 import { useCourierApp } from "./CourierProvider";
+import { PushCard } from "./PushCard";
 import { type PreferredNav, useLocalAvatar, usePreferredNav } from "./prefs";
 import { Avatar, Card, ConfirmSheet, Pill } from "./ui";
 
@@ -199,6 +200,8 @@ export function ProfileScreen() {
             </div>
           </div>
         </Card>
+
+        <PushCard />
 
         {/* Ajustes rápidos */}
         <Card className="flex flex-col gap-4">
