@@ -433,7 +433,7 @@ function DuesButton({ row, onPaid, onUndo }: { row: SettlementRow; onPaid: () =>
       <button
         type="button"
         onClick={onPaid}
-        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta el miércoles 06:00"}
+        title={overdue ? "Venció el plazo: no puede conectarse hasta que lo marques" : "Plazo hasta que termine el turno del martes"}
         className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${overdue ? "border-danger bg-danger-soft text-danger can-hover:hover:brightness-95" : "border-line bg-white text-ink-2 can-hover:hover:bg-sunken"}`}
       >
         Pagó

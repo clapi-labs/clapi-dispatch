@@ -5,6 +5,7 @@ import { Pencil, RotateCcw, Send } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { CourierAppAccess } from "@/components/CourierAppAccess";
+import { ConfirmDialog } from "@/components/Modal";
 import { PhoneInput } from "@/components/PhoneInput";
 import { useTrips } from "@/components/TripsProvider";
 import { durationLabel, elapsedLabel } from "@/lib/format";
@@ -73,6 +74,27 @@ function ContactForm({ courier, onSave, onCancel }: { courier: Courier; onSave: 
   );
 }
 
+function Switch({ on, busy, title, text, onClick }: { on: boolean; busy: boolean; title: string; text: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      disabled={busy}
+      onClick={onClick}
+      className="ease-ui flex w-full items-center justify-between gap-3 rounded-xl bg-sunken px-3 py-2 text-left disabled:opacity-60 can-hover:hover:bg-clapi-soft"
+    >
+      <span className="min-w-0">
+        <span className="block font-semibold text-ink">{title}</span>
+        <span className="block text-[11px] text-ink-3">{text}</span>
+      </span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-clapi" : "bg-ink-3/40"}`}>
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+      </span>
+    </button>
+  );
+}
+
 /**
  * Lo que se despliega con "Ver más" en la tarjeta de Flota. El viaje en curso
  * y el ritmo salen de los viajes que el portal ya tiene cargados; el GPS y la
@@ -82,10 +104,12 @@ function ContactForm({ courier, onSave, onCancel }: { courier: Courier; onSave: 
 export function CourierDetails({
   courier,
   onAdmin,
+  onPriority,
   onContact,
 }: {
   courier: Courier;
   onAdmin: (on: boolean) => Promise<void>;
+  onPriority: (on: boolean) => Promise<void>;
   /** Guarda el nombre y el número; devuelve el error que mostrar, o null si guardó. */
   onContact: (name: string, phone: string) => Promise<string | null>;
 }) {
@@ -142,15 +166,18 @@ export function CourierDetails({
     return failed;
   }
 
-  // Admin con prioridad en la asignación (#120).
-  const [savingAdmin, setSavingAdmin] = useState(false);
-  const [adminFailed, setAdminFailed] = useState(false);
-  async function toggleAdmin() {
-    setSavingAdmin(true);
-    setAdminFailed(false);
-    await onAdmin(!courier.isAdmin).catch(() => setAdminFailed(true));
-    setSavingAdmin(false);
+  // Admin (exento del cuadre y con prioridad, #120) y Prioridad (solo la prioridad). Activarlos
+  // pide confirmar, con lo que cambia cada uno; quitarlos es directo.
+  const [saving, setSaving] = useState<"admin" | "priority" | null>(null);
+  const [savingFailed, setSavingFailed] = useState(false);
+  const [confirming, setConfirming] = useState<"admin" | "priority" | null>(null);
+  async function toggle(which: "admin" | "priority", on: boolean) {
+    setSaving(which);
+    setSavingFailed(false);
+    await (which === "admin" ? onAdmin(on) : onPriority(on)).catch(() => setSavingFailed(true));
+    setSaving(null);
   }
+  const ask = (which: "admin" | "priority", on: boolean) => (on ? setConfirming(which) : toggle(which, false));
 
   const mine = trips.filter((t) => t.courierId === courier.id);
   const current = mine.find((t) => isTripOpen(t));
@@ -162,23 +189,51 @@ export function CourierDetails({
     <div className="flex flex-col gap-4 border-t border-line pt-4 text-xs">
       <section>
         <Heading>Asignación</Heading>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={!!courier.isAdmin}
-          disabled={savingAdmin}
-          onClick={toggleAdmin}
-          className="ease-ui flex w-full items-center justify-between gap-3 rounded-xl bg-sunken px-3 py-2 text-left disabled:opacity-60 can-hover:hover:bg-clapi-soft"
-        >
-          <span className="min-w-0">
-            <span className="block font-semibold text-ink">Admin (prioridad en asignación)</span>
-            <span className="block text-[11px] text-ink-3">Se le prefiere cuando está igual de cerca que otra moto. No le quita pedidos a una mucho mejor ubicada.</span>
-          </span>
-          <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${courier.isAdmin ? "bg-clapi" : "bg-ink-3/40"}`}>
-            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${courier.isAdmin ? "left-[18px]" : "left-0.5"}`} />
-          </span>
-        </button>
-        {adminFailed && <p className="mt-1.5 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[11px] font-medium text-danger">No se pudo guardar. Intenta de nuevo.</p>}
+        <div className="flex flex-col gap-1.5">
+          <Switch
+            on={!!courier.isAdmin}
+            busy={saving !== null}
+            title="Admin"
+            text="Exento del cuadre semanal y con prioridad en la asignación."
+            onClick={() => ask("admin", !courier.isAdmin)}
+          />
+          <Switch
+            on={!!courier.isPriority}
+            busy={saving !== null}
+            title="Prioridad"
+            text="Se le prefiere un poco al asignar. Sigue pagando el cuadre."
+            onClick={() => ask("priority", !courier.isPriority)}
+          />
+        </div>
+        {savingFailed && <p className="mt-1.5 rounded-lg bg-danger-soft px-2.5 py-1.5 text-[11px] font-medium text-danger">No se pudo guardar. Intenta de nuevo.</p>}
+        {confirming === "admin" && (
+          <ConfirmDialog
+            title={`¿Marcar a ${courier.name} como Admin?`}
+            points={[
+              "Queda exento del cuadre semanal: nunca se le bloquea ni se le desconecta por deber la semana.",
+              "Tiene prioridad en la asignación: se le prefiere cuando está igual de cerca que otra moto.",
+              "Es para quienes dirigen la agencia y también salen a domiciliar.",
+            ]}
+            confirmLabel="Sí, marcar Admin"
+            tone="primary"
+            onConfirm={() => toggle("admin", true)}
+            onClose={() => setConfirming(null)}
+          />
+        )}
+        {confirming === "priority" && (
+          <ConfirmDialog
+            title={`¿Darle prioridad a ${courier.name}?`}
+            points={[
+              "Se le prefiere un poco entre los domiciliarios cuando está igual de cerca que otra moto.",
+              "No le quita un pedido a una moto mucho mejor ubicada.",
+              "Sigue pagando el cuadre semanal como los demás.",
+            ]}
+            confirmLabel="Sí, dar prioridad"
+            tone="primary"
+            onConfirm={() => toggle("priority", true)}
+            onClose={() => setConfirming(null)}
+          />
+        )}
       </section>
 
       {!courier.simulated && <CourierAppAccess courierId={courier.id} />}

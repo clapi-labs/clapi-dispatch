@@ -1,7 +1,7 @@
 import { owesDues } from "@dispatch/shared/db";
 import type { CourierStatus } from "@dispatch/shared/db/schema";
 
-import { removeCourier, setCourierAdmin, setCourierEmergency, setCourierPhoto, updateCourierContact, updateCourierStatus } from "@/db/queries/couriers";
+import { removeCourier, setCourierAdmin, setCourierEmergency, setCourierPhoto, setCourierPriority, updateCourierContact, updateCourierStatus } from "@/db/queries/couriers";
 import { callBot, notifyBot } from "@/lib/bot";
 import { readJsonObject } from "@/lib/json";
 import { isValidPhoto } from "@/lib/photo";
@@ -37,7 +37,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return courier ? Response.json(courier) : Response.json({ error: "No existe" }, { status: 404 });
   }
 
-  // Admin con prioridad en la asignación (#120). Solo cambia el algoritmo, no su estado.
+  // Prioridad en la asignación sin ser administrador. Solo cambia el algoritmo, no su estado.
+  if ("isPriority" in body) {
+    if (typeof body.isPriority !== "boolean") return Response.json({ error: "isPriority tiene que ser true o false" }, { status: 400 });
+    const courier = await setCourierPriority(Number(id), body.isPriority);
+    return courier ? Response.json(courier) : Response.json({ error: "No existe" }, { status: 404 });
+  }
+
+  // Administrador (#120): exento del cuadre semanal y con prioridad en la asignación. Solo cambia eso, no su estado.
   if ("isAdmin" in body) {
     if (typeof body.isAdmin !== "boolean") return Response.json({ error: "isAdmin tiene que ser true o false" }, { status: 400 });
     const courier = await setCourierAdmin(Number(id), body.isAdmin);

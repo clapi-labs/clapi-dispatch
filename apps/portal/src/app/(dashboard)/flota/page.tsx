@@ -77,6 +77,16 @@ export default function FlotaPage() {
     setCouriers((prev) => prev.map((c) => (c.id === id ? { ...c, isAdmin } : c)));
   }
 
+  async function setPriority(id: number, isPriority: boolean) {
+    const res = await fetch(`/api/couriers/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isPriority }),
+    });
+    if (!res.ok) throw new Error("No se guardó");
+    setCouriers((prev) => prev.map((c) => (c.id === id ? { ...c, isPriority } : c)));
+  }
+
   async function setContact(id: number, name: string, phone: string): Promise<string | null> {
     const res = await fetch(`/api/couriers/${id}`, {
       method: "PATCH",
@@ -190,6 +200,7 @@ export default function FlotaPage() {
             onRemove={() => remove(courier.id)}
             onPhoto={(photo) => setPhoto(courier.id, photo)}
             onAdmin={(on) => setAdmin(courier.id, on)}
+            onPriority={(on) => setPriority(courier.id, on)}
             onContact={(name, phone) => setContact(courier.id, name, phone)}
           />
         ))}
