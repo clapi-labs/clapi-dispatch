@@ -284,7 +284,12 @@ El cálculo está en `packages/shared/src/domain/promise-report.ts` y la consult
 
 ### Administradores
 
-Issue #120. Los dueños de la agencia también salen a domiciliar y se les prefiere un poco. En Flota, «Ver más» → **Asignación** → «Admin (prioridad en asignación)» marca `couriers.is_admin`, y la tarjeta muestra la insignia **Admin**. El bot manda `admin: true` en esa moto y el engine le suma `VENTAJA_ADMIN` = **3,5 puntos** de Score (configurable en `config`).
+Issue #120. Los dueños de la agencia también salen a domiciliar y se les prefiere un poco. En Flota, «Ver más» → **Asignación** hay dos marcas, cada una con su confirmación al activarla que explica qué hace:
+
+- **Admin** (`couriers.is_admin`, insignia **Admin**): queda **exento del cuadre semanal** y tiene prioridad en la asignación.
+- **Prioridad** (`couriers.is_priority`, insignia **Prioridad**): solo la prioridad en la asignación; sigue pagando el cuadre. Es la misma ventaja que la de Admin: con las dos marcas no se suma.
+
+El bot manda `admin: true` en esa moto (si es Admin o tiene Prioridad) y el engine le suma `VENTAJA_ADMIN` = **3,5 puntos** de Score (configurable en `config`).
 
 Es sutil a propósito: desempata y los prefiere cuando están parecido, pero no le quita el pedido a una moto mucho mejor ubicada ni atrasa la comida.
 

@@ -1,0 +1,1 @@
+ALTER TABLE "couriers" ADD COLUMN "is_priority" boolean DEFAULT false NOT NULL;

@@ -251,10 +251,18 @@ export async function ensureGpsDeviceId(courierId: number): Promise<string> {
   return row?.id ?? generated;
 }
 
-/** Administrador de la agencia que también domicilia (#120): el algoritmo le da
- *  una ventaja pequeña en la asignación (`VENTAJA_ADMIN`, docs/ALGORITMO.md). */
+/** Administrador de la agencia que también domicilia (#120): queda exento del
+ *  cuadre semanal y el algoritmo le da una ventaja pequeña en la asignación
+ *  (`VENTAJA_ADMIN`, docs/ALGORITMO.md). */
 export async function setCourierAdmin(id: number, isAdmin: boolean) {
   const [courier] = await db.update(schema.couriers).set({ isAdmin }).where(and(eq(schema.couriers.id, id), eq(schema.couriers.active, true))).returning();
+  return courier ?? null;
+}
+
+/** Moto con prioridad en la asignación, sin ser administrador: la misma ventaja
+ *  pequeña, pero sigue pagando el cuadre semanal. */
+export async function setCourierPriority(id: number, isPriority: boolean) {
+  const [courier] = await db.update(schema.couriers).set({ isPriority }).where(and(eq(schema.couriers.id, id), eq(schema.couriers.active, true))).returning();
   return courier ?? null;
 }
 

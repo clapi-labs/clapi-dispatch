@@ -187,7 +187,7 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     lng: c.lng,
     locationUpdatedAt: c.locationUpdatedAt,
     locationMoving: c.locationMoving,
-    isAdmin: c.isAdmin,
+    priority: c.isAdmin || c.isPriority,
     deliveriesThisShift: tripsToday.get(c.id) ?? 0,
     // El turno empieza con la jornada: sin entregas hoy, todas esperan desde el mismo momento.
     shiftStartedAt: c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today,
