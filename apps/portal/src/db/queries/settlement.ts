@@ -1,6 +1,6 @@
 import { and, eq, gte, inArray, isNotNull, lt, type SQL } from "drizzle-orm";
 
-import { courierAdjustmentsOfWeek, db, getDuesStart, schema, weekPayments } from "@dispatch/shared/db";
+import { courierAdjustmentsOfWeek, db, getDuesStart, getServiceSchedule, schema, weekPayments } from "@dispatch/shared/db";
 import { duesStatus } from "@dispatch/shared/domain/weekly-dues";
 
 import { AGENCY_RATE, byDay, onDay, summarize, type DeliveredRow } from "@/lib/settlement-calc";
@@ -112,11 +112,11 @@ async function withDues(rows: SettlementRow[], week: string, now = new Date()): 
   if (week < (await getDuesStart(now))) return rows;
   const ids = rows.map((r) => r.courierId).filter((id) => id > 0);
   if (!ids.length) return rows;
-  const paid = await weekPayments(week, ids);
+  const [paid, schedule] = await Promise.all([weekPayments(week, ids), getServiceSchedule()]);
   return rows.map((r) => {
     if (r.courierId <= 0) return r;
     const paidAt = paid.get(r.courierId) ?? null;
-    return { ...r, dues: { status: duesStatus(week, paidAt !== null, now), paidAt: paidAt?.toISOString() ?? null } };
+    return { ...r, dues: { status: duesStatus(week, paidAt !== null, now, schedule), paidAt: paidAt?.toISOString() ?? null } };
   });
 }
 

@@ -25,6 +25,7 @@ export function CourierCard({
   onRemove,
   onPhoto,
   onAdmin,
+  onPriority,
   onContact,
 }: {
   courier: Courier;
@@ -35,8 +36,10 @@ export function CourierCard({
   onEmergency: (on: boolean) => void;
   onRemove: () => void;
   onPhoto: (photo: string | null) => Promise<void>;
-  /** Marca o desmarca al administrador con prioridad en la asignación (#120). */
+  /** Marca o desmarca al administrador: exento del cuadre semanal y con prioridad en la asignación (#120). */
   onAdmin: (on: boolean) => Promise<void>;
+  /** Marca o desmarca la prioridad en la asignación, sin ser administrador. */
+  onPriority: (on: boolean) => Promise<void>;
   /** Cambia el nombre o el número; devuelve el error que mostrar, o null si guardó. */
   onContact: (name: string, phone: string) => Promise<string | null>;
 }) {
@@ -78,10 +81,15 @@ export function CourierCard({
         <div className="min-w-0 flex-1">
           <p className="flex min-w-0 items-center gap-1.5 font-semibold">
             <span className="truncate">{courier.name}</span>
-            {/* Admin de la agencia que también domicilia: el algoritmo lo prefiere en empates (#120). */}
+            {/* Admin de la agencia que también domicilia: exento del cuadre y preferido en empates (#120). */}
             {courier.isAdmin && (
-              <span title="Admin: prioridad en la asignación" className="shrink-0 rounded-md bg-clapi-soft px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-clapi-ink">
+              <span title="Admin: exento del cuadre semanal y con prioridad en la asignación" className="shrink-0 rounded-md bg-clapi-soft px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-clapi-ink">
                 Admin
+              </span>
+            )}
+            {courier.isPriority && !courier.isAdmin && (
+              <span title="Prioridad en la asignación" className="shrink-0 rounded-md bg-clapi-soft px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-clapi-ink">
+                Prioridad
               </span>
             )}
           </p>
@@ -121,6 +129,12 @@ export function CourierCard({
             >
               Debe cuadre
             </Link>
+          )}
+          {/* Usa la app y no tiene los avisos activos: sin ellos solo se entera de un pedido con la app abierta. */}
+          {courier.noAlerts && (
+            <span title="No tiene los avisos activados en su celular: pídele que los active en la app" className="ml-1.5 mt-0.5 inline-block rounded-md bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">
+              Sin avisos
+            </span>
           )}
           {courier.simulator && (
             <span className="ml-1.5 mt-0.5 inline-block rounded-md bg-clapi-soft px-2 py-0.5 text-xs font-semibold text-clapi-ink">
@@ -391,7 +405,7 @@ export function CourierCard({
         <ChevronDown size={14} className={`ease-ui ${expanded ? "rotate-180" : ""}`} />
       </button>
 
-      {expanded && <CourierDetails courier={courier} onAdmin={onAdmin} onContact={onContact} />}
+      {expanded && <CourierDetails courier={courier} onAdmin={onAdmin} onPriority={onPriority} onContact={onContact} />}
     </article>
   );
 }

@@ -15,6 +15,7 @@ import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
 import { courierRouteEtas, routeEditState } from "./route-edit";
+import { getServiceSchedule } from "./service-hours";
 import { assignments, courierAdjustments, dispatchOffers, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
 import { openTripCondition, returnTripToDispatch } from "./trip-lifecycle";
 
@@ -658,7 +659,7 @@ export async function courierAppFinance(courierId: number, now = new Date()): Pr
   const monthFirst = `${day.slice(0, 7)}-01`;
   // Del primer día del mes o el lunes de la semana, lo que quede antes: una sola consulta para todo.
   const from = dayStart(monthFirst) < week.from ? dayStart(monthFirst) : week.from;
-  const [lines, adjustments, [paid]] = await Promise.all([
+  const [lines, adjustments, [paid], schedule] = await Promise.all([
     earnings(courierId, from, week.to),
     db
       .select({ id: courierAdjustments.id, reason: courierAdjustments.reason, amount: courierAdjustments.amount })
@@ -670,6 +671,7 @@ export async function courierAppFinance(courierId: number, now = new Date()): Pr
       .from(courierWeekPayments)
       .where(and(eq(courierWeekPayments.courierId, courierId), eq(courierWeekPayments.weekStart, week.start)))
       .limit(1),
+    getServiceSchedule(),
   ]);
 
   const byDay = (date: string) => lines.filter((l) => bogotaDate(new Date(l.at)) === date);
@@ -694,8 +696,8 @@ export async function courierAppFinance(courierId: number, now = new Date()): Pr
     agencyShare: Math.round(weekSum * AGENCY_RATE) + adjusted,
     adjustments,
     dues: {
-      status: duesStatus(week.start, Boolean(paid), now),
-      deadline: duesDeadline(week.start).toISOString(),
+      status: duesStatus(week.start, Boolean(paid), now, schedule),
+      deadline: duesDeadline(week.start, schedule).toISOString(),
       paidAt: paid?.paidAt.toISOString() ?? null,
     },
   };

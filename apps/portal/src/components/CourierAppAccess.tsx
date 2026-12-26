@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { elapsedLabel } from "@/lib/format";
 
-type Access = { enabled: boolean; replacesWhatsapp: boolean; lastLoginAt: string | null; passwordSetAt: string | null; sessions: number };
+type Access = { enabled: boolean; replacesWhatsapp: boolean; lastLoginAt: string | null; passwordSetAt: string | null; sessions: number; alerts: boolean };
 
 /**
  * «App del domiciliario» en la ficha de Flota (docs/APP-MOTORIZADOS.md): la
@@ -65,6 +65,7 @@ export function CourierAppAccess({ courierId }: { courierId: number }) {
                 <span className="font-semibold text-ok">Con acceso</span>
                 {access.lastLoginAt ? ` · entró hace ${elapsedLabel(new Date(access.lastLoginAt), new Date())}` : " · todavía no abre el enlace"}
                 {access.sessions > 0 ? ` · ${access.sessions} ${access.sessions === 1 ? "celular" : "celulares"}` : ""}
+                {access.sessions > 0 && (access.alerts ? <span className="text-ok"> · con avisos</span> : <span className="font-semibold text-warn"> · sin avisos: pídele que los active en la app</span>)}
               </>
             ) : (
               "Sin acceso: recibe todo por WhatsApp. También le llega el enlace solo cuando escribe «hola» o «app»."

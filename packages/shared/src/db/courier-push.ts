@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, sql } from "drizzle-orm";
 
 import type { PushMessage } from "../domain/alerts";
 import { db } from "./client";
@@ -86,6 +86,21 @@ export function dayReportPush(totals: { trips: number; earned: number }, at = Da
     tag: "reporte-dia",
     at,
   };
+}
+
+/** Quiénes de estos domiciliarios tienen los avisos activos en algún celular con sesión vigente. */
+export async function couriersWithPush(courierIds: number[]): Promise<Set<number>> {
+  if (!courierIds.length) return new Set();
+  const rows = await db
+    .selectDistinct({ id: courierAppSessions.courierId })
+    .from(courierPushSubscriptions)
+    .innerJoin(courierAppSessions, eq(courierAppSessions.id, courierPushSubscriptions.sessionId))
+    .where(and(inArray(courierAppSessions.courierId, courierIds), gt(courierAppSessions.expiresAt, sql`now()`)));
+  return new Set(rows.map((r) => r.id));
+}
+
+export async function courierHasPush(courierId: number): Promise<boolean> {
+  return (await couriersWithPush([courierId])).has(courierId);
 }
 
 /**

@@ -521,11 +521,17 @@ export const couriers = pgTable("couriers", {
   shiftStartedAt: timestamp("shift_started_at", { withTimezone: true }),
 
   active: boolean("active").notNull().default(true),
-  /** Administrador de la agencia que también sale a domiciliar (#120): el
-   *  algoritmo le da una ventaja pequeña (`VENTAJA_ADMIN`, docs/ALGORITMO.md)
-   *  para preferirlo en condiciones parecidas, sin quitarle el pedido a una moto
-   *  mucho mejor ubicada. Se marca en Flota. */
+  /** Administrador de la agencia que también sale a domiciliar (#120): queda
+   *  exento del cuadre semanal y el algoritmo le da una ventaja pequeña
+   *  (`VENTAJA_ADMIN`, docs/ALGORITMO.md) para preferirlo en condiciones
+   *  parecidas, sin quitarle el pedido a una moto mucho mejor ubicada. Se marca
+   *  en Flota. */
   isAdmin: boolean("is_admin").notNull().default(false),
+  /** Con prioridad en la asignación, sin ser administrador: la misma ventaja
+   *  pequeña que el administrador (`VENTAJA_ADMIN`), pero sigue pagando el
+   *  cuadre semanal como cualquier moto. Se marca en Flota. El administrador
+   *  ya la tiene, además de quedar exento del cuadre. */
+  isPriority: boolean("is_priority").notNull().default(false),
   /** Moto del simulador de staging (docs/OPERACION.md): una fila más para el
    *  algoritmo y el portal, con un número que no existe. Solo se usa con
    *  `SIMULATOR_ENABLED`. */

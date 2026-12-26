@@ -4,12 +4,13 @@ import { addDays, dayStart, JORNADA_CUTOFF_MS } from "../domain/week";
 import { duesDeadline, lastDueWeek, nextWeekStart } from "../domain/weekly-dues";
 import { db } from "./client";
 import { assignments, courierWeekPayments, couriers, settings, trips } from "./schema";
+import { getServiceSchedule } from "./service-hours";
 import { openTripCondition } from "./trip-lifecycle";
 
 /**
  * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): qué semanas
- * debe cada moto y el registro de «Pagó». Las fechas y el plazo están en
- * `domain/weekly-dues.ts`.
+ * debe cada moto y el registro de «Pagó». Las fechas y el plazo (el fin del
+ * turno del martes, según el horario de ese día) están en `domain/weekly-dues.ts`.
  *
  * Una moto debe una semana si generó algo en ella (entregados, o cancelados con
  * cobro, igual que Finanzas), ya venció el plazo y la central no marcó «Pagó».
@@ -84,14 +85,14 @@ export type OwedWeeks = Map<number, string[]>;
  * más vieja a la más nueva.
  *
  * Con `honorWaiver`, las semanas que ya estaban vencidas cuando la central la
- * conectó igual (`couriers.dues_waived_at`) no cuentan: así la desconexión de
- * las 6:00 y el algoritmo respetan esa decisión. Al escribir «hola» y en Flota
+ * conectó igual (`couriers.dues_waived_at`) no cuentan: así la desconexión al
+ * vencer el plazo y el algoritmo respetan esa decisión. Al escribir «hola» y en Flota
  * se mira todo.
  */
 export async function owedWeeks({ ids, now = new Date(), honorWaiver = false }: { ids?: number[]; now?: Date; honorWaiver?: boolean } = {}): Promise<OwedWeeks> {
   if (ids && !ids.length) return new Map();
-  const start = await getDuesStart(now);
-  const last = lastDueWeek(now);
+  const [start, schedule] = await Promise.all([getDuesStart(now), getServiceSchedule()]);
+  const last = lastDueWeek(now, schedule);
   if (last < start) return new Map();
 
   const charged = await chargedWeeks(start, addDays(last, 7), ids);
@@ -114,7 +115,7 @@ export async function owedWeeks({ ids, now = new Date(), honorWaiver = false }: 
     const waived = waivedAt.get(courierId);
     const list = [...weeks]
       .filter((w) => !paidSet.has(`${courierId}|${w}`))
-      .filter((w) => !waived || duesDeadline(w) > waived)
+      .filter((w) => !waived || duesDeadline(w, schedule) > waived)
       .sort();
     if (list.length) owed.set(courierId, list);
   }

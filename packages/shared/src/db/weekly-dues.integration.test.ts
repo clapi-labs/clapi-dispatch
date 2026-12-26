@@ -6,18 +6,20 @@ import { eq } from "drizzle-orm";
 import { closeTestDatabase, createAssignment, createCourier, createTrip, integrationSkip, resetDatabase } from "./test-db";
 import { db } from "./client";
 import { couriers, settings } from "./schema";
+import { SERVICE_HOURS_KEY } from "./service-hours";
 import { disconnectOwing, getDuesStart, owedWeeks, owesDues, setWeekPaid, WEEKLY_DUES_KEY } from "./weekly-dues";
 
 /**
  * El cuadre semanal contra Postgres (docs/FLUJO-DOMICILIARIO.md, «Cuadre
  * semanal»): qué semanas debe cada moto y quién queda desconectada al vencer.
- * La semana del 30 nov al 6 dic se cuadra hasta el miércoles 9 dic, 6:00 a. m.
+ * La semana del 30 nov al 6 dic se cuadra hasta que termina el turno del martes
+ * 8 dic: a las 11:30 p. m. con el horario por defecto.
  */
 
 const bogota = (iso: string) => new Date(`${iso}-05:00`);
 const WEEK = "2026-11-30";
-const BEFORE_DEADLINE = bogota("2026-12-09T05:59:00");
-const AFTER_DEADLINE = bogota("2026-12-09T06:00:00");
+const BEFORE_DEADLINE = bogota("2026-12-08T23:29:00");
+const AFTER_DEADLINE = bogota("2026-12-08T23:30:00");
 
 async function countFrom(desde: string) {
   await db.insert(settings).values({ key: WEEKLY_DUES_KEY, value: { desde } });
@@ -49,7 +51,7 @@ describe("cuadre semanal (Postgres)", { skip: integrationSkip }, () => {
     const sinEntregas = await createCourier();
     await delivered(moto.id, bogota("2026-12-06T23:30:00"));
 
-    assert.equal(await owesDues(moto.id, BEFORE_DEADLINE), false, "el martes en la noche todavía está en plazo");
+    assert.equal(await owesDues(moto.id, BEFORE_DEADLINE), false, "el martes, mientras dura el turno, todavía está en plazo");
     assert.deepEqual([...(await owedWeeks({ now: AFTER_DEADLINE }))], [[moto.id, [WEEK]]]);
     assert.equal(await owesDues(sinEntregas.id, AFTER_DEADLINE), false, "sin entregas no debe nada");
 
@@ -77,6 +79,19 @@ describe("cuadre semanal (Postgres)", { skip: integrationSkip }, () => {
     // Desde la 1:30 ya es la semana siguiente.
     await delivered(moto.id, bogota("2026-12-07T01:30:00"));
     assert.deepEqual((await owedWeeks({ ids: [moto.id], now: bogota("2026-12-16T06:00:00") })).get(moto.id), ["2026-12-07"]);
+  });
+
+  it("el plazo termina con la hora límite que tenga el martes en el horario, no con la de otros días", async () => {
+    await countFrom(WEEK);
+    await db.insert(settings).values({
+      key: SERVICE_HOURS_KEY,
+      value: { opensAt: "11:00", defaultDeadline: "23:30", byDay: [{ days: [1], opensAt: "11:00", defaultDeadline: "22:00" }] },
+    });
+    const moto = await createCourier();
+    await delivered(moto.id, bogota("2026-12-04T12:00:00"));
+
+    assert.equal(await owesDues(moto.id, bogota("2026-12-08T21:59:00")), false);
+    assert.equal(await owesDues(moto.id, bogota("2026-12-08T22:00:00")), true, "a las 10 p. m. del martes ya no puede conectarse");
   });
 
   it("un cancelado con cobro cuenta; uno sin cobro o un pedido abierto no", async () => {

@@ -198,12 +198,12 @@ export function FinanceScreen() {
             Semana del {shortDate(data.week.start)} al {shortDate(data.week.end)}.{" "}
             {data.dues.status === "paid"
               ? "Ya está cuadrada."
-              : `Se cuadra con la central antes del ${new Date(data.dues.deadline).toLocaleDateString("es-CO", {
+              : `Se cuadra con la central hasta el ${new Date(data.dues.deadline).toLocaleDateString("es-CO", {
                   weekday: "long",
                   day: "numeric",
                   month: "long",
                   timeZone: "America/Bogota",
-                })}.`}
+                })} a las ${new Date(data.dues.deadline).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit", timeZone: "America/Bogota" })}.`}
           </p>
           {data.adjustments.length > 0 && (
             <ul className="mt-1 flex flex-col gap-1 border-t border-line pt-2 text-xs">

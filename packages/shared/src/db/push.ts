@@ -498,8 +498,8 @@ const datafonoClosing: AlertSource<{
   // A la hora límite del restaurante todavía hay un datáfono afuera (#61).
   // La plata puede quedar para el día siguiente, sin alerta.
   current: async () => {
-    const [debts, hours, restaurants] = await Promise.all([openReturnDebts(), getServiceHours(), listRestaurants()]);
     const now = new Date();
+    const [debts, hours, restaurants] = await Promise.all([openReturnDebts(), getServiceHours(now), listRestaurants()]);
     const byId = new Map(restaurants.map((r) => [r.id, r]));
     return debts.flatMap((d) => {
       if (d.reason !== "datafono") return [];
