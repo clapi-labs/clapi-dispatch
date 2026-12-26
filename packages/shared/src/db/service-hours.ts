@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { hoursAt, normalizeSchedule, validateSchedule, type ServiceHours, type ServiceSchedule } from "../domain/service-hours";
+import { hoursAt, normalizeSchedule, validateSchedule, type ServiceHours, type ServiceHoursNow, type ServiceSchedule } from "../domain/service-hours";
 import { db } from "./client";
 import type { Restaurant } from "./restaurants";
 import { settings } from "./schema";
@@ -14,7 +14,7 @@ export async function getServiceSchedule(): Promise<ServiceSchedule> {
 }
 
 /** La hora de inicio y la hora límite por defecto que rigen en ese momento (hoy, si no se dice otro). */
-export async function getServiceHours(now = new Date()): Promise<ServiceHours> {
+export async function getServiceHours(now = new Date()): Promise<ServiceHoursNow> {
   return hoursAt(await getServiceSchedule(), now);
 }
 
@@ -30,6 +30,6 @@ export const validateServiceHours = validateSchedule;
 
 /** El horario de un restaurante: el inicio de todos y su hora límite, o la de
  *  por defecto si no tiene una propia (o no está registrado). */
-export function hoursFor(restaurant: Pick<Restaurant, "orderDeadline"> | null, hours: ServiceHours) {
-  return { opensAt: hours.opensAt, deadline: restaurant?.orderDeadline ?? hours.defaultDeadline };
+export function hoursFor(restaurant: Pick<Restaurant, "orderDeadline"> | null, hours: ServiceHoursNow) {
+  return { opensAt: hours.opensAt, deadline: restaurant?.orderDeadline ?? hours.defaultDeadline, closed: hours.closed };
 }
