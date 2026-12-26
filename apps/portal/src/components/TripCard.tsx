@@ -1,5 +1,6 @@
 "use client";
 
+import { errandElsewhere } from "@dispatch/shared/domain/errand";
 import { isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
 import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Clock, Hand, Pencil, Radar, ShoppingBag, TriangleAlert, X } from "lucide-react";
@@ -347,6 +348,7 @@ export const TripCard = memo(function TripCard({
   onAssign: (id: number, courierId: number | null) => Promise<boolean>;
 }) {
   const errand = trip.kind === "errand";
+  const elsewhere = errand && errandElsewhere(trip);
   // Si el engine lo está aguantando a propósito, cuenta desde la hora de despachar.
   // Un encargo lo asigna la central cuando lo tenga acordado: no titila.
   const urgent = useAfter(trip.status === "pending" && !errand ? Math.max(Date.parse(trip.createdAt), trip.dispatchAt ? Date.parse(trip.dispatchAt) : 0) + 120_000 : null);
@@ -399,7 +401,7 @@ export const TripCard = memo(function TripCard({
           <span className="absolute bottom-0 left-[7px] top-5 w-0.5 rounded-full bg-linear-to-b from-clapi/30 to-clapi" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">{errand ? "Compra o trae" : "Recoge"}</p>
           {errand ? (
-            <p className={`text-sm leading-snug text-ink ${open ? "" : "line-clamp-3"}`}>{trip.notes ?? "Ver el chat del restaurante"}</p>
+            <p className={`whitespace-pre-line text-sm leading-snug text-ink ${open ? "" : "line-clamp-3"}`}>{trip.notes ?? "Ver el chat del restaurante"}</p>
           ) : (
             <p className="text-sm font-semibold leading-snug">{trip.originRestaurantName}</p>
           )}
@@ -407,7 +409,7 @@ export const TripCard = memo(function TripCard({
         <div className="relative pl-7">
           <span className="absolute left-0 top-0.5 h-4 w-4 rounded-full bg-clapi" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Entrega</p>
-          {errand ? (
+          {errand && !elsewhere ? (
             <p className="text-sm leading-snug text-ink">
               <span className="font-semibold">{trip.originRestaurantName}</span>
               {trip.deliveryAddress !== trip.originRestaurantName ? ` · ${trip.deliveryAddress}` : ""}

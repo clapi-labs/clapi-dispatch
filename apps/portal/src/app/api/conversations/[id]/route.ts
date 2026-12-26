@@ -1,4 +1,5 @@
-import { createErrandTrip, createManualService, dismissErrand, restaurantOfChat } from "@dispatch/shared/db";
+import { createErrandTrip, createManualErrand, createManualService, dismissErrand, restaurantOfChat } from "@dispatch/shared/db";
+import { parseManualErrand } from "@dispatch/shared/domain/errand";
 import { parseManualService } from "@dispatch/shared/domain/manual-service";
 
 import { getThread, getThreadPage, resumeBot, takeOver, type ThreadQuery } from "@/db/queries/conversations";
@@ -49,6 +50,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
  *   en Viajes) y el bot le confirma al restaurante; con `create: false` no crea
  *   nada. En los dos casos el chat vuelve al bot. 409 si el chat ya no esperaba
  *   esa decisión.
+ * - `manual_errand`: la central creó a mano un encargo desde un chat que tiene
+ *   tomado. Crea el viaje, devuelve el chat al bot y el bot le confirma. 409 si
+ *   el chat ya no estaba tomado.
  * - `quote`: ayuda del servicio manual: ubica la dirección y dice lo que valdría
  *   el domicilio. No cambia nada.
  * - `service`: la central creó el servicio a mano porque el bot se trabó. Crea
@@ -80,6 +84,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (price === null) return Response.json({ error: "Falta el precio del encargo" }, { status: 400 });
     const result = await createErrandTrip(conversationId, price);
     if (!result.ok) return Response.json({ error: "Este chat ya no espera un encargo" }, { status: 409 });
+    // El viaje ya quedó: si el WhatsApp no sale, igual está en Viajes.
+    await callBot("/api/internal/notify", { errandCreated: [result.value.id] });
+    return Response.json({ ok: true, tripId: result.value.id, code: result.value.code });
+  }
+  if (body.action === "manual_errand") {
+    const parsed = parseManualErrand(body);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+    const result = await createManualErrand(conversationId, parsed.value);
+    if (!result.ok) return Response.json({ error: "Este chat ya no está contigo: otra persona lo devolvió al bot o ya se creó el encargo" }, { status: 409 });
     // El viaje ya quedó: si el WhatsApp no sale, igual está en Viajes.
     await callBot("/api/internal/notify", { errandCreated: [result.value.id] });
     return Response.json({ ok: true, tripId: result.value.id, code: result.value.code });
