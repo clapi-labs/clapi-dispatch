@@ -48,6 +48,23 @@ export type PushStatus =
 
 let registration: Promise<ServiceWorkerRegistration> | null = null;
 
+/** Espera una promesa, pero no para siempre: algunos navegadores del celular dejan colgado el registro o la suscripción sin responder ni fallar. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 /** Registra el service worker (una vez por carga). */
 export function registerServiceWorker(): Promise<ServiceWorkerRegistration> | null {
   if (!("serviceWorker" in navigator)) return null;
@@ -65,9 +82,14 @@ export async function getPushStatus(): Promise<PushStatus> {
   if (!supported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
   if (Notification.permission !== "granted") return "off";
-  const reg = await registerServiceWorker();
-  const sub = await reg?.pushManager.getSubscription();
-  return sub ? "on" : "off";
+  // Si el navegador no registra el service worker o no responde, no hay avisos posibles: no se queda «revisando».
+  try {
+    const reg = await withTimeout(Promise.resolve(registerServiceWorker()), 8000, "El navegador no respondió");
+    const sub = await withTimeout(Promise.resolve(reg?.pushManager.getSubscription()), 8000, "El navegador no respondió");
+    return sub ? "on" : "off";
+  } catch {
+    return "unsupported";
+  }
 }
 
 function toBase64Url(buffer: ArrayBuffer | null): string {
@@ -123,7 +145,7 @@ const OFF_KEY = "alertas-celular-apagadas";
  * navegador pide el permiso ahí mismo. Devuelve el estado en que quedó.
  */
 export async function enablePush(api = PORTAL_API): Promise<PushStatus> {
-  const [reg, key] = await Promise.all([registerServiceWorker(), loadPublicKey(api)]);
+  const [reg, key] = await withTimeout(Promise.all([registerServiceWorker(), loadPublicKey(api)]), 12000, "El navegador no respondió. Cierra la app, ábrela de nuevo o prueba desde Chrome.");
   if (!reg || !key) throw new Error("No se pudo preparar el portal para las alertas. Revisa la conexión.");
   let sub = await reg.pushManager.getSubscription();
   if (sub && toBase64Url(sub.options.applicationServerKey) !== key) {
@@ -131,7 +153,11 @@ export async function enablePush(api = PORTAL_API): Promise<PushStatus> {
     sub = null;
   }
   try {
-    sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(key) });
+    sub ??= await withTimeout(
+      reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64Url(key) }),
+      20000,
+      "El celular no respondió al activar las notificaciones. Revisa que estén permitidas en los ajustes o prueba desde Chrome.",
+    );
   } catch (error) {
     if (Notification.permission === "denied") return "denied";
     throw error;
