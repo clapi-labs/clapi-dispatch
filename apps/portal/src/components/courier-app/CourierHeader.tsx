@@ -1,6 +1,6 @@
 "use client";
 
-import { clock } from "@dispatch/shared/domain/courier-app";
+import { clock, NEEDS_PUSH_MESSAGE } from "@dispatch/shared/domain/courier-app";
 import { signalState } from "@dispatch/shared/domain/gps";
 import { MapPin, MapPinOff } from "lucide-react";
 import Link from "next/link";
@@ -10,6 +10,7 @@ import { useNow } from "@/lib/use-now";
 
 import { useCourierApp } from "./CourierProvider";
 import { useLocalAvatar } from "./prefs";
+import { PushSheet } from "./PushSheet";
 import { Avatar, ConfirmSheet } from "./ui";
 
 /**
@@ -21,6 +22,7 @@ export function CourierHeader() {
   const { home, offline, busy, run } = useCourierApp();
   const [error, setError] = useState<string | null>(null);
   const [gpsHelp, setGpsHelp] = useState(false);
+  const [pushSheet, setPushSheet] = useState(false);
   const now = useNow(5000);
   const [photo] = useLocalAvatar(home?.courier.photo ?? null);
 
@@ -49,9 +51,20 @@ export function CourierHeader() {
   );
   const online = !offline && (state === "live" || state === "still");
 
+  async function turnOn() {
+    const failure = await run({ action: "shift_on" });
+    // El servidor no ve avisos de este domiciliario: se le ofrece activarlos en vez de solo decírselo.
+    if (failure === NEEDS_PUSH_MESSAGE) setPushSheet(true);
+    else setError(failure);
+  }
+
   async function toggle() {
     setError(null);
-    setError(await run({ action: on ? "shift_off" : "shift_on" }));
+    if (on) {
+      setError(await run({ action: "shift_off" }));
+      return;
+    }
+    await turnOn();
   }
 
   const firstName = courier.name.split(" ")[0];
@@ -114,6 +127,16 @@ export function CourierHeader() {
         <p role="alert" className="mt-1.5 rounded-xl bg-danger/20 px-3 py-1.5 text-xs font-semibold text-white ring-1 ring-danger/40">
           {error}
         </p>
+      )}
+
+      {pushSheet && (
+        <PushSheet
+          onClose={() => setPushSheet(false)}
+          onEnabled={() => {
+            setPushSheet(false);
+            void turnOn();
+          }}
+        />
       )}
 
       {gpsHelp && (

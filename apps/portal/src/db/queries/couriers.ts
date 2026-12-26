@@ -5,6 +5,8 @@ import { and, desc, eq, gte, isNotNull, isNull, like, ne, or, sql } from "drizzl
 import {
   courierRoute,
   courierRoutesFor,
+  couriersUsingApp,
+  couriersWithPush,
   db,
   listControls,
   openReturnDebtCounts,
@@ -52,6 +54,8 @@ export async function listCouriers(): Promise<
     route: RouteStopView[];
     /** Debe un cuadre semanal vencido (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»). */
     owesDues: boolean;
+    /** Usa la app en vez de WhatsApp y ningún celular suyo tiene los avisos activos: no se entera de un pedido con la app cerrada. */
+    noAlerts: boolean;
   })[]
 > {
   const a = schema.assignments;
@@ -90,6 +94,8 @@ export async function listCouriers(): Promise<
   const tripsToday = new Map(today.map((r) => [r.courierId, r.trips]));
   const gps = new Set(withGps.map((r) => r.id));
   const routes = await courierRoutesFor(couriers.filter((c) => c.status !== "offline").map((c) => c.id));
+  const realIds = couriers.filter((c) => !c.simulated).map((c) => c.id);
+  const [usingApp, withPush] = await Promise.all([couriersUsingApp(realIds), couriersWithPush(realIds)]);
   const byCourier = new Map(stats.map((r) => [r.courierId, r]));
   const names = new Map(couriers.map((c) => [c.id, c.name]));
   const partnerOf = (c: CourierRow) => {
@@ -118,6 +124,7 @@ export async function listCouriers(): Promise<
       returnDebts: debts.get(c.id) ?? null,
       route: (routes.get(c.id) ?? []).map((s) => ({ kind: s.tipo, text: routeLineText(s.line) })),
       owesDues: owed.has(c.id),
+      noAlerts: usingApp.has(c.id) && !withPush.has(c.id),
     };
   });
 }

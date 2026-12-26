@@ -130,6 +130,12 @@ export function CourierCard({
               Debe cuadre
             </Link>
           )}
+          {/* Usa la app y no tiene los avisos activos: sin ellos solo se entera de un pedido con la app abierta. */}
+          {courier.noAlerts && (
+            <span title="No tiene los avisos activados en su celular: pídele que los active en la app" className="ml-1.5 mt-0.5 inline-block rounded-md bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn">
+              Sin avisos
+            </span>
+          )}
           {courier.simulator && (
             <span className="ml-1.5 mt-0.5 inline-block rounded-md bg-clapi-soft px-2 py-0.5 text-xs font-semibold text-clapi-ink">
               {courier.simulator.role === "simulated"
