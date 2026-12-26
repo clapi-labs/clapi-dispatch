@@ -158,11 +158,23 @@ const alertCourier = (courierId: number, title: string, text: string, tag: strin
 export async function courierSay(courierId: number | null | undefined, phone: string, text: string, opts?: SayOptions, inApp?: string | null): Promise<SendResult> {
   if (inApp !== undefined && courierId && (await courierUsesApp(courierId))) {
     if (inApp === null) return { ok: true, messageId: null };
+    // Con la ventana de 24 h cerrada WhatsApp no entrega la línea: solo dejaría un «no se pudo entregar» en el chat.
+    if (!(await whatsappWindowOpen(phone))) return { ok: true, messageId: null };
     const conversation = await conversationOf(phone);
     return say(conversation.id, phone, inApp, { tripId: opts?.tripId });
   }
   const conversation = await conversationOf(phone);
   return say(conversation.id, phone, text, opts);
+}
+
+/** WhatsApp solo entrega texto libre dentro de las 24 h del último mensaje de la moto (con margen, como en `broadcast.ts`). */
+const WA_OPEN_MS = (23 * 60 + 55) * 60_000;
+
+/** Si WhatsApp todavía deja escribirle texto libre a este número. */
+async function whatsappWindowOpen(phone: string): Promise<boolean> {
+  if (env.whatsappSimulated) return true;
+  const conversation = await conversationOf(phone);
+  return conversation.lastInboundAt !== null && Date.now() - conversation.lastInboundAt.getTime() < WA_OPEN_MS;
 }
 
 /** La app del domiciliario en el portal; sin el dominio, solo se le dice que la abra. */
@@ -627,6 +639,8 @@ export async function sendMissedOrderPointers(now = new Date()): Promise<number[
   const candidates: typeof rows = [];
   for (const r of rows) {
     if (!(await courierUsesApp(r.courier.id))) continue;
+    // Fuera de las 24 h la línea no llega: con avisos la app ya lo intentó, y sin ellos no hay otro canal (Flota marca «Sin avisos»).
+    if (!(await whatsappWindowOpen(r.courier.phone))) continue;
     // Si ya se le escribió por WhatsApp de este pedido, no se repite.
     const [wa] = await db
       .select({ id: schema.messages.id })

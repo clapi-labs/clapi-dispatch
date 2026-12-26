@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 
 import { COURIER_API, enablePush, getPushStatus, loadPublicKey, type PushStatus, syncPush } from "@/lib/push";
 
+import { PUSH_CHANGED_EVENT } from "./PushSheet";
+
 const TEXT: Partial<Record<PushStatus, string>> = {
   off: "Activa los avisos para que suene cuando te llegue un pedido.",
   denied: "Los avisos están bloqueados. Permite las notificaciones en los ajustes del celular.",
@@ -25,6 +27,10 @@ export function PushBanner() {
       .then(getPushStatus)
       .then(setStatus)
       .catch(() => {});
+    // Si se activaron desde la hoja de «ponerse en turno», la franja se quita sola.
+    const recheck = () => void getPushStatus().then(setStatus).catch(() => {});
+    window.addEventListener(PUSH_CHANGED_EVENT, recheck);
+    return () => window.removeEventListener(PUSH_CHANGED_EVENT, recheck);
   }, []);
 
   const text = status && TEXT[status];

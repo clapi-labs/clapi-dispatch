@@ -127,6 +127,8 @@ export type Courier = {
   returnDebts?: { datafono: number; plata: number; pedido: number } | null;
   /** Debe un cuadre semanal vencido: al conectarla desde Flota, la central lo confirma. */
   owesDues?: boolean;
+  /** Usa la app y no tiene los avisos activos en ningún celular: no se entera de un pedido con la app cerrada. */
+  noAlerts?: boolean;
   /** Su ruta en orden, con los regresos al restaurante como paradas (`B`). */
   route?: { kind: "R" | "C" | "W" | "V" | "B"; text: string }[];
 };

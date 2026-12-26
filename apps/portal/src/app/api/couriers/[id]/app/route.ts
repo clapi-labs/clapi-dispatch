@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { courierAppAccount, db, MIN_APP_PASSWORD_LENGTH, removeCourierAppAccess, schema, setCourierAppAccess } from "@dispatch/shared/db";
+import { courierAppAccount, courierHasPush, db, MIN_APP_PASSWORD_LENGTH, removeCourierAppAccess, schema, setCourierAppAccess } from "@dispatch/shared/db";
 
 import { callBot } from "@/lib/bot";
 import { closeCourierSessions, courierSessionCount } from "@/lib/courier-auth";
@@ -23,6 +23,7 @@ async function status(id: number) {
     lastLoginAt: account?.lastLoginAt?.toISOString() ?? null,
     passwordSetAt: account?.passwordSetAt.toISOString() ?? null,
     sessions: account ? await courierSessionCount(id) : 0,
+    alerts: account ? await courierHasPush(id) : false,
   };
 }
 

@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 
 import { courierAppHome, db, openReturnDebts, saveCourierRoute, schema, setCourierAppAccess, setWebPushSenderForTests } from "@dispatch/shared/db";
 import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
+import { NEEDS_PUSH_MESSAGE } from "@dispatch/shared";
 
 import { assignedTrip, engineCalls, getAssignment, getConversation, getCourier, getTrip, installMocks, liveCourier, minutesAgo, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world } from "@/test-support/bot-env";
 
@@ -35,12 +36,24 @@ beforeEach(async () => {
   resetMocks();
 });
 
+/** Le escribió al bot hace poco: la ventana de 24 h de WhatsApp está abierta. */
+async function openWindow(phone: string, at = new Date()) {
+  await db.insert(schema.conversations).values({ phone, lastInboundAt: at }).onConflictDoUpdate({ target: schema.conversations.phone, set: { lastInboundAt: at } });
+}
+
+/** El celular del domiciliario con los avisos activados. */
+async function addPush(courierId: number) {
+  const [session] = await db.select().from(schema.courierAppSessions).where(eq(schema.courierAppSessions.courierId, courierId));
+  await db.insert(schema.courierPushSubscriptions).values({ sessionId: session.id, endpoint: `https://push.test/${courierId}`, p256dh: "p", auth: "a", origin: "https://x.test" });
+}
+
 /** Un domiciliario con acceso a la app (reemplaza a WhatsApp por defecto). */
-async function appWorld(over: { replacesWhatsapp?: boolean } = {}) {
+async function appWorld(over: { replacesWhatsapp?: boolean; window?: boolean } = {}) {
   const w = await world();
   await setCourierAppAccess({ courierId: w.courier.id, password: "clave-de-prueba", replacesWhatsapp: over.replacesWhatsapp });
   // Ya abrió la app: sin sesión abierta, WhatsApp sigue como siempre.
   await db.insert(schema.courierAppSessions).values({ courierId: w.courier.id, expiresAt: new Date(Date.now() + 86_400_000) });
+  if (over.window !== false) await openWindow(w.courier.phone);
   return w;
 }
 
@@ -236,6 +249,26 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
       assert.equal((await getCourier(w.courier.id)).shiftEndingAt, null);
     });
 
+    it("quien usa la app no se pone en turno sin los avisos activados; con ellos, sí", async () => {
+      const w = await appWorld();
+      await db.update(schema.couriers).set({ status: "offline", simulated: false, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date(), locationMoving: true }).where(eq(schema.couriers.id, w.courier.id));
+      await db.insert(schema.courierProfiles).values({ courierId: w.courier.id, onboardingCompletedAt: new Date(), gpsConsentAt: new Date() });
+      const blocked = await actions.performCourierAppAction(w.courier.id, { action: "shift_on" });
+      assert.deepEqual(blocked, { ok: false, reason: "blocked", message: NEEDS_PUSH_MESSAGE });
+      assert.equal((await getCourier(w.courier.id)).status, "offline");
+
+      await addPush(w.courier.id);
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_on" }), { ok: true });
+      assert.equal((await getCourier(w.courier.id)).status, "available");
+    });
+
+    it("con la app como vista más (no reemplaza a WhatsApp), los avisos no son obligatorios", async () => {
+      const w = await appWorld({ replacesWhatsapp: false });
+      await db.update(schema.couriers).set({ status: "offline", simulated: false, lat: 3.45, lng: -76.53, locationUpdatedAt: new Date(), locationMoving: true }).where(eq(schema.couriers.id, w.courier.id));
+      await db.insert(schema.courierProfiles).values({ courierId: w.courier.id, onboardingCompletedAt: new Date(), gpsConsentAt: new Date() });
+      assert.deepEqual(await actions.performCourierAppAction(w.courier.id, { action: "shift_on" }), { ok: true });
+    });
+
     it("no se conecta sin ubicación reciente; con ella, sí", async () => {
       const w = await world({ courier: { status: "offline", simulated: false } });
       // Activación ya hecha: solo falta la señal.
@@ -326,6 +359,29 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
         assert.ok((await getAssignment(trip.id)).readAt, "y queda como visto");
         outbox.length = 0;
         assert.deepEqual(await notify.sendMissedOrderPointers(), []);
+      });
+
+      it("sin avisos y con la ventana de 24 h cerrada, la línea de WhatsApp no sale (no llegaría)", async () => {
+        const w = await appWorld({ window: false });
+        await openWindow(w.courier.phone, new Date(Date.now() - 30 * 3_600_000));
+        const { trip } = await assignedTrip(w, { code: "A-29" });
+        outbox.length = 0;
+        await notify.notifyAssigned(trip.id);
+        assert.equal(toCourier(w).length, 0, "ni un intento que Meta rechazaría");
+        await setAssignment(trip.id, { notifiedAt: new Date(Date.now() - 2 * 60_000) });
+        assert.deepEqual(await notify.sendMissedOrderPointers(), [], "tampoco el respaldo");
+      });
+
+      it("respaldo: con la ventana cerrada no se manda la línea aunque la app no abriera el pedido", async () => {
+        const w = await appWorld();
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-30" });
+        await notify.notifyAssigned(trip.id);
+        await openWindow(w.courier.phone, new Date(Date.now() - 30 * 3_600_000));
+        await setAssignment(trip.id, { notifiedAt: new Date(Date.now() - 2 * 60_000) });
+        outbox.length = 0;
+        assert.deepEqual(await notify.sendMissedOrderPointers(), []);
+        assert.equal(toCourier(w).length, 0);
       });
 
       it("respaldo: a quien ya recibió la línea por WhatsApp no se la repite", async () => {

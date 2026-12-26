@@ -13,6 +13,9 @@ export type AppActionId = "going" | "picked" | "picked_datafono" | "picked_plata
 
 export const APP_ACTION_IDS: readonly AppActionId[] = ["going", "picked", "picked_datafono", "picked_plata", "delivered", "gate", "no_answer", "returned", "decline"];
 
+/** Lo que se le dice al conectarse sin avisos en el celular; la app lo reconoce para ofrecer el botón de activarlos. */
+export const NEEDS_PUSH_MESSAGE = "Para ponerte en turno activa las alertas: así te suena cada pedido nuevo, aunque la app esté cerrada.";
+
 export function isAppActionId(value: unknown): value is AppActionId {
   return typeof value === "string" && (APP_ACTION_IDS as readonly string[]).includes(value);
 }
