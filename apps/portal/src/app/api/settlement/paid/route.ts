@@ -1,4 +1,4 @@
-import { setWeekPaid } from "@dispatch/shared/db";
+import { getServiceSchedule, setWeekPaid } from "@dispatch/shared/db";
 import { duesDeadline } from "@dispatch/shared/domain/weekly-dues";
 
 import { currentSession } from "@/lib/auth";
@@ -24,6 +24,6 @@ export async function POST(request: Request) {
 
   const session = await currentSession();
   await setWeekPaid(courierId, weekStart(body.semana), body.paid, session?.userId ?? null);
-  if (body.paid && Date.now() >= duesDeadline(body.semana).getTime()) await callBot("/api/internal/notify", { duesCleared: courierId });
+  if (body.paid && Date.now() >= duesDeadline(body.semana, await getServiceSchedule()).getTime()) await callBot("/api/internal/notify", { duesCleared: courierId });
   return Response.json({ ok: true });
 }

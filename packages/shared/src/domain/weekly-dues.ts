@@ -1,27 +1,41 @@
+import { DEFAULT_SERVICE_HOURS, hoursOnDate, parseClock, type ScheduleInput } from "./service-hours";
 import { addDays, bogotaDate, dayStart, JORNADA_CUTOFF_MS, weekStart } from "./week";
 
 /**
  * Cuadre semanal (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»): cada moto le
  * paga a la agencia su parte de lo que generó de lunes a domingo, y tiene hasta
- * el miércoles siguiente a las 06:00 (hora de Colombia) para hacerlo. Pasado
- * ese plazo sin que la central marque «Pagó», no puede conectarse. La consulta y
- * el registro están en `db/weekly-dues.ts`.
+ * que termine el turno del martes siguiente (la hora límite que tenga ese día
+ * en el horario) para hacerlo. Pasado ese plazo sin que la central marque
+ * «Pagó», no puede conectarse. La consulta y el registro están en
+ * `db/weekly-dues.ts`.
  */
 
-/** Del lunes de la semana al miércoles siguiente: 9 días. */
-const DEADLINE_DAYS_AFTER_MONDAY = 9;
-const DEADLINE_HOUR = 6;
+/** Del lunes de la semana al martes siguiente: 8 días. */
+const DEADLINE_DAYS_AFTER_MONDAY = 8;
+const DAY_MINUTES = 24 * 60;
+const MINUTE_MS = 60_000;
 
-/** Hasta cuándo hay para cuadrar la semana que contiene `ymd`: el miércoles siguiente, 06:00 de Colombia. */
-export function duesDeadline(ymd: string): Date {
-  // `dayStart` es la 1:30 a. m. (inicio de la jornada): el plazo sigue contando desde la medianoche.
-  return new Date(dayStart(addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY)).getTime() - JORNADA_CUTOFF_MS + DEADLINE_HOUR * 3600_000);
+/**
+ * Hasta cuándo hay para cuadrar la semana que contiene `ymd`: cuando termina
+ * el turno del martes siguiente, según el horario de ese día en `schedule` (su
+ * fecha especial, si la tiene; sin horario, el general por defecto). Si el
+ * turno pasa la medianoche, termina ya entrado el miércoles.
+ */
+export function duesDeadline(ymd: string, schedule: ScheduleInput = DEFAULT_SERVICE_HOURS): Date {
+  const tuesdayYmd = addDays(weekStart(ymd), DEADLINE_DAYS_AFTER_MONDAY);
+  const tuesday = hoursOnDate(schedule, tuesdayYmd);
+  const open = parseClock(tuesday.opensAt) ?? 0;
+  const close = parseClock(tuesday.defaultDeadline) ?? open;
+  const length = (close - open + DAY_MINUTES) % DAY_MINUTES || DAY_MINUTES;
+  // `dayStart` es la 1:30 a. m. (inicio de la jornada): el turno cuenta desde la medianoche.
+  const midnight = dayStart(tuesdayYmd).getTime() - JORNADA_CUTOFF_MS;
+  return new Date(midnight + (open + length) * MINUTE_MS);
 }
 
 /** El lunes de la última semana cuyo plazo ya venció en `now`. */
-export function lastDueWeek(now: Date): string {
+export function lastDueWeek(now: Date, schedule: ScheduleInput = DEFAULT_SERVICE_HOURS): string {
   const previous = addDays(weekStart(bogotaDate(now)), -7);
-  return now >= duesDeadline(previous) ? previous : addDays(previous, -7);
+  return now >= duesDeadline(previous, schedule) ? previous : addDays(previous, -7);
 }
 
 /** El lunes de la semana siguiente: desde ahí cuenta el cuadre cuando se sube por primera vez. */
@@ -36,10 +50,10 @@ export function nextWeekStart(now: Date): string {
  */
 export type DuesStatus = "open" | "pending" | "overdue" | "paid";
 
-export function duesStatus(week: string, paid: boolean, now: Date): DuesStatus {
+export function duesStatus(week: string, paid: boolean, now: Date, schedule: ScheduleInput = DEFAULT_SERVICE_HOURS): DuesStatus {
   if (paid) return "paid";
   if (now < dayStart(addDays(weekStart(week), 7))) return "open";
-  return now < duesDeadline(week) ? "pending" : "overdue";
+  return now < duesDeadline(week, schedule) ? "pending" : "overdue";
 }
 
 /** Lo que recibe la moto que debe un cuadre al escribir «hola». General a propósito: el detalle lo da la central. */
