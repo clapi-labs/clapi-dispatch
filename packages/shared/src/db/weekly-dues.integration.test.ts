@@ -59,6 +59,26 @@ describe("cuadre semanal (Postgres)", { skip: integrationSkip }, () => {
     assert.equal(await owesDues(moto.id, AFTER_DEADLINE), true, "quitar el pago la vuelve a dejar debiendo");
   });
 
+  it("lo entregado el lunes antes de la 1:30 es de la semana anterior, como en Finanzas: al marcarla queda al día", async () => {
+    await countFrom(WEEK);
+    const moto = await createCourier();
+    const cancelada = await createCourier();
+    await delivered(moto.id, bogota("2026-12-07T00:30:00"));
+    await delivered(cancelada.id, bogota("2026-12-07T01:29:00"), "cancelled", 3000);
+
+    // Ni la semana que apenas empieza ni otra: la del domingo.
+    assert.deepEqual((await owedWeeks({ ids: [moto.id], now: AFTER_DEADLINE })).get(moto.id), [WEEK]);
+    assert.deepEqual((await owedWeeks({ ids: [cancelada.id], now: AFTER_DEADLINE })).get(cancelada.id), [WEEK]);
+    await setWeekPaid(moto.id, WEEK, true);
+    await setWeekPaid(cancelada.id, WEEK, true);
+    assert.equal(await owesDues(moto.id, AFTER_DEADLINE), false);
+    assert.equal(await owesDues(cancelada.id, AFTER_DEADLINE), false);
+
+    // Desde la 1:30 ya es la semana siguiente.
+    await delivered(moto.id, bogota("2026-12-07T01:30:00"));
+    assert.deepEqual((await owedWeeks({ ids: [moto.id], now: bogota("2026-12-16T06:00:00") })).get(moto.id), ["2026-12-07"]);
+  });
+
   it("un cancelado con cobro cuenta; uno sin cobro o un pedido abierto no", async () => {
     await countFrom(WEEK);
     const conCobro = await createCourier();
