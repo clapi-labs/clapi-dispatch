@@ -583,8 +583,16 @@ export async function resolveGeocode(
       // Si el conjunto queda lejos del punto, vale el conjunto y el
       // restaurante lo confirma (❓); si coincide, se nombra el conjunto.
       if (!byName && (namesAPlace(clean) || namesALandmarkOnZeroPlate(clean))) {
-        const check = await placesStep(clean, near, places);
+        const answer = await placesAnswer(clean, near, places);
+        const check = answer?.outcome;
         if (check?.kind === "found" && haversineKm(check.location, outcome.location) * 1000 > PLACE_MISMATCH_M) {
+          // Places mismo lista, junto al punto de Geocoding, un lugar con la misma
+          // placa: el punto está bien y el conjunto que eligió Places es otro (un
+          // edificio que se llama como el barrio escrito, en vez del que está en
+          // la misma placa, 26/12).
+          if (answer && placesListsPlateAt(answer.data, clean, outcome.location)) {
+            return { outcome: { ...outcome, placeChecked: true }, attempts, via };
+          }
           console.warn(`[geocode] «${clean}»: Geocoding y Places difieren ${haversineKm(check.location, outcome.location).toFixed(1)} km; vale el conjunto`);
           return { outcome: { ...check, guessed: true }, attempts, via: clean };
         }
@@ -611,11 +619,37 @@ export async function resolveGeocode(
   return { outcome: last, attempts, via };
 }
 
-async function placesStep(address: string, near: LatLng | null, places: PlacesRequest): Promise<GeocodeOutcome | null> {
+/** Lo que respondió Places y el lugar que se eligió con eso (si hubo uno). */
+async function placesAnswer(address: string, near: LatLng | null, places: PlacesRequest): Promise<{ data: GooglePlacesResponse; outcome: GeocodeOutcome | null } | null> {
   const response = await places(address, near);
   if (response.kind !== "response") return null;
   const outcome = interpretPlaces(response.data, address, near);
-  return outcome.kind === "found" ? { ...outcome, fromPlaces: true } : null;
+  return { data: response.data, outcome: outcome.kind === "found" ? { ...outcome, fromPlaces: true } : null };
+}
+
+async function placesStep(address: string, near: LatLng | null, places: PlacesRequest): Promise<GeocodeOutcome | null> {
+  return (await placesAnswer(address, near, places))?.outcome ?? null;
+}
+
+/** La placa de una dirección sin espacios ni signos («Calle 70 # 91B2-14» y «Cl 70 #91 B2-14» → «91b214»), o null si no trae. */
+export function plateKey(address: string): string | null {
+  const m = /#\s*(\d+(?:\s*[a-z]\d?)?)\s*[-–]\s*(\d+)/iu.exec(address);
+  return m ? `${m[1]}${m[2]}`.replace(/\s+/g, "").toLowerCase() : null;
+}
+
+/**
+ * ¿Places lista, a menos de `PLACE_MISMATCH_M` del punto de Geocoding, un lugar
+ * cuya dirección tiene la misma placa que la escrita? Entonces el punto está
+ * bien. Pide las dos cosas a la vez: un lugar cualquiera cerca no confirma nada
+ * (junto a Villa Fátima hay de todo), y la misma placa lejos del punto es justo
+ * el caso en que Geocoding se equivocó (Conjunto Salamanca, 13/12).
+ */
+export function placesListsPlateAt(data: GooglePlacesResponse, address: string, point: LatLng): boolean {
+  const written = plateKey(address);
+  if (!written) return false;
+  return (data.places ?? []).some(
+    (p) => p.location && plateKey(p.formattedAddress ?? "") === written && haversineKm({ lat: p.location.latitude, lng: p.location.longitude }, point) * 1000 <= PLACE_MISMATCH_M,
+  );
 }
 
 /** Un solo intento: si Google no responde, quien llama decide (hoy: pasa el

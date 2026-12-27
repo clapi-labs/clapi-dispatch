@@ -83,6 +83,8 @@ Cali es una malla de calles y carreras: «Calle 48 # 94-80» cae cerca de otras 
 
 **Placa «-00» con nombre de lugar.** «Entrada al Batallón Pichincha, Calle 5 #83-00»: Google ubicó esa placa 3,7 km al norte (L'mangue, 18/12). Si la dirección trae esa placa y el nombre de un lugar, se contrasta con Places como con un conjunto: si difieren más de 800 m vale el lugar y el restaurante lo confirma (❓) (`namesALandmarkOnZeroPlate`).
 
+**Places no pisa un punto confirmado.** Si el conjunto que ubicó Places queda a más de 800 m del punto de Geocoding, vale el conjunto, salvo que Places mismo liste, a menos de 800 m de ese punto, un lugar con la **misma placa** («Cl 70 #91 B2-14» = «Calle 70 # 91B2-14»): entonces el punto de Geocoding está bien y se deja (`placesListsPlateAt`). Pasó el 26/12 con una dirección que nombraba un edificio en plural y un barrio con nombre de otro edificio: Places eligió ese otro edificio, 3,6 km más lejos, y el bot cotizó $12.000 en vez de $6.000. La misma placa lejos del punto sigue valiendo el lugar (Conjunto Salamanca, 13/12), y un lugar cerca con otra placa no confirma nada.
+
 ### Cómo va aprendiendo
 
 Cada entrega escrita que el bot ubica anota de dónde salió el punto (`address_lookups`, se borra a los 180 días): del directorio, de Google, de Places, o si pasó a la central o el mapa no respondió. Al final de **Direcciones**, por semana: cuántas se ubicaron, cuántas salieron del directorio (y qué porcentaje), cuántas de Google y de Places, cuántas pasaron a la central y cuántas confirmaron las entregas; arriba, cuántas direcciones tienen punto y cuántas están confirmadas. Si el directorio aprende, su porcentaje sube y el de la central baja semana a semana. Las consultas a Places no estaban en ningún conteo: ahora se ven aquí.
