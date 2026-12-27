@@ -25,10 +25,11 @@ export function PushCard() {
   useEffect(() => {
     // La llave se pide antes del toque: en iPhone no se puede esperar la red dentro de él.
     void loadPublicKey(COURIER_API);
-    syncPush(COURIER_API)
-      .then(getPushStatus)
+    // Se guardan de nuevo en el servidor, si hace falta, sin que el estado espere a eso.
+    void syncPush(COURIER_API).catch(() => {});
+    getPushStatus()
       .then(setStatus)
-      .catch(() => {});
+      .catch(() => setStatus("unsupported"));
     const recheck = () => void getPushStatus().then(setStatus).catch(() => {});
     window.addEventListener(PUSH_CHANGED_EVENT, recheck);
     return () => window.removeEventListener(PUSH_CHANGED_EVENT, recheck);

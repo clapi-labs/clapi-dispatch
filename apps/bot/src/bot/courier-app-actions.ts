@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
-import { courierHasPush, courierUsesApp, db, declareReturnDebt, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
-import { canDo, debtFree, NEEDS_PUSH_MESSAGE, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
+import { db, declareReturnDebt, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
+import { canDo, debtFree, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
 
 import { isMine, mark, markDelivered, markNoAnswer, markPicked, markReturned } from "@/bot/courier";
 import { isGpsConnectedForOnboarding, needsOnboarding } from "@/bot/courier-onboarding";
@@ -149,8 +149,6 @@ async function changeShift(courier: typeof schema.couriers.$inferSelect, on: boo
   if (courier.status !== "offline") return { ok: true };
   if (!courier.simulated && needsOnboarding(courier, await getCourierOnboardingState(courier.id))) return { ok: false, reason: "blocked", message: ONBOARDING };
   if (!courier.isAdmin && (await owesDues(courier.id))) return { ok: false, reason: "blocked", message: DUES_BLOCKED };
-  // Quien usa la app en vez de WhatsApp solo se entera de un pedido por el aviso del celular.
-  if (!courier.simulated && (await courierUsesApp(courier.id)) && !(await courierHasPush(courier.id))) return { ok: false, reason: "blocked", message: NEEDS_PUSH_MESSAGE };
   if (!courier.simulated && !isGpsConnectedForOnboarding(courier)) return { ok: false, reason: "blocked", message: NO_GPS };
   await db
     .update(schema.couriers)

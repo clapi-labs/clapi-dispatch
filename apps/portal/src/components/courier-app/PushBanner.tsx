@@ -12,6 +12,7 @@ const TEXT: Partial<Record<PushStatus, string>> = {
   denied: "Los avisos están bloqueados. Permite las notificaciones en los ajustes del celular.",
   "needs-install": "Para recibir avisos, toca Compartir → Añadir a inicio y abre la app desde ese ícono.",
   "ios-too-old": "Actualiza tu iPhone (iOS 16.4 o más) para recibir avisos de pedidos.",
+  unsupported: "Este navegador no deja activar los avisos. Abre la app desde Chrome o entra a Perfil → Notificaciones.",
 };
 
 /** Franja que se queda hasta que este celular pueda avisar de un pedido nuevo. */
@@ -23,10 +24,10 @@ export function PushBanner() {
   useEffect(() => {
     // La llave se pide antes del toque: en iPhone no se puede esperar la red dentro de él.
     void loadPublicKey(COURIER_API);
-    syncPush(COURIER_API)
-      .then(getPushStatus)
+    void syncPush(COURIER_API).catch(() => {});
+    getPushStatus()
       .then(setStatus)
-      .catch(() => {});
+      .catch(() => setStatus("unsupported"));
     // Si se activaron desde la hoja de «ponerse en turno», la franja se quita sola.
     const recheck = () => void getPushStatus().then(setStatus).catch(() => {});
     window.addEventListener(PUSH_CHANGED_EVENT, recheck);
