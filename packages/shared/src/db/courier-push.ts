@@ -1,9 +1,9 @@
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
 
 import type { PushMessage } from "../domain/alerts";
 import { db } from "./client";
 import { sendOne, type SendResult } from "./push";
-import { courierAppSessions, courierPushSubscriptions, couriers } from "./schema";
+import { courierAppSessions, courierNotices, courierPushSubscriptions, couriers } from "./schema";
 
 /**
  * Los avisos al celular del domiciliario (docs/APP-MOTORIZADOS.md,
@@ -129,6 +129,44 @@ export async function pushCourier(courierId: number, message: PushMessage): Prom
   }
 }
 
+/** Cuánto se guardan los avisos: la app muestra el último día; lo demás se limpia solo. */
+const NOTICE_KEEP_DAYS = 3;
+/** Cuántos avisos trae la app. */
+const NOTICES_SHOWN = 30;
+
+/** El aviso tal como se lee en la app: el texto de WhatsApp sin sus marcas de formato. */
+export function noticeBody(text: string): string {
+  return text.replace(/[*_]/g, "").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1000);
+}
+
+/**
+ * Un aviso al domiciliario: queda guardado para la pestaña «Avisos» de la app (con el texto completo, aunque
+ * la notificación lo recorte o no llegue) y suena en sus celulares. Primero se guarda: que el aviso al celular
+ * falle no lo borra de la app. Nunca lanza.
+ */
+export async function noticeCourier(courierId: number, title: string, text: string, tag: string): Promise<SendResult[]> {
+  try {
+    await db.insert(courierNotices).values({ courierId, title, body: noticeBody(text), tag });
+    await db.delete(courierNotices).where(and(eq(courierNotices.courierId, courierId), lt(courierNotices.createdAt, sql`now() - make_interval(days => ${NOTICE_KEEP_DAYS})`)));
+  } catch (error) {
+    console.error(`[avisos] no se pudo guardar el aviso de la moto ${courierId}: ${error}`);
+  }
+  return pushCourier(courierId, courierNoticePush(title, text, tag));
+}
+
+export type CourierNotice = { id: number; title: string; body: string; tag: string; at: string };
+
+/** Los avisos del último día, el más nuevo primero. */
+export async function recentCourierNotices(courierId: number): Promise<CourierNotice[]> {
+  const rows = await db
+    .select()
+    .from(courierNotices)
+    .where(and(eq(courierNotices.courierId, courierId), gt(courierNotices.createdAt, sql`now() - interval '24 hours'`)))
+    .orderBy(desc(courierNotices.id))
+    .limit(NOTICES_SHOWN);
+  return rows.map((r) => ({ id: r.id, title: r.title, body: r.body, tag: r.tag, at: r.createdAt.toISOString() }));
+}
+
 export function pushNewOrder(courierId: number, trip: NewOrder): Promise<SendResult[]> {
   return pushCourier(courierId, newOrderPush(trip));
 }
@@ -142,7 +180,7 @@ export async function pushCentralMessage(phone: string, text: string): Promise<v
       .from(couriers)
       .where(and(eq(couriers.active, true), sql`right(regexp_replace(${couriers.phone}, '\\D', '', 'g'), 10) = ${last10}`))
       .limit(1);
-    if (courier) await pushCourier(courier.id, courierNoticePush("Central", text, "central"));
+    if (courier) await noticeCourier(courier.id, "Central", text, "central");
   } catch (error) {
     console.error(`[avisos] no se pudo avisar el mensaje de la central: ${error}`);
   }

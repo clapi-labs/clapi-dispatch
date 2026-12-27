@@ -10,6 +10,7 @@ import { useNow } from "@/lib/use-now";
 
 import { useCourierApp } from "./CourierProvider";
 import { useLocalAvatar } from "./prefs";
+import { NoticesButton } from "./NoticesSheet";
 import { PushSheet } from "./PushSheet";
 import { Avatar, ConfirmSheet } from "./ui";
 
@@ -103,6 +104,8 @@ export function CourierHeader() {
             </span>
           </button>
         </div>
+
+        <NoticesButton />
 
         {/* Pill de estado GPS de tamaño fijo (108×32) para que el header nunca salte */}
         {online ? (
