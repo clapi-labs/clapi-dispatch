@@ -1,7 +1,9 @@
 import { redirect } from "next/navigation";
 
 import { CourierProvider } from "@/components/courier-app/CourierProvider";
+import { IncomingNotice } from "@/components/courier-app/IncomingNotice";
 import { IncomingOrder } from "@/components/courier-app/IncomingOrder";
+import { NoticesSheet } from "@/components/courier-app/NoticesSheet";
 import { PushBanner } from "@/components/courier-app/PushBanner";
 import { TabBar } from "@/components/courier-app/TabBar";
 import { currentCourier } from "@/lib/courier-auth";
@@ -17,6 +19,8 @@ export default async function CourierTabsLayout({ children }: { children: React.
     <CourierProvider>
       <div className="mx-auto flex h-full max-w-md flex-col">
         <IncomingOrder />
+        <IncomingNotice />
+        <NoticesSheet />
         <PushBanner />
         <main className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">{children}</main>
         <TabBar />

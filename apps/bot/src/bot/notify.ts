@@ -21,8 +21,7 @@ import {
   newlyIn,
   noteTrips,
   pushNewOrder,
-  pushCourier,
-  courierNoticePush,
+  noticeCourier,
   openGroupOf,
   openReturnDebts,
   openReturnDebtsOfTrip,
@@ -145,7 +144,7 @@ const conversationOf = conversationForOutbound;
 type SayOptions = Parameters<typeof say>[3];
 
 /** El aviso en la app, además del WhatsApp: llega aunque su ventana de 24 h esté cerrada. */
-const alertCourier = (courierId: number, title: string, text: string, tag: string) => pushCourier(courierId, courierNoticePush(title, text, tag));
+const alertCourier = (courierId: number, title: string, text: string, tag: string) => noticeCourier(courierId, title, text, tag);
 
 /**
  * Un mensaje al domiciliario. La ruta va en un mensaje aparte (`sendCourierRoute`).

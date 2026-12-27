@@ -14,6 +14,7 @@ import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
+import { recentCourierNotices, type CourierNotice } from "./courier-push";
 import { courierRouteEtas, routeEditState } from "./route-edit";
 import { getServiceSchedule } from "./service-hours";
 import { assignments, courierAdjustments, dispatchOffers, courierAppAccounts, courierAppLinks, courierAppSessions, courierWeekPayments, couriers, restaurants, trips } from "./schema";
@@ -342,6 +343,8 @@ export type AppHome = {
   steps: AppStep[];
   route: AppRouteInfo;
   debts: AppDebt[];
+  /** Lo que se le avisó en el último día (cancelaciones, cambios, «comida lista», la central…), el más nuevo primero. */
+  notices: CourierNotice[];
   now: string;
 };
 
@@ -499,11 +502,12 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   const route = await knownCourierRoute(courierId);
   // La ruta y la posición se cargan una vez y sirven para todo: la app pregunta cada 4 s.
   const here = courier.lat !== null && courier.lng !== null ? { lat: courier.lat, lng: courier.lng } : null;
-  const [tripList, debts, timed, editState] = await Promise.all([
+  const [tripList, debts, timed, editState, notices] = await Promise.all([
     courierAppTrips(courierId, route, here),
     courierAppDebts(courierId, route),
     courierRouteEtas(courierId, undefined, new Date(), { known: route, start: here }),
     routeEditState(courierId, route),
+    recentCourierNotices(courierId),
   ]);
   // Que la app le traiga el pedido es que lo vio: el aviso por WhatsApp de respaldo (`sendMissedOrderPointers`) ya no
   // hace falta, y el recordatorio de «no ha leído el pedido» tampoco.
@@ -520,6 +524,7 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
     steps: courierAppSteps(route, timed.etas, timed.promised),
     route: { edited: editState.edited, suggested: editState.suggested, endsAt: timed.endsAt?.toISOString() ?? null, source: timed.source },
     debts,
+    notices,
     now: new Date().toISOString(),
   };
 }

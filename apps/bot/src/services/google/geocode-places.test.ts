@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { addressForMap, buildGeocodeQuery, placeNameVariants, resolveGeocode, type GoogleGeocodeResponse } from "./geocode";
+import { addressForMap, buildGeocodeQuery, placeNameVariants, placesListsPlateAt, plateKey, resolveGeocode, type GoogleGeocodeResponse } from "./geocode";
 
 /**
  * Conjuntos y lugares con nombre (#86). Las respuestas de Google de abajo
@@ -374,3 +374,93 @@ describe("resolveGeocode: placa «-00» con el nombre de un lugar (L'mangue, 18/
   });
 });
 
+
+describe("resolveGeocode: Places lista la misma placa junto al punto (26/12)", () => {
+  // Datos inventados. Geocoding ubica bien la Calle 70 # 91B2-14; la dirección nombra un
+  // edificio («Los Cedros») y un barrio («Prado») que también son nombres de otros lugares.
+  const POINT = { lat: 3.4, lng: -76.5 };
+  const RESTAURANT = { lat: 3.41, lng: -76.51 };
+  const street: GoogleGeocodeResponse = {
+    status: "OK",
+    results: [
+      {
+        types: ["street_address"],
+        formatted_address: "Cl. 70 #91-14, Cali, Valle del Cauca, Colombia",
+        geometry: { location: POINT, location_type: "RANGE_INTERPOLATED" },
+        address_components: [
+          { long_name: "91-14", types: ["street_number"] },
+          { long_name: "Calle 70", types: ["route"] },
+          { long_name: "Cali", types: ["locality"] },
+        ],
+      },
+    ],
+  };
+  const written = "Calle 70 # 91B2-14, Prado, Edificio Los Cedros";
+  type PlacesFn = NonNullable<Parameters<typeof resolveGeocode>[2]>["places"];
+  const at = (dLat: number, dLng = 0) => ({ latitude: POINT.lat + dLat, longitude: POINT.lng + dLng });
+  const withPlaces = (places: { name: string; address: string; location: { latitude: number; longitude: number } }[]): PlacesFn => async () => ({
+    kind: "response",
+    data: { places: places.map((p) => ({ displayName: { text: p.name }, formattedAddress: p.address, location: p.location })) },
+  });
+  // Los nombres que Places confunde con el escrito, lejos del punto.
+  const lookAlikes = [
+    { name: "Edificio Prado Alto", address: "Cra. 5 #10-20, Prado, Cali", location: at(-0.02, -0.03) },
+    { name: "Conjunto Los Cedros", address: "Cl. 20 #3-15, Cali", location: at(0.08, 0.02) },
+  ];
+
+  it("la misma placa a unos 300 m del punto: vale el punto de Geocoding, sin cambiarlo por otro lugar", async () => {
+    const google = fakeGoogle(() => street);
+    const places = withPlaces([...lookAlikes, { name: "Unidad El Cedro", address: "Cl 70 #91 B2-14, Cali, Valle del Cauca", location: at(0.0027) }]);
+    const { outcome } = await resolveGeocode(written, google.request, { near: RESTAURANT, places });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.deepEqual(outcome.location, POINT);
+    assert.equal(outcome.guessed, undefined);
+    assert.equal(outcome.placeChecked, true);
+  });
+
+  it("sin ese lugar, el edificio de otro sitio sigue valiendo y se confirma (❓)", async () => {
+    const google = fakeGoogle(() => street);
+    const { outcome } = await resolveGeocode(written, google.request, { near: RESTAURANT, places: withPlaces(lookAlikes) });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.notDeepEqual(outcome.location, POINT);
+    assert.equal(outcome.guessed, true);
+  });
+
+  it("un lugar cerca del punto con otra placa no confirma nada", async () => {
+    const google = fakeGoogle(() => street);
+    const places = withPlaces([...lookAlikes, { name: "Unidad El Cedro", address: "Cl 70 #91 B2-40, Cali, Valle del Cauca", location: at(0.0027) }]);
+    const { outcome } = await resolveGeocode(written, google.request, { near: RESTAURANT, places });
+    assert.equal(outcome.kind === "found" && outcome.guessed, true);
+  });
+
+  it("la misma placa pero lejos del punto (más de 800 m) es el caso del Conjunto Salamanca: vale el lugar", async () => {
+    const google = fakeGoogle(() => street);
+    const far = at(0.02);
+    const places = withPlaces([{ name: "Edificio Los Cedros", address: "Cl 70 #91 B2-14, Cali", location: far }]);
+    const { outcome } = await resolveGeocode(written, google.request, { near: RESTAURANT, places });
+    assert.equal(outcome.kind, "found");
+    if (outcome.kind !== "found") return;
+    assert.deepEqual(outcome.location, { lat: far.latitude, lng: far.longitude });
+    assert.equal(outcome.guessed, true);
+  });
+
+  it("plateKey: la placa sin espacios ni signos, igual escrita por el restaurante o por Google", () => {
+    assert.equal(plateKey("Calle 70 # 91B2-14, Prado"), "91b214");
+    assert.equal(plateKey("Cl 70 #91 B2-14, Cali, Valle del Cauca"), "91b214");
+    assert.equal(plateKey("Cra 85D # 54-60"), "5460");
+    assert.equal(plateKey("Cra 85D # 54 – 60, Cali"), "5460");
+    assert.equal(plateKey("Unidad Los Cedros"), null);
+    assert.equal(plateKey("Calle 70 con carrera 91"), null);
+  });
+
+  it("placesListsPlateAt: pide la placa y la cercanía a la vez", () => {
+    const data = { places: [{ displayName: { text: "Unidad El Cedro" }, formattedAddress: "Cl 70 #91 B2-14, Cali", location: at(0.002) }] };
+    assert.equal(placesListsPlateAt(data, written, POINT), true);
+    assert.equal(placesListsPlateAt(data, "Calle 70 # 91B2-16", POINT), false);
+    assert.equal(placesListsPlateAt(data, written, { lat: POINT.lat + 0.05, lng: POINT.lng }), false);
+    assert.equal(placesListsPlateAt({ places: [] }, written, POINT), false);
+    assert.equal(placesListsPlateAt(data, "Unidad Los Cedros", POINT), false);
+  });
+});
