@@ -482,7 +482,9 @@ export async function sendCourierTicket(
   const courierId = assignment.courierId ?? null;
   // A quien usa la app, el aviso ya le llegó al celular (`pushed`): no se gasta el WhatsApp, solo queda anotado
   // en el chat. Si el aviso no sale o no abre el pedido en un rato, lo manda `sendMissedOrderPointers`.
-  const ping = (phase: TripPhase) => (opts.pushed ? null : appPingText(trip, phase, appUrl()));
+  // El 26/12 se pidió que, además del aviso del celular, les llegue la línea por WhatsApp a quienes tienen la ventana de 24 h
+  // abierta (`courierSay` no la manda si está cerrada).
+  const ping = (phase: TripPhase) => (opts.pushed && !alsoByWhatsapp() ? null : appPingText(trip, phase, appUrl()));
   const pointer = async (inApp: string | null | undefined) => {
     if (inApp === null && opts.pushed && courierId && (await courierUsesApp(courierId))) await noteAppPing(phone, trip);
     return inApp;
@@ -492,6 +494,21 @@ export async function sendCourierTicket(
   if (phase === "undelivered") return courierSay(courierId, phone, undeliveredText(trip), { tripId: trip.id, buttons: [returnedButton(trip.id)] }, await pointer(ping(phase)));
   // Un solo mensaje en cualquier fase: ya no hay «Recogí» ni segundo mensaje.
   return courierSay(courierId, phone, singleTicket(trip, courierName), { tripId: trip.id, buttons: deliveryButtons(trip, { waiting: phase === "waiting_customer" }) }, await pointer(ping(phase)));
+}
+
+/** Hasta cuándo (02:00 del 27/12, hora de Cali) la línea «Pedido nuevo… ábrelo en la app» sale por WhatsApp aunque el aviso del celular haya salido. Pasada esta hora vuelve a ser solo la app. */
+const ALSO_BY_WHATSAPP_UNTIL = Date.UTC(2026, 11, 27, 7, 0);
+
+/** Si todavía vale mandar también por WhatsApp lo que ya avisó la app (solo por hoy, 26/12/2026). */
+export function alsoByWhatsapp(now = Date.now()): boolean {
+  return alsoOverride ?? now < ALSO_BY_WHATSAPP_UNTIL;
+}
+
+let alsoOverride: boolean | null = null;
+
+/** Solo para pruebas: fija si hoy se manda también por WhatsApp (`null`, vuelve a depender de la fecha). */
+export function setAlsoByWhatsappForTests(value: boolean | null) {
+  alsoOverride = value;
 }
 
 /** Con qué empieza lo que queda anotado en el chat cuando el aviso fue solo por la app. */

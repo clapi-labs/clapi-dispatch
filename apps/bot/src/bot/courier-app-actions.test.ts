@@ -296,7 +296,43 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
           return {};
         }) as never);
       }
-      afterEach(() => setWebPushSenderForTests());
+      // Lo normal: el aviso del celular reemplaza la línea de WhatsApp (el 26/12 se manda también: ver la prueba de abajo).
+      beforeEach(() => notify.setAlsoByWhatsappForTests(false));
+      afterEach(() => {
+        setWebPushSenderForTests();
+        notify.setAlsoByWhatsappForTests(null);
+      });
+
+      it("por hoy, con la ventana de 24 h abierta, además del aviso del celular le llega la línea por WhatsApp", async () => {
+        notify.setAlsoByWhatsappForTests(true);
+        const w = await appWorld();
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-23" });
+        outbox.length = 0;
+        await notify.notifyAssigned(trip.id);
+        assert.equal(pushes.length, 1, "suena en el celular");
+        assert.match(plain(toCourier(w)[0].text), /Pedido nuevo A-23\. Ábrelo en la app/);
+        assert.equal(toCourier(w).length, 1);
+      });
+
+      it("por hoy, con la ventana cerrada no se intenta la línea (Meta la rechazaría)", async () => {
+        notify.setAlsoByWhatsappForTests(true);
+        const w = await appWorld({ window: false });
+        await openWindow(w.courier.phone, new Date(Date.now() - 30 * 3_600_000));
+        await withPush(w);
+        const { trip } = await assignedTrip(w, { code: "A-22" });
+        outbox.length = 0;
+        await notify.notifyAssigned(trip.id);
+        assert.equal(pushes.length, 1);
+        assert.equal(toCourier(w).length, 0);
+      });
+
+      it("pasado el día de hoy, solo la app: la fecha límite está en `alsoByWhatsapp`", () => {
+        notify.setAlsoByWhatsappForTests(null);
+        assert.equal(notify.alsoByWhatsapp(Date.UTC(2026, 11, 26, 23, 0)), true);
+        assert.equal(notify.alsoByWhatsapp(Date.UTC(2026, 11, 27, 7, 0)), false);
+        assert.equal(notify.alsoByWhatsapp(Date.UTC(2026, 11, 28, 17, 0)), false);
+      });
 
       it("si el aviso salió, al asignar no se le escribe por WhatsApp y queda anotado en el chat", async () => {
         const w = await appWorld();
