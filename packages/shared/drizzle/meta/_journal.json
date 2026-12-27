@@ -393,6 +393,13 @@
       "when": 1798305026541,
       "tag": "0055_prioridad_de_la_moto",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798387178860,
+      "tag": "0056_avisos_del_domiciliario",
+      "breakpoints": true
     }
   ]
 }

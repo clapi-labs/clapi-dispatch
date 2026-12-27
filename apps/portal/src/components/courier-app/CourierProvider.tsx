@@ -4,6 +4,7 @@ import type { AppHome } from "@dispatch/shared/db";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { newTripIds } from "@/lib/new-orders";
+import { freshNotices, maxNoticeId, unreadCount } from "@/lib/notices";
 import { playNewOrder, unlockAudio } from "@/lib/sound";
 
 /**
@@ -23,6 +24,12 @@ export type CourierStep = { action: string; tripId?: number; debtId?: number };
 /** El pedido que acaba de llegar y está sonando. */
 export type Incoming = { id: number; code: string; restaurant: string; errand: boolean; count: number };
 
+/** El aviso que acaba de llegar (cancelación, cambio, «comida lista»…) y está sonando. */
+export type IncomingNotice = { id: number; title: string; body: string; count: number };
+
+/** El último aviso que abrió en este celular: lo de antes ya no cuenta como sin leer. */
+const SEEN_KEY = "courier-notices-seen";
+
 type Context = {
   home: AppHome | null;
   /** «Sin conexión»: lo último que se pudo cargar sigue en pantalla. */
@@ -35,6 +42,16 @@ type Context = {
   /** El pedido nuevo que está sonando, hasta que lo toque. */
   incoming: Incoming | null;
   dismissIncoming: () => void;
+  /** Cuántos avisos no ha abierto. */
+  unreadNotices: number;
+  /** Lo anota como visto (al abrir la lista de avisos). */
+  markNoticesSeen: () => void;
+  /** El aviso nuevo que está sonando, hasta que lo toque. */
+  incomingNotice: IncomingNotice | null;
+  dismissIncomingNotice: () => void;
+  /** La lista de avisos abierta. */
+  noticesOpen: boolean;
+  setNoticesOpen: (open: boolean) => void;
 };
 
 const CourierContext = createContext<Context | null>(null);
@@ -51,8 +68,22 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
   const known = useRef<Set<number> | null>(null);
   const [incoming, setIncoming] = useState<Incoming | null>(null);
+  const knownNotice = useRef<number | null>(null);
+  const [incomingNotice, setIncomingNotice] = useState<IncomingNotice | null>(null);
+  const [seenNotice, setSeenNotice] = useState(0);
+  const [noticesOpen, setNoticesOpen] = useState(false);
 
   const dismissIncoming = useCallback(() => setIncoming(null), []);
+  const dismissIncomingNotice = useCallback(() => setIncomingNotice(null), []);
+
+  // Lo último que abrió, guardado en este celular (sin él, todo cuenta como sin leer).
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem(SEEN_KEY));
+      // En un temporizador: fijar estado no va directo mientras monta.
+      if (saved > 0) setTimeout(() => setSeenNotice(saved), 0);
+    } catch {}
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -74,6 +105,14 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
         playNewOrder();
       }
       known.current = ids;
+      // Un aviso que no estaba: suena y sale la franja. La primera carga solo aprende lo que ya hay.
+      const notices = data.notices ?? [];
+      const news = freshNotices(knownNotice.current, notices);
+      if (news.length) {
+        setIncomingNotice({ id: news[0].id, title: news[0].title, body: news[0].body, count: news.length });
+        playNewOrder();
+      }
+      knownNotice.current = maxNoticeId(notices);
     } catch {
       setOffline(true);
     }
@@ -166,6 +205,19 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
-  const value = useMemo(() => ({ home, offline, busy, refresh, run, incoming, dismissIncoming }), [home, offline, busy, refresh, run, incoming, dismissIncoming]);
+  const unreadNotices = home ? unreadCount(home.notices ?? [], seenNotice) : 0;
+  const markNoticesSeen = useCallback(() => {
+    const top = maxNoticeId(home?.notices ?? []);
+    if (top <= seenNotice) return;
+    setSeenNotice(top);
+    try {
+      localStorage.setItem(SEEN_KEY, String(top));
+    } catch {}
+  }, [home, seenNotice]);
+
+  const value = useMemo(
+    () => ({ home, offline, busy, refresh, run, incoming, dismissIncoming, unreadNotices, markNoticesSeen, incomingNotice, dismissIncomingNotice, noticesOpen, setNoticesOpen }),
+    [home, offline, busy, refresh, run, incoming, dismissIncoming, unreadNotices, markNoticesSeen, incomingNotice, dismissIncomingNotice, noticesOpen],
+  );
   return <CourierContext.Provider value={value}>{children}</CourierContext.Provider>;
 }

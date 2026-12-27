@@ -734,6 +734,24 @@ export const courierPushSubscriptions = pgTable(
   (t) => [index("courier_push_subscriptions_session_idx").on(t.sessionId)],
 );
 
+/** Lo que se le avisó al domiciliario (cancelaciones, cambios, «comida lista», la central…): la app lo
+ *  muestra en «Avisos», para que no se pierda con la notificación del celular. Solo el último día importa. */
+export const courierNotices = pgTable(
+  "courier_notices",
+  {
+    id: serial("id").primaryKey(),
+    courierId: integer("courier_id")
+      .notNull()
+      .references(() => couriers.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    /** El mismo `tag` de la notificación: `pedido-12`, `central`, `gps`… */
+    tag: text("tag").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("courier_notices_courier_idx").on(t.courierId, t.createdAt)],
+);
+
 /** El orden en que la moto hace sus paradas: el `plan` del engine en su última
  *  asignación. Solo el orden: qué le falta sale de la fase de cada viaje
  *  (`domain/phase`), y así lo ya hecho no hay que borrarlo de aquí. */
