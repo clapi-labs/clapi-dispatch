@@ -44,7 +44,8 @@ Cada dirección que se ubica queda en la tabla `addresses`, una fila por direcci
 - **El pin del restaurante** se guarda al confirmar el pedido, solo si la dirección escrita tiene vía y placa: un pin con un nombre suelto puede ser de cualquier parte del lugar.
 - **No se guarda** un lugar adivinado entre varios con el mismo nombre (el ❓ que confirma el restaurante), ni nada con la ubicación simulada.
 - **Cada viaje** queda enlazado a su fila (`trips.address_id`), también cuando la central dio solo el precio.
-- **Una dirección que la central marcó no válida** no se busca en Google: el bot le responde al restaurante «La central no encontró…» y le pide corregirla o mandar la ubicación, sin volver a preguntarle a la central.
+- **Una dirección que la central marcó no válida** no se busca en Google: la central lo marca solo cuando está segura de que no existe o de que no hay servicio hasta allá, y el bot le responde al restaurante «Qué pena, pero hasta «…» no manejamos domicilio» y la deja fuera del pedido. Si la central no está segura, no la marca: le pone el punto o la deja en revisión.
+- **Una calle con placa y sin barrio que el mapa no ubica** no pasa de una a la central: el bot le pregunta primero el barrio al restaurante («¿De qué barrio es?», una sola vez por dirección). Si la deja igual, ahí sí va a la central.
 
 ### Las entregas confirman el punto
 

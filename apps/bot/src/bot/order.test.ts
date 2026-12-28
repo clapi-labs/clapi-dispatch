@@ -1758,25 +1758,63 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
     });
 
+    it("una calle sin barrio que el mapa no ubica: primero se le pide el barrio al restaurante, no a la central", async () => {
+      await registered();
+      geocodes.set("Calle 70 # 12C-34", { kind: "not_found" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Calle 70 # 12C-34" })]));
+      assert.match(c.reply, /No encuentro «Calle 70 # 12C-34» en el mapa.*¿De qué barrio es\?/);
+      await assertNotEscalated(c);
+      assert.equal((await db.select().from(schema.addresses)).length, 0, "todavía no queda en «Direcciones»");
+      // Si la deja igual, ahí sí se le pregunta a la central, una sola vez.
+      await c.say("igual", understood([complete({ direccionEntrega: "Calle 70 # 12C-34" })]));
+      await assertEscalated(c, /Calle 70 # 12C-34/, "kept");
+    });
+
+    it("con el barrio que le da el restaurante se busca otra vez", async () => {
+      await registered();
+      geocodes.set("Calle 70 # 12C-34", { kind: "not_found" });
+      const c = chat();
+      await c.say("pedido", understood([complete({ direccionEntrega: "Calle 70 # 12C-34" })]));
+      await c.say("barrio", understood([complete({ direccionEntrega: "Calle 70 # 12C-34, Los Pinos", barrio: "Los Pinos" })]));
+      assert.deepEqual(geocodeCalls, ["Calle 70 # 12C-34", "Calle 70 # 12C-34, Los Pinos"]);
+      assert.match(c.reply, /Serían/);
+    });
+
     it("lo que no se ubica pasa a la central y queda en «Direcciones» para que le ponga el punto", async () => {
       await registered();
       geocodes.set("Carrera 83B # 14A-121", { kind: "not_found" });
       const c = chat();
-      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121" })]));
+      await c.say("pedido", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121", barrio: "El Ingenio" })]));
       await assertEscalated(c, /Carrera 83B # 14A-121/, "kept");
       const [row] = await db.select().from(schema.addresses);
       assert.equal(row.review, "not_found");
       assert.equal(row.key, "KR 83B # 14A-121");
     });
 
-    it("una dirección que la central marcó no válida no se busca en el mapa: se le pide corregirla al restaurante", async () => {
+    it("una dirección que la central marcó no válida no se busca en el mapa: no hay cobertura hasta allá", async () => {
       await registered();
       await db.insert(schema.addresses).values({ municipality: "cali", key: "KR 83B # 14A-121", kind: "street", text: "Carrera 83B # 14A-121", invalidAt: new Date() });
       const c = chat();
       await c.say("pedido", understood([complete({ direccionEntrega: "cra 83b # 14a-121" })]));
       assert.deepEqual(geocodeCalls, []);
-      assert.match(c.reply, /La central no encontró «cra 83b # 14a-121/);
+      assert.match(c.reply, /^Qué pena, pero hasta «cra 83b # 14a-121» no manejamos domicilio/);
+      assert.doesNotMatch(c.reply, /La central no encontró/);
       await assertNotEscalated(c);
+      const [conversation] = await db.select().from(schema.conversations);
+      assert.equal(conversation.draft, null, "sin cobertura no queda pedido armado");
+    });
+
+    it("con otra entrega buena, la no válida se deja fuera y el pedido sigue", async () => {
+      await registered();
+      await db.insert(schema.addresses).values({ municipality: "cali", key: "KR 83B # 14A-121", kind: "street", text: "Carrera 83B # 14A-121", invalidAt: new Date() });
+      geocodes.set("Carrera 5 # 38-50", { kind: "found", location: NEAR });
+      const c = chat();
+      const said = await c.say("pedido", understood([complete({ direccionEntrega: "cra 83b # 14a-121" }), complete({ direccionEntrega: "Carrera 5 # 38-50", telefonoCliente: "3009876543" })]));
+      assert.deepEqual(geocodeCalls, ["Carrera 5 # 38-50"]);
+      assert.ok(texts(said.sent).some((r) => /hasta «cra 83b # 14a-121» no manejamos domicilio/.test(r)));
+      assert.match(c.reply, /Carrera 5 # 38-50/);
+      assert.doesNotMatch(c.reply, /83b/i);
     });
 
     it("un lugar adivinado (❓) queda en «Direcciones» para que la central lo confirme", async () => {
@@ -1816,7 +1854,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.press(order.CONFIRM_BUTTON_ID);
       await c.say("tres", understood([complete({ direccionEntrega: "Clínica Farallones", nombreCliente: "Tercera Persona" })]));
       await c.press(order.CONFIRM_BUTTON_ID);
-      await c.say("cuatro", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121", nombreCliente: "Cuarta Persona" })]));
+      await c.say("cuatro", understood([complete({ direccionEntrega: "Carrera 83B # 14A-121", nombreCliente: "Cuarta Persona", barrio: "El Ingenio" })]));
       const outcomes = (await db.select().from(schema.addressLookups).orderBy(schema.addressLookups.id)).map((l) => l.outcome);
       assert.deepEqual(outcomes, ["google", "directory", "places", "not_found"]);
     });
@@ -2376,7 +2414,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         geocodes.set("Calle 10 # 5-20", { kind: "not_found" });
         const c = chat();
-        await c.say("pedido", understood([complete()]));
+        await c.say("pedido", understood([complete({ barrio: "Ciudad Jardín" })]));
         const before = outbox.length;
         const again = await c.raw((head) => ({ ...head, kind: "text", text: "¿ya?" }));
         assert.equal(again.silent, true);
@@ -2387,7 +2425,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         geocodes.set("Calle 10 # 5-20", { kind: "not_found" });
         const c = chat();
-        await c.say("pedido", understood([complete()]));
+        await c.say("pedido", understood([complete({ barrio: "Ciudad Jardín" })]));
         const row = await c.conversation();
 
         const result = await advisor.answerAdvisorQuery(row.id, [{ indice: 0, valida: true, precio: 8_000, direccion: "Calle 10 # 5-20, Ciudad Jardín" }]);
@@ -2410,7 +2448,7 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
         await registered();
         geocodes.set("Calle 10 # 5-20", { kind: "not_found" });
         const c = chat();
-        await c.say("pedido", understood([complete()]));
+        await c.say("pedido", understood([complete({ barrio: "Ciudad Jardín" })]));
         const row = await c.conversation();
         await advisor.answerAdvisorQuery(row.id, [{ indice: 0, valida: false }]);
         await assertNotEscalated(c);
