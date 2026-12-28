@@ -38,6 +38,7 @@ import {
   emptyDraft,
   errandReason,
   fullAddress,
+  canonicalAddress,
   isOpen,
   saysNotAUnit,
   zoneClosedText,
@@ -301,6 +302,14 @@ function originQuote(ctx: Context, draft: OrderDraft): string | null {
   const { message } = ctx;
   const thisTurn = new Set([message.waMessageId, dataMessageId(message), ...(message.kind === "text" ? (message.imageMessageIds ?? []) : [])]);
   return draft.mensajeOrigen && thisTurn.has(draft.mensajeOrigen) ? draft.mensajeOrigen : null;
+}
+
+/** ¿La dirección trae barrio (o es un lugar con nombre)? Una calle con su placa sola no. */
+function hasNeighborhood(d: DeliveryDraft): boolean {
+  const address = d.direccionEntrega ?? "";
+  if (d.barrio?.trim()) return true;
+  if (address.split(",").filter((part) => part.trim()).length > 1) return true;
+  return canonicalAddress(address)?.kind !== "street";
 }
 
 async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
@@ -1842,7 +1851,7 @@ async function respond(ctx: Context) {
 
   // 2. Sin dirección no hay cotización: es lo primero que se pide. Una entrega
   // sin dirección (solo un teléfono suelto, por ejemplo) espera a tenerla.
-  const deliveries = draft.entregas.filter((d) => d.direccionEntrega);
+  let deliveries = draft.entregas.filter((d) => d.direccionEntrega);
   if (!deliveries.length) {
     if (!progressed && countFields(known) <= (restaurant ? 1 : 0) && conversation.failedAttempts === 0) {
       await save(ctx, draft);
@@ -1936,11 +1945,21 @@ async function respond(ctx: Context) {
   if (droppedOrders.length) {
     await say(conversation.id, message.phone, `Listo, dejo por fuera ${droppedOrders.length > 1 ? "los domicilios a" : "el domicilio a"} ${listEs(droppedOrders)} 👍 Si después lo necesitas, cita ese mensaje y escríbeme *confirmado*.`);
   }
-  // La central la marcó inválida en «Direcciones»: es como si ya hubiera dicho que no la encuentra.
-  for (const d of deliveries) {
-    if (d.direccionEntrega && d.direccionEntrega !== d.direccionUbicada && !d.validadaPorAsesor && (await invalidAddress(d.direccionEntrega))) {
-      d.direccionRechazada = d.direccionEntrega;
-    }
+  // La central la marcó no válida en «Direcciones»: está segura de que no es una dirección a la
+  // que se lleve. No se busca ni se le pregunta otra vez: no hay cobertura hasta allá, y esa
+  // entrega no se pide (27/12: a un restaurante se le repetía «no la encontró» y pedía ayuda).
+  const noCoverage: number[] = [];
+  for (const [i, d] of draft.entregas.entries()) {
+    if (d.direccionEntrega && d.direccionEntrega !== d.direccionUbicada && !d.validadaPorAsesor && (await invalidAddress(d.direccionEntrega))) noCoverage.push(i);
+  }
+  if (noCoverage.length) {
+    const refusal = noServiceText(noCoverage.map((i) => `«${fullAddress(draft.entregas[i])}»`));
+    draft = { ...draft, entregas: draft.entregas.filter((_, i) => !noCoverage.includes(i)) };
+    if (draft.entregas.some((d) => d.direccionEntrega)) await save(ctx, draft);
+    else await save(ctx, null);
+    await say(conversation.id, message.phone, `${refusal} 🙏`, { replyTo: originQuote(ctx, draft) });
+    if (!draft.entregas.some((d) => d.direccionEntrega)) return;
+    deliveries = draft.entregas.filter((d) => d.direccionEntrega);
   }
   // La central ya dijo que no encuentra esa dirección y no ha cambiado: no se le pregunta otra vez.
   const stillRejected = deliveries.filter((d) => d.direccionRechazada && d.direccionRechazada === d.direccionEntrega);
@@ -1956,6 +1975,7 @@ async function respond(ctx: Context) {
   }
 
   const notFound: DeliveryDraft[] = [];
+  const askNeighborhood: DeliveryDraft[] = [];
   const farOffGrid: DeliveryDraft[] = [];
   let mapDown = false;
   for (const d of deliveries) {
@@ -1989,6 +2009,13 @@ async function respond(ctx: Context) {
         continue;
       }
       mapDown ||= geocoded.kind === "failed" || geocoded.kind === "disabled";
+      // Una calle con su placa y sin barrio que el mapa no ubica: lo primero es pedirle el barrio
+      // al restaurante, antes de molestar a la central. Una sola vez por dirección.
+      if (geocoded.kind === "not_found" && !hasNeighborhood(d) && d.barrioPreguntado !== d.direccionEntrega) {
+        Object.assign(d, { direccionUbicada: null, ubicacionEntrega: null, validadaPorAsesor: false, cotizacion: null, lugarEnMapa: null, ubicadaPorNombre: false });
+        askNeighborhood.push(d);
+        continue;
+      }
       if (geocoded.kind === "not_found") {
         await flagAddress(d.direccionEntrega!, "not_found");
         await noteLookup(geocoded);
@@ -2014,6 +2041,13 @@ async function respond(ctx: Context) {
     d.direccionUbicada = d.direccionEntrega;
     d.validadaPorAsesor = false;
     d.cotizacion = null;
+  }
+  if (askNeighborhood.length) {
+    for (const d of askNeighborhood) d.barrioPreguntado = d.direccionEntrega;
+    await save(ctx, draft);
+    const list = askNeighborhood.map((d) => `«${fullAddress(d)}»`).join(" y ");
+    await say(conversation.id, message.phone, `No encuentro ${list} en el mapa 🗺️ ¿De qué barrio es? Escríbemelo, o mándame la ubicación, y la busco otra vez.`, { replyTo: originQuote(ctx, draft) });
+    return;
   }
   if (notFound.length || farOffGrid.length) {
     await askAdvisor(ctx, draft, [...notFound, ...farOffGrid], mapDown ? "down" : notFound.length ? "not_found" : "far");

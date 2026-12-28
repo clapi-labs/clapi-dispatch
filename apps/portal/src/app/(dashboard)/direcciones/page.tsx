@@ -251,7 +251,7 @@ export default function DireccionesPage() {
       {invalidating && selected && (
         <ConfirmDialog
           title={`¿«${selected.text}» no es una dirección válida?`}
-          points={["El bot ya no la busca en el mapa.", "Si un restaurante la vuelve a mandar, le pide corregirla o mandar la ubicación."]}
+          points={["Márcala solo si estás segura de que no existe o que no hay servicio hasta allá. Si solo no la encuentras, ponle el punto o déjala en revisión.", "El bot ya no la busca en el mapa.", "Si un restaurante la vuelve a mandar, le dice que no tenemos cobertura hasta esa dirección."]}
           confirmLabel="No es válida"
           onConfirm={() => {
             setInvalidating(false);

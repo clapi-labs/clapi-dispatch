@@ -115,6 +115,10 @@ export type DeliveryDraft = DeliveryFields & {
   /** La dirección leída de la foto que cayó fuera de zona y se le preguntó al
    *  restaurante si está bien: si la deja igual, ahí sí no hay servicio. */
   fueraPreguntada?: string | null;
+  /** La dirección sin barrio que el mapa no ubicó y por la que se le preguntó el
+   *  barrio al restaurante: si la deja igual, ahí sí se le pregunta a la central
+   *  (27/12: pasó a la central sin pedirle el barrio). */
+  barrioPreguntado?: string | null;
 };
 
 /** De dónde sale un precio: lo de la tabla por km, el ajuste de la zona de la
@@ -1242,6 +1246,9 @@ Reglas:
   Ejemplo: "¿Cuánto a la Cra 98 # 45-30 Valle del Lili?" → "entregas": [{"direccionEntrega": "Cra 98 # 45-30, Valle del Lili", el resto null}], "intencion": "cotizar", "consulta": null.
   Un conjunto, unidad, edificio o lugar conocido, solo con su nombre, es una dirección válida para cotizar (sin torre ni apto: eso se pide después, al pedir): "hola buenas que cuesta hasta la unidad de reserva campestre ?" → "entregas": [{"direccionEntrega": "Unidad Reserva Campestre", "esConjunto": true, el resto null}], "intencion": "cotizar", "confuso": false.
 - Una línea "(Ubicación de WhatsApp: X)" es un pin que el restaurante mandó en ese punto del mensaje: es la dirección de la entrega de la que habla junto a él ("a esta", "para esta dirección", "aquí"). Usa X tal cual como su "direccionEntrega"; si esa entrega ya tenía una dirección escrita, el pin es su ubicación: deja la escrita.
+- La vía y la placa se copian EXACTAMENTE como las escribe el restaurante, con sus letras y dígitos, juntos o separados: «40 b 3», «40B3», «12C», «55A», «14A-121», «5 bis». No fusiones, no quites ni reordenes letras ni dígitos: «Carrera 40 b 3 # 12-34 . el refugio» → «Carrera 40 B 3 # 12-34, El Refugio», nunca «Carrera 40B # 12-34» (otra calle).
+- El nombre de un conjunto, unidad o edificio que trae el ticket va SIEMPRE en "direccionEntrega", aunque no haya calle ni número: es lo que ubica el lugar. Solo la torre, el bloque y el apartamento van en "detalleDireccion".
+  Ejemplo: ticket "BARRIO LOS PINOS / UNIDAD LAS ACACIAS APARTAMENTO 704 / TORRE 4" → direccionEntrega "Unidad Las Acacias, Los Pinos", detalleDireccion "Torre 4 Apartamento 704", esConjunto true (nunca solo "Barrio Los Pinos").
 - Un lugar conocido sirve como dirección de entrega: "Clínica Farallones", "Centro Comercial Aquarela, local 12", "Unicentro". Guárdalo tal cual.
 - "Ya está pagado", "pagó por Nequi/transferencia", "pago Bancolombia", "Daviplata", "pagado a través de Rappi", "pagó con tarjeta por la página" o "total a cobrar $0" = "transferencia" (y "valorACobrar" null: no se le cobra nada al cliente).
 - "Datáfono", "lleve datáfono", "llevar datáfono", "paga con tarjeta", "tarjeta", "crédito o débito" (sin decir que ya está pagado) = "datafono": el cliente paga con tarjeta al recibir y el domiciliario lleva el datáfono del restaurante. Si dice el valor, va en "valorACobrar".
