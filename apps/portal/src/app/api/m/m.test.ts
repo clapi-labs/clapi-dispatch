@@ -25,6 +25,8 @@ let history: typeof import("./historial/route");
 let access: typeof import("../couriers/[id]/app/route");
 let enter: typeof import("./entrar/route");
 let askLink: typeof import("./enlace/route");
+let backup: typeof import("./respaldo/route");
+let restore: typeof import("./restaurar/route");
 
 before(async () => {
   if (integrationSkip) return;
@@ -38,6 +40,8 @@ before(async () => {
   access = await import("../couriers/[id]/app/route");
   enter = await import("./entrar/route");
   askLink = await import("./enlace/route");
+  backup = await import("./respaldo/route");
+  restore = await import("./restaurar/route");
 });
 
 beforeEach(async () => {
@@ -361,6 +365,52 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
       assert.equal((await db.select().from(schema.courierAppSessions)).length, 0);
       assert.equal((await home.GET()).status, 401);
+    });
+  });
+
+  describe("copia de la sesión (GET /api/m/respaldo y POST /api/m/restaurar)", () => {
+    const restoreWith = (token: unknown) => restore.POST(request("POST", "/api/m/restaurar", { body: { token } }));
+    const cookieOf = (res: Response) => res.headers.getSetCookie().find((c) => c.startsWith(`${COURIER_COOKIE}=`));
+
+    it("sin sesión no entrega nada; con ella entrega la misma que trae la cookie", async () => {
+      await withApp();
+      assert.equal((await backup.GET()).status, 401);
+      await signIn("3001112233");
+      const res = await backup.GET();
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).token, browser.courierCookie);
+    });
+
+    it("si el celular borró la cookie, la copia la devuelve y la app vuelve a abrir", async () => {
+      await withApp();
+      await signIn("3001112233");
+      const token = (await (await backup.GET()).json()).token as string;
+
+      browser.courierCookie = undefined;
+      assert.equal((await home.GET()).status, 401, "sin cookie no entra");
+
+      const res = await restoreWith(token);
+      assert.equal(res.status, 200);
+      const cookie = cookieOf(res);
+      assert.ok(cookie, "vuelve a guardar la cookie");
+      assert.match(cookie!, /HttpOnly/i);
+      assert.ok(Number(/Max-Age=(\d+)/i.exec(cookie!)![1]) > 364 * 24 * 3600 - 60, "con lo que le queda a la sesión");
+      browser.courierCookie = cookie!.split(";")[0].slice(COURIER_COOKIE.length + 1);
+      assert.equal((await home.GET()).status, 200);
+      assert.equal((await db.select().from(schema.courierAppSessions)).length, 1, "es la misma sesión, no abre otra");
+    });
+
+    it("una sesión cerrada, una inventada o una mal firmada no vuelven", async () => {
+      await withApp();
+      await signIn("3001112233");
+      const token = (await (await backup.GET()).json()).token as string;
+      assert.equal((await restoreWith("inventada")).status, 401);
+      assert.equal((await restoreWith(`${token.split(".")[0]}.firma`)).status, 401);
+      assert.equal((await restoreWith(undefined)).status, 401);
+
+      assert.equal((await logout.POST()).status, 200);
+      (globalThis as { __courierSessions?: Map<number, unknown> }).__courierSessions?.clear();
+      assert.equal((await restoreWith(token)).status, 401, "salir cierra la sesión de verdad");
     });
   });
 

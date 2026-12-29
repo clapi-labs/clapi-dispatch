@@ -11,6 +11,7 @@ import { canPromptInstall, isStandalone, onInstallChange, platform, promptInstal
 import { useCourierApp } from "./CourierProvider";
 import { PushCard } from "./PushCard";
 import { type PreferredNav, useLocalAvatar, usePreferredNav } from "./prefs";
+import { clearBackup } from "./session-backup";
 import { Avatar, Card, ConfirmSheet, Pill } from "./ui";
 
 const STATUS_BADGE = {
@@ -90,6 +91,7 @@ export function ProfileScreen() {
 
   async function logout() {
     setLoggingOut(true);
+    clearBackup();
     try {
       await fetch("/api/m/logout", { method: "POST" });
     } finally {
