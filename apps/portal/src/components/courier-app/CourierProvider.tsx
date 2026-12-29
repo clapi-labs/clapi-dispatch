@@ -7,6 +7,8 @@ import { newTripIds } from "@/lib/new-orders";
 import { freshNotices, maxNoticeId, unreadCount } from "@/lib/notices";
 import { playNewOrder, unlockAudio } from "@/lib/sound";
 
+import { saveBackup } from "./session-backup";
+
 /**
  * Los pedidos del domiciliario, compartidos por las tres pantallas: un solo
  * sondeo de `/api/m/home` cada 4 s mientras la app está a la vista (y al volver
@@ -83,6 +85,11 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
       // En un temporizador: fijar estado no va directo mientras monta.
       if (saved > 0) setTimeout(() => setSeenNotice(saved), 0);
     } catch {}
+  }, []);
+
+  // Una copia de la sesión en la app, por si el celular le borra la cookie (session-backup.ts).
+  useEffect(() => {
+    void saveBackup();
   }, []);
 
   const refresh = useCallback(async () => {

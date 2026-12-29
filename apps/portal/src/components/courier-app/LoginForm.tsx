@@ -2,11 +2,13 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import logotipo from "@/assets/logotipo-clapi.svg";
 import { BRAND } from "@/lib/brand";
 import { isStandalone } from "@/lib/push";
+
+import { restoreFromBackup } from "./session-backup";
 
 /**
  * Pantalla de entrada de la app del domiciliario. No hay clave: el enlace para
@@ -21,6 +23,22 @@ export function LoginForm({ notice }: { notice?: string }) {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [withCode, setWithCode] = useState(false);
+  // Antes de pedir el enlace, intenta volver a entrar con la copia de la sesión (si hay).
+  const [restoring, setRestoring] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    void restoreFromBackup().then((ok) => {
+      if (!alive) return;
+      if (ok) {
+        router.replace("/m");
+        router.refresh();
+      } else setRestoring(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [router]);
 
   async function submitCode(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -63,6 +81,14 @@ export function LoginForm({ notice }: { notice?: string }) {
 
   const field =
     "h-12 w-full rounded-xl border border-line bg-surface px-3.5 text-base text-ink outline-none focus-visible:border-clapi focus-visible:ring-2 focus-visible:ring-clapi/30";
+
+  if (restoring) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <p className="animate-pulse text-base font-semibold text-ink-2">Entrando a tu app…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto flex h-full max-w-sm flex-col justify-center gap-6 px-6">
