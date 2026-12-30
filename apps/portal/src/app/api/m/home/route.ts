@@ -2,6 +2,7 @@ import { courierAppHome } from "@dispatch/shared/db";
 
 import { courierCookie, currentCourier, renewCourierSession } from "@/lib/courier-auth";
 import { COURIER_COOKIE } from "@/lib/courier-session";
+import { versionedPhotoUrl } from "@/lib/photo";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,9 @@ export async function GET() {
   if (!session) return Response.json({ error: "No autenticado" }, { status: 401 });
   const home = await courierAppHome(session.courierId);
   if (!home) return Response.json({ error: "No autenticado" }, { status: 401 });
-  const response = Response.json(home, { headers: { "Cache-Control": "no-store" } });
+  // La foto va como enlace: esto se pide cada 4 s y no debe gastarle datos.
+  const courier = { ...home.courier, photo: versionedPhotoUrl("/api/m/foto", home.courier.photo) };
+  const response = Response.json({ ...home, courier }, { headers: { "Cache-Control": "no-store" } });
   // La sesión dura un año y se renueva mientras la use: no tiene que volver a pedir el enlace.
   const renewed = await renewCourierSession(session);
   if (renewed) {
