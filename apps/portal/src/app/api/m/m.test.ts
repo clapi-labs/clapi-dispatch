@@ -27,6 +27,7 @@ let enter: typeof import("./entrar/route");
 let askLink: typeof import("./enlace/route");
 let backup: typeof import("./respaldo/route");
 let restore: typeof import("./restaurar/route");
+let foto: typeof import("./foto/route");
 
 before(async () => {
   if (integrationSkip) return;
@@ -42,6 +43,7 @@ before(async () => {
   askLink = await import("./enlace/route");
   backup = await import("./respaldo/route");
   restore = await import("./restaurar/route");
+  foto = await import("./foto/route");
 });
 
 beforeEach(async () => {
@@ -112,6 +114,40 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       const bad = () => login.POST(request("POST", "/api/m/login", { body: { phone: "3001112233", password: "mala" }, headers: { "x-forwarded-for": ip } }));
       for (let i = 0; i < 5; i += 1) assert.equal((await bad()).status, 401);
       assert.equal((await bad()).status, 429);
+    });
+  });
+
+  describe("foto", () => {
+    const JPEG = "data:image/jpeg;base64,/9j/4AAQ";
+    const post = (photo: unknown) => foto.POST(request("POST", "/api/m/foto", { body: { photo } }));
+    const stored = async (id: number) => (await db.select({ photo: schema.couriers.photo }).from(schema.couriers).where(eq(schema.couriers.id, id)))[0].photo;
+
+    it("la que sube queda en su ficha, la app la recibe como enlace y la puede quitar", async () => {
+      const courier = await withApp();
+      const other = await createCourier({ phone: "573004445566" });
+      await signIn("3001112233");
+      assert.equal((await post(JPEG)).status, 200);
+      assert.equal(await stored(courier.id), JPEG);
+      assert.equal(await stored(other.id), null);
+
+      const { courier: me } = await (await home.GET()).json();
+      assert.match(me.photo, /^\/api\/m\/foto\?v=[0-9a-f]{12}$/);
+      const image = await foto.GET();
+      assert.equal(image.headers.get("Content-Type"), "image/jpeg");
+      assert.equal(Buffer.from(await image.arrayBuffer()).toString("base64"), "/9j/4AAQ");
+
+      assert.equal((await post(null)).status, 200);
+      assert.equal(await stored(courier.id), null);
+      assert.equal((await foto.GET()).status, 404);
+    });
+
+    it("sin sesión: 401; lo que no es un JPEG pequeño: 400 y no cambia nada", async () => {
+      const courier = await withApp();
+      assert.equal((await post(JPEG)).status, 401);
+      assert.equal((await foto.GET()).status, 401);
+      await signIn("3001112233");
+      for (const bad of [undefined, "https://x.test/a.jpg", "data:image/svg+xml;base64,AAAA", `data:image/jpeg;base64,${"A".repeat(200_000)}`]) assert.equal((await post(bad)).status, 400);
+      assert.equal(await stored(courier.id), null);
     });
   });
 

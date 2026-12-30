@@ -10,7 +10,7 @@ import { canPromptInstall, isStandalone, onInstallChange, platform, promptInstal
 
 import { useCourierApp } from "./CourierProvider";
 import { PushCard } from "./PushCard";
-import { type PreferredNav, useLocalAvatar, usePreferredNav } from "./prefs";
+import { type PreferredNav, forgetLocalPhoto, removePhoto, uploadPhoto, useLocalAvatar, usePreferredNav } from "./prefs";
 import { clearBackup } from "./session-backup";
 import { Avatar, Card, ConfirmSheet, Pill } from "./ui";
 
@@ -41,7 +41,7 @@ function compressPhoto(file: File): Promise<string> {
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return resolve(String(reader.result));
+        if (!ctx) return reject(new Error("Sin canvas"));
         const min = Math.min(img.width, img.height);
         const sx = (img.width - min) / 2;
         const sy = (img.height - min) / 2;
@@ -58,13 +58,14 @@ function compressPhoto(file: File): Promise<string> {
 const never = () => () => {};
 
 export function ProfileScreen() {
-  const { home } = useCourierApp();
+  const { home, refresh } = useCourierApp();
   const now = useNow(5000);
   const [nav, setNav] = usePreferredNav();
   const [photo, setPhoto] = useLocalAvatar(home?.courier.photo ?? null);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [photoNote, setPhotoNote] = useState<string | null>(null);
+  const [photoNote, setPhotoNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [savingPhoto, setSavingPhoto] = useState(false);
   const installed = useSyncExternalStore(never, isStandalone, () => false);
   const canInstall = useSyncExternalStore(onInstallChange, canPromptInstall, () => false);
   const isIos = useSyncExternalStore(never, () => platform() === "ios", () => false);
@@ -80,18 +81,29 @@ export function ProfileScreen() {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
+    setSavingPhoto(true);
     try {
       const dataUrl = await compressPhoto(file);
       setPhoto(dataUrl);
-      setPhotoNote("Foto actualizada");
+      const saved = await uploadPhoto(dataUrl, refresh);
+      setPhotoNote(saved ? { ok: true, text: "Foto actualizada" } : { ok: false, text: "No se pudo subir. Se intentará al abrir la app" });
     } catch {
-      setPhotoNote("No se pudo cargar esa imagen");
+      setPhotoNote({ ok: false, text: "No se pudo cargar esa imagen" });
     }
+    setSavingPhoto(false);
+  }
+
+  async function onRemovePhoto() {
+    setSavingPhoto(true);
+    const removed = await removePhoto(refresh);
+    setPhotoNote(removed ? { ok: true, text: "Foto eliminada" } : { ok: false, text: "No se pudo quitar. Intenta de nuevo" });
+    setSavingPhoto(false);
   }
 
   async function logout() {
     setLoggingOut(true);
     clearBackup();
+    forgetLocalPhoto();
     try {
       await fetch("/api/m/logout", { method: "POST" });
     } finally {
@@ -129,6 +141,7 @@ export function ProfileScreen() {
               type="button"
               onClick={() => fileRef.current?.click()}
               aria-label="Cambiar foto de perfil"
+              disabled={savingPhoto}
               className="ease-ui absolute right-0 bottom-0 flex h-9 w-9 items-center justify-center rounded-full bg-gold text-clapi-deep shadow-md ring-2 ring-surface active:scale-95"
             >
               <Camera size={17} strokeWidth={2.4} aria-hidden />
@@ -143,18 +156,17 @@ export function ProfileScreen() {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
+              disabled={savingPhoto}
               className="ease-ui rounded-full bg-clapi-soft px-3.5 py-1.5 text-xs font-bold text-clapi active:scale-95"
             >
-              {photo ? "Cambiar foto" : "Subir foto"}
+              {savingPhoto ? "Guardando…" : photo ? "Cambiar foto" : "Subir foto"}
             </button>
             {photo && (
               <button
                 type="button"
-                onClick={() => {
-                  setPhoto(null);
-                  setPhotoNote("Foto eliminada");
-                }}
-                className="ease-ui inline-flex items-center gap-1 rounded-full bg-sunken px-3 py-1.5 text-xs font-semibold text-ink-2 hover:text-danger"
+                onClick={() => void onRemovePhoto()}
+                disabled={savingPhoto}
+                className="disabled:opacity-50 ease-ui inline-flex items-center gap-1 rounded-full bg-sunken px-3 py-1.5 text-xs font-semibold text-ink-2 hover:text-danger"
               >
                 <Trash2 size={13} aria-hidden />
                 Quitar
@@ -163,9 +175,9 @@ export function ProfileScreen() {
           </div>
 
           {photoNote && (
-            <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-ok-soft px-3 py-1 text-xs font-bold text-ok">
-              <CheckCircle2 size={13} aria-hidden />
-              {photoNote}
+            <p className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${photoNote.ok ? "bg-ok-soft text-ok" : "bg-danger-soft text-danger"}`}>
+              {photoNote.ok && <CheckCircle2 size={13} aria-hidden />}
+              {photoNote.text}
             </p>
           )}
         </Card>

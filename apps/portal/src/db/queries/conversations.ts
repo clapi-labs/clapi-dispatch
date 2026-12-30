@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, sql } from "drizzle-orm";
 
 import { db, meterTurn, needsHelpCondition, recordSignal, schema } from "@dispatch/shared/db";
@@ -10,6 +8,7 @@ import type { AdvisorQueryItem, ChatMessage, DraftFields } from "@/lib/types";
 
 import { needsHelp, TAKEOVER_REASON } from "@/lib/chat";
 import { mediaOf } from "@/lib/media";
+import { photoUrl } from "@/lib/photo";
 import { THREAD_PAGE, type ThreadPage } from "@/lib/thread";
 
 /** La misma regla que `findCourier` en el bot (apps/bot/src/bot/intake.ts): un
@@ -17,12 +16,6 @@ import { THREAD_PAGE, type ThreadPage } from "@/lib/thread";
  *  WhatsApp son la misma persona. */
 function last10(phone: string) {
   return phone.replace(/\D/g, "").slice(-10);
-}
-
-/** El enlace a la foto (`app/api/foto`), con una huella que cambia si cambia la foto. */
-function photoUrl(kind: "moto" | "restaurante", id: number, photo: string | null): string | null {
-  if (!photo) return null;
-  return `/api/foto/${kind}/${id}?v=${createHash("sha1").update(photo).digest("hex").slice(0, 12)}`;
 }
 
 /** Cuántos chats trae la bandeja. */

@@ -1,11 +1,13 @@
 import { createCourier, listCouriers } from "@/db/queries/couriers";
 import { readJsonObject } from "@/lib/json";
+import { photoUrl } from "@/lib/photo";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const couriers = await listCouriers();
-  return Response.json(couriers);
+  // La foto va como enlace: la lista se baja seguido y las fotos adentro la harían pesada.
+  return Response.json(couriers.map((c) => ({ ...c, photo: photoUrl("moto", c.id, c.photo) })));
 }
 
 export async function POST(request: Request) {

@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 
 import { db, schema } from "@dispatch/shared/db";
 
+import { photoResponse } from "@/lib/photo";
+
 export const dynamic = "force-dynamic";
 
 /**
@@ -17,10 +19,5 @@ export async function GET(_request: Request, { params }: { params: Promise<{ kin
 
   const table = kind === "moto" ? schema.couriers : schema.restaurants;
   const [row] = await db.select({ photo: table.photo }).from(table).where(eq(table.id, n)).limit(1);
-  const match = row?.photo?.match(/^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/);
-  if (!match) return new Response(null, { status: 404 });
-
-  return new Response(Buffer.from(match[2], "base64"), {
-    headers: { "Content-Type": match[1], "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" },
-  });
+  return photoResponse(row?.photo);
 }

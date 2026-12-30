@@ -7,6 +7,7 @@ import { newTripIds } from "@/lib/new-orders";
 import { freshNotices, maxNoticeId, unreadCount } from "@/lib/notices";
 import { playNewOrder, unlockAudio } from "@/lib/sound";
 
+import { uploadPendingPhoto } from "./prefs";
 import { saveBackup } from "./session-backup";
 
 /**
@@ -156,6 +157,12 @@ export function CourierProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("pointerdown", unlockAudio);
     };
   }, [refresh]);
+
+  // La foto que quedó solo en este celular se sube al abrir la app, para que la central también la vea.
+  const loaded = home !== null;
+  useEffect(() => {
+    if (loaded) void uploadPendingPhoto(refresh);
+  }, [loaded, refresh]);
 
   // Durante el turno, la pantalla no se apaga: con la app a la vista suena el timbre. Se suelta al desconectarse.
   const onShift = !!home && home.courier.status !== "offline";
