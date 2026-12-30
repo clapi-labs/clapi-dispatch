@@ -392,6 +392,24 @@ insert into settings (key, value) values ('engine_config', '{"mode":"auto"}')
 on conflict (key) do update set value = settings.value || excluded.value;
 ```
 
+## Reasignación
+
+Un pedido que ya tiene moto se pasa a otra solo si la que lo lleva va a llegar muy tarde a recogerlo y otra lo recoge claramente antes. Lo decide `POST /reasignar` (`apps/engine/reasignacion.py`): la petición de `/evaluar` más `actual` (la moto que lo tiene, con su ruta completa). La hora de la moto actual sale de todo lo que tiene que hacer antes, no de la línea recta hasta el restaurante.
+
+| Moto nueva | La actual llega tarde | La nueva lo recoge antes | Se mantiene |
+|---|---|---|---|
+| Libre | 15 min o más | 10 min o más | 2 min |
+| Ya va a recoger a ese restaurante | 10 min o más | 8 min o más | 1 min |
+
+- **La nueva** tiene cupo, señal y está en el radio; no se desvía más de 5 min, no atrasa más de 5 min ninguna entrega que ya lleva ni pasa lo prometido en otra recogida. Si está comprometida con un pedido que espera moto, no se toca.
+- **Nunca** si ya lo recogió, si la moto actual está en el restaurante o sin GPS, si lo asignó la central a mano, si la nueva ya lo rechazó o si el pedido ya se reasignó una vez.
+- **Avisos** (`notifyReassigned`): a la moto nueva, a la anterior («ya no está a tu nombre») y al restaurante, con quién va ahora y a qué hora.
+- **Dónde queda:** la decisión anterior pasa a `engine_evaluation_history` con `archived_because = 'reasignado'` y la nueva queda en `engine_evaluations`, con el porqué en `response.explicacion`.
+
+`settings.engine_config.reasignacion`: `apagada` (por defecto), `sombra` (solo lo anota en el registro del bot, `[reasignar] sombra: …`) o `auto`. Se cambia sin redesplegar.
+
+Repetida con los 1.391 pedidos del 19 al 29/12 (posiciones aproximadas entre paradas, tiempos en línea recta): 8 cambios, 7 recogían al menos 5 min antes y ninguno después. Los umbrales se escogieron con esos mismos datos: falta verlos en `sombra`.
+
 ## Demanda
 
 La demanda tiene **cuatro niveles**: baja, normal, alta y muy alta. Se mide en vivo con **la foto de este momento**, como la mide la central a mano: cuántas motos están sentadas, cuántos pedidos lleva cada una y cuántos hay en el aire. No usa la hora ni lo que entró hace un rato. Decide los pesos del algoritmo y las reglas de asignación de cada nivel (ver «Asignación por nivel»). No hay botón para forzarla, y es una sola para toda la operación (no por zona).

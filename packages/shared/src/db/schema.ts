@@ -943,7 +943,7 @@ export const engineEvaluationHistory = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     /** Cuándo y por qué dejó de valer: «devuelto» a despacho o «cancelado». */
     archivedAt: timestamp("archived_at", { withTimezone: true }).notNull().defaultNow(),
-    archivedBecause: text("archived_because").notNull().$type<"devuelto" | "cancelado">(),
+    archivedBecause: text("archived_because").notNull().$type<"devuelto" | "cancelado" | "reasignado">(),
   },
   (t) => [index("engine_evaluation_history_trip_idx").on(t.tripId), index("engine_evaluation_history_updated_idx").on(t.updatedAt)],
 );

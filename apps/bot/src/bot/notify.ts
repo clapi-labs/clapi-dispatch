@@ -940,6 +940,28 @@ export async function notifyUnassigned(tripId: number, courierId: number, { pick
   });
 }
 
+/**
+ * El engine le pasó el pedido a otra moto que lo recoge antes (`runReassign`): a la nueva le llega
+ * primero, a la anterior se le dice que no vaya y al restaurante quién va ahora y a qué hora.
+ */
+export async function notifyReassigned({ tripId, from, pickupAt }: { tripId: number; from: number; pickupAt: Date }) {
+  // Que falle un aviso no puede dejar a los otros sin el suyo.
+  const failed = (who: string) => (error: unknown) => console.error(`[reasignar] no se pudo avisar ${who} del viaje ${tripId}:`, error);
+  await notifyAssigned(tripId).catch(failed("a la moto nueva"));
+  await notifyUnassigned(tripId, from).catch(failed("a la moto anterior"));
+  // Con «avisar quién va» prendido, `notifyAssigned` ya se lo dijo al restaurante.
+  if ((await getBotConfig()).notifyRestaurantOnAssign) return;
+  const row = await loadTrip(tripId);
+  const restaurant = row ? await restaurantConversation(row.trip.conversationId) : null;
+  // Con la central al frente del chat no se mete.
+  if (!row?.courier || !restaurant || restaurant.botPaused) return;
+  await say(restaurant.id, restaurant.phone, reassignedText(row.trip.code, row.courier.name, pickupAt), { replyTo: row.trip.sourceWaMessageId, tripId });
+}
+
+export function reassignedText(code: string, courierName: string, pickupAt: Date): string {
+  return `🛵 Pedido ${code}: ahora lo recoge ${courierName}, que llega antes: a las ${caliClock(ceilToFiveMin(pickupAt))} aproximadamente.`;
+}
+
 /** Lo que el restaurante necesita para avisarle a su cliente: para quién y a
  *  qué apartamento. La agencia nunca le escribe al cliente. */
 /**
