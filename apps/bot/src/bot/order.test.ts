@@ -1888,6 +1888,25 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.doesNotMatch(c.reply, /2 domicilios/);
     });
 
+    it("el mismo pin tres veces seguidas es una sola entrega, no tres", async () => {
+      await registered();
+      const c = chat();
+      // Llegan juntos (el bot estaba esperando a la central): un solo turno con tres pines.
+      const pins = [0, 1, 2].map(() => ({ lat: NEAR.lat, lng: NEAR.lng, label: null, beforeText: true }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "", pins }));
+      assert.equal((await c.draft())!.entregas.length, 1);
+      assert.doesNotMatch(c.reply, /3 domicilios|2 domicilios/);
+    });
+
+    it("el mismo pin repetido después de dar los datos del cliente sigue siendo otro domicilio", async () => {
+      await registered();
+      const c = chat();
+      await c.pin(NEAR.lat, NEAR.lng);
+      await c.say("Marta 3001234567 en 10", understood([delivery({ direccionEntrega: "Ubicación enviada por WhatsApp", nombreCliente: "Marta", telefonoCliente: "3001234567", listoEnMinutos: 10 })]));
+      await c.pin(NEAR.lat, NEAR.lng);
+      assert.equal((await c.draft())!.entregas.length, 2);
+    });
+
     it("«Ya ese no» con dos entregas: quita la última, aunque el modelo no lo marque", async () => {
       await registered();
       const c = chat();

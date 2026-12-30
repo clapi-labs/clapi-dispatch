@@ -24,8 +24,10 @@ export function coverageAt(point: LatLngPoint | null | undefined, zones: Service
   return { kind: "ok" };
 }
 
-/** «a», «a y b», «a, b y c». */
-function joinNames(names: string[]) {
+/** «a», «a y b», «a, b y c». Un nombre repetido (dos pines sin dirección,
+ *  «la ubicación que enviaste») se dice una sola vez. */
+function joinNames(all: string[]) {
+  const names = [...new Set(all)];
   return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} y ${names[names.length - 1]}`;
 }
 

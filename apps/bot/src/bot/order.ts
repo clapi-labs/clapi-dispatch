@@ -30,6 +30,7 @@ import {
   parseClientName,
   dropLastOf,
   PIN_ADDRESS,
+  haversineKm,
   DRAFT_DROPPED_TEXT,
   deliveryLabel,
   foldPieces,
@@ -895,6 +896,21 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
 
+/** Dos pines a menos de esto son el mismo sitio (el celular no manda dos veces exactamente igual). */
+const SAME_PIN_KM = 0.005;
+
+/**
+ * ¿El pin ya es una entrega del borrador? El restaurante lo manda repetido
+ * (29/12: tres veces seguidas, y salieron tres entregas «la ubicación que
+ * enviaste»). Solo cuenta si esa entrega no tiene aún datos del cliente: con
+ * nombre o teléfono ya es un pedido, y otro pin al mismo sitio puede ser otro.
+ */
+function alreadyPinned(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng">) {
+  return draft.entregas.some(
+    (d) => d.ubicadaConPin && !!d.ubicacionEntrega && !d.nombreCliente && !d.telefonoCliente && d.listoEnMinutos == null && haversineKm(d.ubicacionEntrega, pin) < SAME_PIN_KM,
+  );
+}
+
 /**
  * El pin de WhatsApp: coordenadas exactas, sin pagar geocodificación. Va a la
  * última entrega si todavía no está ubicada; si no, es una nueva. Después de
@@ -907,6 +923,7 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
  */
 function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">, { retry = false } = {}): OrderDraft {
   const next: OrderDraft = draft.soloPrecio ? { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, soloPrecio: false, claveMedicion: newOrderKey() } : draft;
+  if (alreadyPinned(next, pin)) return next;
   const last = next.entregas[next.entregas.length - 1];
   const barePin = !!last?.ubicacionEntrega && last.direccionEntrega === PIN_ADDRESS && !last.nombreCliente && !last.telefonoCliente && last.listoEnMinutos == null;
   const target = last && (!last.ubicacionEntrega || (retry && barePin)) ? last : emptyDelivery();
@@ -923,6 +940,7 @@ function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">
  * ubicar, con la dirección que ya tenía escrita.
  */
 function placePin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">) {
+  if (alreadyPinned(draft, pin)) return;
   const address = normalizeName(pinAddress(pin));
   const unplaced = draft.entregas.filter((d) => !d.ubicacionEntrega);
   const target =
