@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
-import { db, declareReturnDebt, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, knownCourierRoute, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
+import { db, declareReturnDebt, courierRoute, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
 import { canDo, debtFree, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
 
 import { isMine, mark, markDelivered, markNoAnswer, markPicked, markReturned } from "@/bot/courier";
@@ -44,7 +44,7 @@ export async function performCourierAppAction(courierId: number, input: CourierA
     if (!debt || debt.courierId !== courierId) return { ok: false, reason: "not_mine", message: "Ese pendiente no es tuyo." };
     if (debt.resolvedAt) return { ok: true };
     // El regreso se hace cuando le toca en su ruta (la puede reordenar en «Ruta»), no antes.
-    const route = await knownCourierRoute(courierId);
+    const route = await courierRoute(courierId);
     if (!debtFree(route, await returnGroupDebtIds(debt.id))) return outOfTurn(route);
     const closed = await resolveReturnDebtGroup(debt.id, { kind: "courier" });
     // El datáfono de un pedido que todavía lleva no se cierra: lo sigue usando.
@@ -68,7 +68,7 @@ export async function performCourierAppAction(courierId: number, input: CourierA
   if (input.action === "decline") return decline(courier, row.trip);
   // Solo se marca la primera parada que falta; para hacer otra antes, reordena en «Ruta». Un encargo no tiene paradas.
   if (row.trip.kind === "delivery") {
-    const route = await knownCourierRoute(courierId);
+    const route = await courierRoute(courierId);
     if (!tripInTurn(route, tripId)) return outOfTurn(route);
   }
 
@@ -126,7 +126,7 @@ async function decline(courier: typeof schema.couriers.$inferSelect, trip: typeo
 }
 
 /** Tocó algo que no es lo que sigue en su ruta: se le dice qué es lo que sigue. */
-function outOfTurn(route: Awaited<ReturnType<typeof knownCourierRoute>>): CourierAppResult {
+function outOfTurn(route: Awaited<ReturnType<typeof courierRoute>>): CourierAppResult {
   return { ok: false, reason: "out_of_turn", message: outOfTurnMessage(route[0] ? routeLineText(route[0].line) : null) };
 }
 

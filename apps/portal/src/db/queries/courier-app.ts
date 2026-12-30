@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 
-import { courierAppTrips, db, knownCourierRoute, osrmRouter, schema } from "@dispatch/shared/db";
+import { courierAppTrips, courierRoute, db, osrmRouter, schema } from "@dispatch/shared/db";
 import { clock, haversineKm, navigationLinks, revealsCustomer, routeLineText, type TripPhase } from "@dispatch/shared";
 
 /** A cuánto se mide el tiempo por calle: lo mismo que supone el algoritmo (25 km/h). */
@@ -37,7 +37,7 @@ const lengthKm = (path: [number, number][]) => path.slice(1).reduce((km, p, i) =
 export async function courierAppRoute(courierId: number): Promise<AppRoute> {
   const [[courier], stops, trips] = await Promise.all([
     db.select({ lat: schema.couriers.lat, lng: schema.couriers.lng }).from(schema.couriers).where(eq(schema.couriers.id, courierId)).limit(1),
-    knownCourierRoute(courierId),
+    courierRoute(courierId),
     courierAppTrips(courierId),
   ]);
   const phase = new Map<number, TripPhase>(trips.map((t) => [t.id, t.phase]));
