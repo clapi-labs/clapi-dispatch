@@ -71,6 +71,8 @@ import {
   type OrderFieldKey,
   type FareSplit,
   type RoadSource,
+  isForeignPhone,
+  isUsablePhone,
 } from "@dispatch/shared";
 import {
   cancelTrip,
@@ -497,6 +499,7 @@ async function countAttempt(ctx: Context, draft: OrderDraft, progressed: boolean
 }
 
 function formatPhone(phone: string) {
+  if (isForeignPhone(phone)) return `+${phone.replace(/\D/g, "")}`; // completo: sin el indicativo no se puede llamar
   const d = phone.replace(/\D/g, "").slice(-10);
   return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : phone;
 }
@@ -586,13 +589,15 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
   if (missing.length <= 1) {
     const keys = missing[0]?.keys ?? [];
     const what = listEs([origin, keys.length ? missingPhrase(keys) : null].filter((x): x is string => !!x));
-    if (again) return `No encuentro ${what} en lo que me enviaste. ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
-    if (!origin && keys.length === 1 && keys[0] === "listoEnMinutos") return "¿En cuánto tiempo está listo el pedido?";
     const phone = missing[0]?.d.telefonoCliente;
+    // Va antes del «No encuentro…»: el teléfono sí llegó, y repetirlo no le dice cómo arreglarlo.
     if (!origin && keys.length === 1 && keys[0] === "telefonoCliente" && phone) {
       const digits = phone.replace(/\D/g, "").length;
-      return `El teléfono ${phone} tiene ${digits} dígitos 🤔 ¿Me lo pasas completo?`;
+      const abroad = digits > 10 ? " Si es de otro país, escríbelo con el + y el indicativo." : "";
+      return `El teléfono ${phone} tiene ${digits} dígitos 🤔 ¿Me lo pasas completo?${abroad}`;
     }
+    if (again) return `No encuentro ${what} en lo que me enviaste. ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
+    if (!origin && keys.length === 1 && keys[0] === "listoEnMinutos") return "¿En cuánto tiempo está listo el pedido?";
     return `Para pedir la moto, ¿me pasas ${what}?`;
   }
   const lines = missing.map((m) => `• ${deliveryLabel(m.d)}: ${missingPhrase(m.keys)}`);
@@ -1847,7 +1852,9 @@ async function respond(ctx: Context) {
   }
 
   const located = (d: OrderDraft) => d.entregas.filter((e) => e.ubicacionEntrega).length;
-  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known) || doorAnswered;
+  // Completar un teléfono que no servía (ponerle el «+» a uno de otro país) es avanzar, aunque los dígitos sean los mismos.
+  const usablePhones = (d: OrderDraft) => d.entregas.filter((e) => e.telefonoCliente && isUsablePhone(e.telefonoCliente)).length;
+  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known) || doorAnswered || usablePhones(draft) > usablePhones(known);
 
   // 2. Sin dirección no hay cotización: es lo primero que se pide. Una entrega
   // sin dirección (solo un teléfono suelto, por ejemplo) espera a tenerla.

@@ -83,6 +83,7 @@ import {
   type PhaseInput,
   type TripPhase,
   type PickupPromise,
+  isForeignPhone,
 } from "@dispatch/shared";
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
@@ -268,6 +269,7 @@ async function restaurantConversation(conversationId: number | null) {
 }
 
 function formatPhone(phone: string) {
+  if (isForeignPhone(phone)) return `+${phone.replace(/\D/g, "")}`; // completo: sin el indicativo no se puede llamar
   const d = phone.replace(/\D/g, "").slice(-10);
   return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : phone;
 }

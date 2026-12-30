@@ -13,6 +13,7 @@ export function formatCOP(value: number): string {
  *  de WhatsApp y `tel:`. */
 export function phoneDigits(phone: string): string {
   const digits = phone.replace(/\D/g, "");
+  if (phone.trim().startsWith("+")) return digits; // ya trae su indicativo, aunque sea corto (+45 de Dinamarca)
   return digits.length <= 10 ? `57${digits}` : digits;
 }
 
