@@ -258,6 +258,7 @@ El tick (`sendDeferredTickets`) se lo manda cuando ya no tiene entregas antes de
 
 Si la ruta es **recoge 1, recoge 2, entrega 1, entrega 2**, el pedido 2 se le manda de una vez, con la ruta.
 
+- **En la app no hay momento justo:** el pedido aparece en su ruta desde que se asigna (suena como cualquier pedido nuevo), y desde ahí puede reordenar la ruta o cancelarlo. Solo el mensaje de WhatsApp espera (`knownCourierRoute`, que arma el mensaje de la ruta).
 - Al restaurante se le dice quién va desde que se asigna, como siempre.
 - Si la central se lo quita o lo cancela antes de avisarle, a la moto no se le dice nada; los cambios del restaurante le llegan ya en el pedido.
 - La alerta de «no ha dicho que va» cuenta desde que se le avisó, no desde que se asignó; mientras el pedido no es su siguiente parada no suena.

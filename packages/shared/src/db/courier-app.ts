@@ -13,7 +13,7 @@ import { DEBT_REASON_LABEL, type ReturnDebtReason } from "../domain/return-debts
 import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues";
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
-import { knownCourierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
+import { courierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
 import { recentCourierNotices, type CourierNotice } from "./courier-push";
 import { courierRouteEtas, routeEditState } from "./route-edit";
 import { getServiceSchedule } from "./service-hours";
@@ -445,7 +445,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
       .leftJoin(restaurants, eq(restaurants.id, trips.restaurantId))
       .where(and(eq(assignments.courierId, courierId), openTripCondition()))
       .orderBy(asc(assignments.assignedAt)),
-    knownRoute ?? knownCourierRoute(courierId),
+    knownRoute ?? courierRoute(courierId),
     at !== undefined ? Promise.resolve([at]) : db.select({ lat: couriers.lat, lng: couriers.lng }).from(couriers).where(eq(couriers.id, courierId)).limit(1),
   ]);
   // Sin posición no se calcula el viaje: el reloj dice solo la hora.
@@ -499,7 +499,7 @@ export async function courierAppHome(courierId: number): Promise<AppHome | null>
   const [courier] = await db.select().from(couriers).where(and(eq(couriers.id, courierId), eq(couriers.active, true))).limit(1);
   if (!courier) return null;
   // La ruta se arma una vez: de ella salen el pedido que le toca, las paradas y los pendientes.
-  const route = await knownCourierRoute(courierId);
+  const route = await courierRoute(courierId);
   // La ruta y la posición se cargan una vez y sirven para todo: la app pregunta cada 4 s.
   const here = courier.lat !== null && courier.lng !== null ? { lat: courier.lat, lng: courier.lng } : null;
   const [tripList, debts, timed, editState, notices] = await Promise.all([

@@ -5,7 +5,7 @@ import type { RouteStop } from "../domain/phase";
 import { ROUTE_FACTOR } from "../domain/road-distance";
 import { checkReorder, legKm, mergeReorder, restoreSuggested, routeEtas, type StopEta } from "../domain/route-edit";
 import { db } from "./client";
-import { courierRoute, knownCourierRoute, type CourierRouteStop } from "./courier-route";
+import { courierRoute, type CourierRouteStop } from "./courier-route";
 import { osrmRouter } from "./quote";
 import { courierRoutes, couriers, trips } from "./schema";
 
@@ -22,11 +22,10 @@ export type ReorderResult = { ok: true } | { ok: false; reason: "changed" | "del
 
 /** Guarda el orden que eligió. `proposed`: las paradas que puede mover, en su orden. */
 export async function reorderCourierRoute(courierId: number, proposed: RouteStop[]): Promise<ReorderResult> {
-  const [known, full, [saved]] = await Promise.all([
-    knownCourierRoute(courierId),
-    courierRoute(courierId),
-    db.select().from(courierRoutes).where(eq(courierRoutes.courierId, courierId)).limit(1),
-  ]);
+  const [full, [saved]] = await Promise.all([courierRoute(courierId), db.select().from(courierRoutes).where(eq(courierRoutes.courierId, courierId)).limit(1)]);
+  // La app muestra todos sus pedidos desde que se asignan (también los que a WhatsApp les llegan después):
+  // lo que puede mover es la ruta entera.
+  const known = full;
   const order = proposed.map(plain);
   const check = checkReorder(known, order);
   if (!check.ok) return check;
@@ -94,7 +93,7 @@ export async function courierRouteEtas(
   now = new Date(),
   loaded: { known?: CourierRouteStop[]; start?: LatLng | null } = {},
 ): Promise<{ etas: Map<string, StopEta>; promised: Map<number, Date | null>; source: "calle" | "linea_recta"; endsAt: Date | null }> {
-  const known = loaded.known ?? (await knownCourierRoute(courierId));
+  const known = loaded.known ?? (await courierRoute(courierId));
   const byKey = new Map(known.map((s) => [key(s), s]));
   const stops: CourierRouteStop[] = (order ?? known).flatMap((s) => byKey.get(key(s)) ?? []);
   const tripIds = [...new Set(stops.filter((s) => s.tipo === "R").map((s) => s.pedido))];
