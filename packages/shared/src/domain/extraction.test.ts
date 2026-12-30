@@ -371,12 +371,12 @@ describe("isUsablePhone", () => {
 
 describe("cleanCustomerName: una palabra suelta no es un nombre", () => {
   it("«Esta» (de «Esta en 10 minutos») y «Ayuda» no son nombres", () => {
-    for (const name of ["Esta", "esta", "Está", "Ayuda", "listo", "Ya", "Efectivo", "Nequi", "Datáfono", "Pagado", "Ya pagado", "Hola"]) {
+    for (const name of ["Esta", "esta", "Está", "Ayuda", "listo", "Ya", "Efectivo", "Nequi", "Datáfono", "Pagado", "Ya pagado", "Hola", "Puedes pasar", "Pasar", "puedes pasar en 25min", "Recojan en 20 minutos"]) {
       assert.equal(cleanCustomerName(name), null, name);
     }
   });
   it("un nombre de verdad se queda", () => {
-    for (const name of ["Marta Ríos", "Estafany", "Ayala", "Lorena", "Juan José Rueda", "Yaneth"]) {
+    for (const name of ["Marta Ríos", "Estafany", "Ayala", "Lorena", "Juan José Rueda", "Yaneth", "Pasarela Ruiz", "Paz"]) {
       assert.equal(cleanCustomerName(name), name, name);
     }
   });
