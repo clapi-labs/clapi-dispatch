@@ -466,7 +466,7 @@ function StopSheet({ step, trip, onClose, onDone }: { step: AppStep; trip: AppTr
         </div>
 
         {unpicked && trip?.money.needsDatafono && (
-          <div className="flex items-center gap-1.5 rounded-xl bg-gold-soft px-2.5 py-1.5 text-xs font-extrabold text-gold-ink ring-1 ring-gold/50">
+          <div className="flex items-center gap-1.5 rounded-xl border border-ink/25 px-2.5 py-1.5 text-xs font-bold text-ink">
             <CreditCard size={14} className="shrink-0" aria-hidden />
             Hay que pedir el datáfono en el restaurante.
           </div>

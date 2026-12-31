@@ -823,6 +823,8 @@ export const assignments = pgTable(
      *  ni la central): sirve para comparar los tiempos de una y otra (página Tiempos). */
     viaApp: boolean("via_app").notNull().default(false),
     deliveryPlace: text("delivery_place").$type<DeliveryPlace>(),
+    /** La nota que el domiciliario le puso al pedido en su app («pagó en efectivo»): la ve él y la central. */
+    courierNote: text("courier_note"),
     /** Sin uso desde los pendientes de regreso (`return_debts`): el servicio
      *  termina al entregar. Se conserva para los viajes de antes. */
     returnStartedAt: timestamp("return_started_at", { withTimezone: true }),

@@ -193,16 +193,39 @@ export function agoShort(from: Date | string | null | undefined, now = Date.now(
   return `hace ${Math.round(seconds / 3600)} h`;
 }
 
+/** Cuánto cabe en la nota de un pedido: unas pocas líneas, no un texto largo. */
+export const COURIER_NOTE_MAX = 200;
+
+/** La nota como se guarda: sin espacios ni líneas de sobra; vacía es quitarla. `undefined` si no es un texto o no cabe. */
+export function cleanCourierNote(note: unknown): string | null | undefined {
+  if (note === null) return null;
+  if (typeof note !== "string") return undefined;
+  const text = note.replace(/\r\n?/g, "\n").replace(/\n{2,}/g, "\n").trim();
+  return text.length > COURIER_NOTE_MAX ? undefined : text || null;
+}
+
 /** «$ 86.000». */
 export function pesos(n: number): string {
   return `$${new Intl.NumberFormat("es-CO", { maximumFractionDigits: 0 }).format(Math.round(n))}`;
 }
 
-/** El teléfono de WhatsApp (`573001234567`) como enlace de llamada. */
-export function telHref(phone: string | null | undefined): string | null {
+/** El número con su indicativo, solo dígitos. Diez dígitos son de Colombia, salvo que traiga el «+» de otro país. */
+function internationalDigits(phone: string | null | undefined): string | null {
   const digits = (phone ?? "").replace(/\D/g, "");
   if (digits.length < 7) return null;
-  return `tel:+${digits.length === 10 ? `57${digits}` : digits}`;
+  return digits.length === 10 && !phone!.trim().startsWith("+") ? `57${digits}` : digits;
+}
+
+/** El teléfono de WhatsApp (`573001234567`) como enlace de llamada. */
+export function telHref(phone: string | null | undefined): string | null {
+  const digits = internationalDigits(phone);
+  return digits && `tel:+${digits}`;
+}
+
+/** El chat de WhatsApp con ese número: para escribirle o llamarlo por ahí (los de otro país). */
+export function whatsappHref(phone: string | null | undefined): string | null {
+  const digits = internationalDigits(phone);
+  return digits && `https://wa.me/${digits}`;
 }
 
 /** Waze, o el mapa del celular si no hay punto. */

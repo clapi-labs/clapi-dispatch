@@ -1,0 +1,1 @@
+ALTER TABLE "assignments" ADD COLUMN "courier_note" text;

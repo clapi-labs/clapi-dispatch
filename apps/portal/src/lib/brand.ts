@@ -14,8 +14,8 @@ export const BRAND = {
   client: {
     name: process.env.NEXT_PUBLIC_CLIENT_NAME || "Express Cali",
     initials: process.env.NEXT_PUBLIC_CLIENT_INITIALS || "EC",
-    /** Rojo de Express Cali, solo para su insignia. Cualquier color que se lea con texto blanco. */
-    primary: process.env.NEXT_PUBLIC_CLIENT_COLOR || "#E11D48",
+    /** El rojo del logo de Express Cali, para su insignia y el perfil de sus domiciliarios. Cualquier color que se lea con texto blanco. */
+    primary: process.env.NEXT_PUBLIC_CLIENT_COLOR || "#E81717",
     /** Su logo, servido desde `public/`. Vacío: la insignia con las iniciales. */
     logo: process.env.NEXT_PUBLIC_CLIENT_LOGO ?? "/brand/express-cali.png",
   },
