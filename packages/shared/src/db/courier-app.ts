@@ -605,6 +605,8 @@ export type AppHistoryItem = {
   code: string;
   restaurant: string;
   customerName: string | null;
+  /** El número del cliente, solo de lo que entregó. */
+  customerPhone: string | null;
   deliveryAddress: string;
   /** Lo que ganó con este servicio: el domicilio (con el recargo del datáfono) si lo entregó, el cobro de cancelación si lo cancelaron con cobro, 0 si no. */
   deliveryFee: number;
@@ -665,6 +667,7 @@ export async function courierAppHistory(courierId: number, now = new Date()): Pr
       code: trip.code,
       restaurant: trip.originRestaurantName,
       customerName: seen ? trip.customerName : null,
+      customerPhone: delivered ? trip.customerPhone : null,
       deliveryAddress: seen ? trip.deliveryAddress : (trip.deliveryZone ?? "Sin recoger"),
       deliveryFee: delivered ? trip.deliveryFee + trip.datafonoSurcharge : status === "cancelled" ? (trip.cancelFee ?? 0) : 0,
       collectAmount: collects ? (trip.valueToCollect ?? null) : null,

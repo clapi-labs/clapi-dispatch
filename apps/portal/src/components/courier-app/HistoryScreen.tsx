@@ -6,6 +6,7 @@ import { Banknote, ChevronRight, CreditCard, MapPin, Pin, Search, Store, User, X
 import { useEffect, useMemo, useState } from "react";
 
 import { NoteEditor, OrderNote } from "./OrderNote";
+import { ContactPhoneRow } from "./OrdersScreen";
 import { Card, Pill } from "./ui";
 
 const STATUS_META: Record<HistoryStatus, { label: string; tone: "ok" | "info" | "warn" | "danger" }> = {
@@ -206,8 +207,10 @@ function HistoryDetailSheet({ item, onClose, onNote }: { item: AppHistoryItem; o
           </div>
         </div>
 
-        {/* Cliente: solo el nombre. El teléfono es para entregar, no para después. */}
-        {item.customerName && (
+        {/* Cliente: con su número si lo entregó; si no, solo el nombre. */}
+        {item.customerPhone ? (
+          <ContactPhoneRow label="Cliente" phone={item.customerPhone} name={item.customerName} />
+        ) : item.customerName && (
           <div className="flex items-center gap-2 rounded-2xl bg-canvas px-3 py-2 ring-1 ring-line">
             <User size={15} className="shrink-0 text-ink-2" aria-hidden />
             <p className="min-w-0 flex-1 truncate text-xs font-bold text-ink">{item.customerName}</p>

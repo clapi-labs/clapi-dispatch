@@ -236,7 +236,9 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       await setAssignment(trip.id, { deliveredAt: new Date(), deliveryPlace: "customer" });
       const done = await everything();
       assert.ok(!done.includes("3204445566"), "entregado, el del restaurante ya no está");
-      assert.ok(!done.includes("3110000000"), "entregado, el del cliente ya no está en ninguna pantalla");
+      const open = (await (await home.GET()).text()) + (await (await finance.GET()).text());
+      assert.ok(!open.includes("3110000000"), "entregado, el del cliente ya no está en Pedidos ni en Finanzas");
+      assert.ok((await (await history.GET()).text()).includes("3110000000"), "queda solo en el Historial de hoy (31/12)");
     });
   });
 
@@ -335,16 +337,19 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(byCode["A-41"].paymentMethod, "efectivo");
       assert.equal(byCode["A-41"].notes, "Portón negro");
       assert.equal(byCode["A-41"].restaurant, "Resto");
+      assert.equal(byCode["A-41"].customerPhone, "3157894561", "lo entregado trae el número del cliente");
 
       assert.equal(byCode["A-42"].deliveryFee, 8500, "el recargo del datáfono es del domiciliario, como en Finanzas");
       assert.equal(byCode["A-42"].paymentMethod, "datafono");
 
       assert.equal(byCode["A-43"].status, "gate");
       assert.equal(byCode["A-43"].collectAmount, null, "ya venía pagado");
+      assert.equal(byCode["A-43"].customerPhone, "3157894561", "en portería también es entregado");
 
       assert.equal(byCode["A-44"].status, "undelivered");
       assert.equal(byCode["A-44"].deliveryFee, 0, "devuelto sin entregar no gana");
       assert.equal(byCode["A-44"].collectAmount, null, "no llegó a cobrar");
+      assert.equal(byCode["A-44"].customerPhone, null, "sin entregarlo no trae el teléfono");
       assert.equal(byCode["A-44"].customerName, "Laura Gómez", "ya lo había recogido: sabe quién es el cliente");
     });
 
@@ -356,7 +361,7 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
       assert.equal(item.status, "cancelled");
       assert.equal(item.deliveryFee, 3000);
       assert.equal(item.customerName, null);
-      assert.equal("customerPhone" in item, false, "el historial no trae teléfonos");
+      assert.equal(item.customerPhone, null, "sin entregarlo no trae el teléfono");
       assert.equal(item.deliveryAddress, "Sur", "solo la zona");
       assert.equal(item.notes, null);
     });

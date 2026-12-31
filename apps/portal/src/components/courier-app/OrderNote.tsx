@@ -12,8 +12,8 @@ const PAPER = "bg-[#fff3b0] text-[#4a3a00] shadow-[0_6px_14px_-6px_rgb(74_58_0/0
 /** El pin rojo que clava la nota, arriba a la izquierda. */
 function PushPin({ dropping = false }: { dropping?: boolean }) {
   return (
-    <span className="pointer-events-none absolute -top-3 left-3 z-10 -rotate-12" aria-hidden>
-      <Pin size={24} strokeWidth={1.8} className={`fill-danger text-danger ${dropping ? "animate-pin-drop" : ""}`} />
+    <span className="pointer-events-none absolute -top-2.5 left-3 z-10 -rotate-12" aria-hidden>
+      <Pin size={20} strokeWidth={1.8} className={`fill-danger text-danger ${dropping ? "animate-pin-drop" : ""}`} />
     </span>
   );
 }
