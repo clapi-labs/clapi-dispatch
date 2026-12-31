@@ -494,9 +494,9 @@ function doneText(action: string, code: string): string {
 }
 
 /** Tres colores llenos, para que con solo verlo sepa cómo va: verde a tiempo, amarillo ojo, rojo tarde. `--pulse` es el borde que pulsa. */
-const TIMING_GREEN = "bg-[#047857] text-white";
-const TIMING_YELLOW = "bg-[#f7b500] text-[#231a00] [--pulse:#f7b500]";
-const TIMING_RED = "bg-danger text-white [--pulse:var(--danger)]";
+const TIMING_GREEN = "bg-ok text-white";
+const TIMING_YELLOW = "bg-[#ffc933] text-[#231a00] [--pulse:#ffc933]";
+const TIMING_RED = "bg-[#ef4444] text-white [--pulse:#ef4444]";
 const TIMING_STYLE: Record<TimingTone, string> = {
   ok: TIMING_GREEN,
   tight: TIMING_YELLOW,
