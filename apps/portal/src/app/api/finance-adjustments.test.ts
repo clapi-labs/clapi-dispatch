@@ -3,7 +3,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 
 import { eq } from "drizzle-orm";
 
-import { db, deliverTrip, saveFinanceConfig, schema } from "@dispatch/shared/db";
+import { db, deliverTrip, saveFinanceConfig, schema, setTripDatafono } from "@dispatch/shared/db";
 import { closeTestDatabase, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, createCourier, getTrip, installMocks, params, request, resetMocks, restoreMocks, signedIn } from "@/test-support/portal-env";
@@ -43,9 +43,10 @@ type Body = { total: number; surchargeTotal: number; agencyShare: number; adjust
 const today = async () => (await (await settlement.GET()).json()) as Body;
 const week = async () => (await (await settlement.GET(new Request(`http://portal.test/api/settlement?semana=${weekStart(bogotaDate(Date.now()))}`))).json()) as Body;
 
-/** Un pedido entregado de verdad (con `deliverTrip`), pagado como se diga. */
+/** Un pedido entregado de verdad (con `deliverTrip`); con `datafono` el domiciliario marcó el botón antes de entregar. */
 async function deliveredWith(courierId: number, paymentMethod: "efectivo" | "datafono" | "transferencia", deliveryFee = 6_000) {
   const trip = await assignedTrip(courierId, { deliveryFee, paymentMethod });
+  if (paymentMethod === "datafono") assert.notEqual(await setTripDatafono(trip.id, true), null);
   assert.ok(await deliverTrip(trip.id, { place: "customer" }));
   return getTrip(trip.id);
 }
@@ -57,17 +58,21 @@ describe("ajustes en las cuentas (Postgres)", { skip: integrationSkip }, () => {
   });
 
   describe("recargo por datáfono", () => {
-    it("por defecto $1.000, solo con datáfono, y suma a lo generado de la moto", async () => {
+    it("por defecto $1.000, solo si el domiciliario marcó el datáfono, y suma a lo generado de la moto", async () => {
       const courier = await createCourier({ name: "Pedro", status: "available" });
       assert.equal((await deliveredWith(courier.id, "datafono")).datafonoSurcharge, 1_000);
       assert.equal((await deliveredWith(courier.id, "efectivo")).datafonoSurcharge, 0);
+      // El restaurante dijo datáfono, pero nadie lo marcó: no es datáfono.
+      const unmarked = await assignedTrip(courier.id, { deliveryFee: 0, paymentMethod: "datafono" });
+      assert.ok(await deliverTrip(unmarked.id, { place: "customer" }));
+      assert.equal((await getTrip(unmarked.id)).datafonoSurcharge, 0);
       const body = await today();
       assert.deepEqual([body.total, body.surchargeTotal], [13_000, 1_000]);
       assert.equal(body.couriers[0].earned, 13_000);
       assert.equal(body.couriers[0].agencyShare, 1_300);
     });
 
-    it("la central lo cambia en Tarifas; aplica a las entregas desde ahí y 0 lo apaga", async () => {
+    it("la central lo cambia en Tarifas; aplica a lo que se marque desde ahí y 0 lo apaga", async () => {
       const courier = await createCourier({ status: "available" });
       const before = await deliveredWith(courier.id, "datafono");
       const put = (body: unknown) => config.PUT(request("PUT", "/api/settlement/config", { body }));

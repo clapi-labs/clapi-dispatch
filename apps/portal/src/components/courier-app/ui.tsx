@@ -1,12 +1,13 @@
 import type { AppTone } from "@dispatch/shared/domain/courier-app";
+import { useId } from "react";
 
 /** Los colores de cada estado, con texto al lado: el color orienta, nunca es la única señal. */
 export const TONE: Record<AppTone, string> = {
-  new: "bg-clapi-soft text-clapi",
-  info: "bg-courier-soft text-courier-ink",
-  ok: "bg-ok-soft text-ok",
-  warn: "bg-warn-soft text-warn",
-  danger: "bg-danger-soft text-danger",
+  new: "border border-line bg-surface text-clapi",
+  info: "border border-line bg-surface text-courier-ink",
+  ok: "border border-line bg-surface text-ok",
+  warn: "border border-line bg-surface text-warn",
+  danger: "border border-line bg-surface text-danger",
 };
 
 export function Pill({ tone, children }: { tone: AppTone; children: React.ReactNode }) {
@@ -21,6 +22,30 @@ export function Card({ children, className = "" }: { children: React.ReactNode; 
   );
 }
 
+/** Las franjas del logo de Express Cali: curvas que van del rojo oscuro al vivo sobre negro. `wide` es la portada del perfil. */
+export function BrandStripes({ wide = false }: { wide?: boolean }) {
+  const id = useId();
+  const [w, h] = wide ? [360, 96] : [100, 100];
+  const bands = wide
+    ? ["M-10 -8 C70 34 190 44 370 20 L370 34 C200 60 70 58 -10 26 Z", "M-10 48 C90 82 220 78 370 50 L370 58 C250 92 150 104 60 104 L-10 104 Z", "M370 70 C320 78 280 88 246 104 L282 104 C310 92 340 84 370 80 Z"]
+    : ["M12 -4 C32 24 62 34 104 36 L104 48 C62 48 24 40 -4 20 Z", "M-4 40 C24 56 64 58 104 55 L104 60 C70 66 44 78 14 104 L-4 104 Z", "M104 68 C80 72 58 84 42 104 L54 104 C68 90 86 80 104 77 Z"];
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid slice" className="absolute inset-0 h-full w-full" aria-hidden>
+      <defs>
+        <linearGradient id={id} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="var(--client)" />
+          <stop offset="1" stopColor="color-mix(in srgb, var(--client) 45%, black)" />
+        </linearGradient>
+      </defs>
+      <rect width={w} height={h} fill="#141414" />
+      {bands.map((d) => (
+        <path key={d} d={d} fill={`url(#${id})`} />
+      ))}
+    </svg>
+  );
+}
+
+/** El domiciliario, con los colores de su empresa: negro, blanco y un aro del color del cliente (el rojo de Express Cali). */
 export function Avatar({
   name,
   photo,
@@ -46,18 +71,19 @@ export function Avatar({
       alt={name}
       width={size}
       height={size}
-      className={`shrink-0 rounded-full object-cover ${onDark ? "ring-2 ring-gold/60" : "ring-2 ring-clapi-soft"}`}
+      className={`shrink-0 rounded-full object-cover ring-2 ring-client ${onDark ? "" : "ring-offset-3 ring-offset-surface"}`}
       style={{ width: size, height: size }}
     />
   ) : (
     <span
-      className={`flex shrink-0 items-center justify-center rounded-full font-extrabold tracking-tight ${
-        onDark ? "bg-clapi text-white ring-2 ring-gold/60" : "bg-clapi text-white ring-2 ring-clapi-soft"
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full font-extrabold tracking-tight text-white ring-2 ring-client ${
+        onDark ? "bg-black" : "bg-black ring-offset-3 ring-offset-surface"
       }`}
       style={{ width: size, height: size, fontSize }}
       aria-hidden
     >
-      {initials}
+      <BrandStripes />
+      <span className="relative [text-shadow:0_1px_3px_rgb(0_0_0/0.55)]">{initials}</span>
     </span>
   );
 }

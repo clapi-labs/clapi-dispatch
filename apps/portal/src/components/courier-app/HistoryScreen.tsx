@@ -2,10 +2,10 @@
 
 import type { AppHistoryItem, HistoryStatus } from "@dispatch/shared/db";
 import { clock, pesos } from "@dispatch/shared/domain/courier-app";
-import { Banknote, ChevronRight, CreditCard, MapPin, Search, Store, User, X } from "lucide-react";
+import { Banknote, ChevronRight, CreditCard, MapPin, Pin, Search, Store, User, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-
+import { NoteEditor, OrderNote } from "./OrderNote";
 import { Card, Pill } from "./ui";
 
 const STATUS_META: Record<HistoryStatus, { label: string; tone: "ok" | "info" | "warn" | "danger" }> = {
@@ -122,10 +122,11 @@ export function HistoryScreen() {
                       <span className="shrink-0 text-[11px] font-medium text-ink-3 tabular-nums">{clock(item.at)}</span>
                       <Pill tone={meta.tone}>{meta.label}</Pill>
                       {item.collectAmount !== null && (
-                        <span className="rounded-full bg-gold-soft px-2 py-0.5 text-[11px] font-bold text-gold-ink tabular-nums">
+                        <span className="text-[11px] font-semibold text-ink-2 tabular-nums">
                           Cobro {pesos(item.collectAmount)}
                         </span>
                       )}
+                      {item.courierNote && <Pin size={13} strokeWidth={2.4} className="shrink-0 text-danger" aria-label="Con nota" />}
                     </div>
                   </div>
 
@@ -141,14 +142,26 @@ export function HistoryScreen() {
       </div>
 
       {/* Hoja de detalle completo del pedido */}
-      {selected && <HistoryDetailSheet item={selected} onClose={() => setSelected(null)} />}
+      {selected && (
+        <HistoryDetailSheet
+          item={selected}
+          onClose={() => setSelected(null)}
+          onNote={(courierNote) => {
+            setSelected({ ...selected, courierNote });
+            setItems((prev) => prev?.map((i) => (i.id === selected.id ? { ...i, courierNote } : i)) ?? null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function HistoryDetailSheet({ item, onClose }: { item: AppHistoryItem; onClose: () => void }) {
+function HistoryDetailSheet({ item, onClose, onNote }: { item: AppHistoryItem; onClose: () => void; onNote: (note: string | null) => void }) {
+  const [writing, setWriting] = useState(false);
+  const [pinned, setPinned] = useState(false);
   const meta = STATUS_META[item.status];
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-end bg-clapi-deep/60 backdrop-blur-[2px]"
       role="dialog"
@@ -203,15 +216,13 @@ function HistoryDetailSheet({ item, onClose }: { item: AppHistoryItem; onClose: 
 
         {/* Valores: Domicilio + Efectivo/Datáfono a cobrar */}
         <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-2xl bg-clapi-soft/75 px-3 py-2.5 ring-1 ring-clapi/15">
+          <div className="rounded-2xl bg-canvas px-3 py-2.5 ring-1 ring-line">
             <p className="text-[10px] font-bold uppercase tracking-wide text-ink-3">Valor domicilio</p>
-            <p className="mt-0.5 text-lg font-extrabold tabular-nums text-clapi">{pesos(item.deliveryFee)}</p>
+            <p className="mt-0.5 text-base font-extrabold tabular-nums text-clapi">{pesos(item.deliveryFee)}</p>
           </div>
 
           <div
-            className={`rounded-2xl px-3 py-2.5 ring-1 ${
-              item.collectAmount !== null ? "bg-gold-soft ring-gold/50" : "bg-canvas ring-line"
-            }`}
+            className="rounded-2xl bg-canvas px-3 py-2.5 ring-1 ring-line"
           >
             <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-ink-3">
               {item.paymentMethod === "datafono" ? <CreditCard size={11} aria-hidden /> : <Banknote size={11} aria-hidden />}
@@ -221,7 +232,7 @@ function HistoryDetailSheet({ item, onClose }: { item: AppHistoryItem; onClose: 
                   : "Efectivo a cobrar"
                 : "Pago del pedido"}
             </p>
-            <p className="mt-0.5 text-lg font-extrabold tabular-nums text-ink">
+            <p className="mt-0.5 text-base font-extrabold tabular-nums text-ink">
               {item.collectAmount !== null ? pesos(item.collectAmount) : "Ya pagado"}
             </p>
           </div>
@@ -229,11 +240,33 @@ function HistoryDetailSheet({ item, onClose }: { item: AppHistoryItem; onClose: 
 
         {item.notes && (
           <p className="rounded-xl bg-sunken px-3 py-2 text-xs leading-relaxed text-ink-2">
-            <strong className="text-ink">Nota: </strong>
+            <strong className="text-ink">Indicaciones: </strong>
             {item.notes}
           </p>
         )}
+
+        <OrderNote
+          key={pinned ? "fresh" : "note"}
+          note={item.courierNote}
+          fresh={pinned}
+          onEdit={() => {
+            setPinned(false);
+            setWriting(true);
+          }}
+        />
       </div>
     </div>
+    {writing && (
+      <NoteEditor
+        target={{ tripId: item.id, code: item.code, note: item.courierNote }}
+        onClose={() => setWriting(false)}
+        onSaved={(note) => {
+          onNote(note);
+          setWriting(false);
+          setPinned(note !== null);
+        }}
+      />
+    )}
+    </>
   );
 }

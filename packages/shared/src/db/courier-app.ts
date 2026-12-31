@@ -14,6 +14,7 @@ import { duesDeadline, duesStatus, type DuesStatus } from "../domain/weekly-dues
 import { bogotaDate, dayStart, DAY_NAMES, weekRange } from "../domain/week";
 import { db } from "./client";
 import { courierRoute, openReturnStops, type CourierRouteStop } from "./courier-route";
+import { getFinanceConfig } from "./finance";
 import { recentCourierNotices, type CourierNotice } from "./courier-push";
 import { courierRouteEtas, routeEditState } from "./route-edit";
 import { getServiceSchedule } from "./service-hours";
@@ -279,7 +280,13 @@ export type AppTrip = {
     method: string | null;
     /** El restaurante dijo que paga con datáfono: lo recoge allá. */
     needsDatafono: boolean;
+    /** Marcó el botón «Datáfono»: el pedido lleva el recargo y Finanzas lo suma a su domicilio. */
+    datafono: boolean;
+    /** Lo que suma a su domicilio si lo marca (`settings.finance_config`); 0 = sin recargo, y el botón no sale. */
+    datafonoFee: number;
   };
+  /** La nota que él mismo le puso al pedido. */
+  courierNote: string | null;
   /** Un encargo: lo que pidió el restaurante, tal cual. */
   errandText: string | null;
   /** Es el pedido al que le toca (su parada es la primera de la ruta). Solo en ese hay botones: la
@@ -352,6 +359,7 @@ function tripView(
   row: { trip: typeof trips.$inferSelect; assignment: typeof assignments.$inferSelect; restaurant: { detail: string | null; phone?: string | null } | null },
   route: readonly TurnStop[],
   position: LatLng | null = null,
+  datafonoFee = 0,
 ): AppTrip {
   const { trip, assignment } = row;
   const phase = tripPhase({ ...assignment, status: trip.status });
@@ -392,7 +400,10 @@ function tripView(
       collect: collects ? (trip.valueToCollect ?? null) : null,
       method: collects ? trip.paymentMethod : null,
       needsDatafono: trip.paymentMethod === "datafono",
+      datafono: trip.datafonoSurcharge > 0,
+      datafonoFee,
     },
+    courierNote: assignment.courierNote,
     errandText: kind === "errand" ? trip.notes : null,
     current,
     actions: current ? appActionsFor(phase, kind) : appActionsOutOfTurn(phase, kind),
@@ -437,7 +448,7 @@ function stepTiming(trip: typeof trips.$inferSelect, assignment: typeof assignme
 
 /** Los pedidos abiertos del domiciliario en el orden de su ruta; el resto, por asignación. */
 export async function courierAppTrips(courierId: number, knownRoute?: CourierRouteStop[], at?: LatLng | null): Promise<AppTrip[]> {
-  const [rows, route, [me]] = await Promise.all([
+  const [rows, route, [me], finance] = await Promise.all([
     db
       .select({ trip: trips, assignment: assignments, restaurantDetail: restaurants.pickupDetail, restaurantPhone: restaurants.phone })
       .from(assignments)
@@ -447,6 +458,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
       .orderBy(asc(assignments.assignedAt)),
     knownRoute ?? courierRoute(courierId),
     at !== undefined ? Promise.resolve([at]) : db.select({ lat: couriers.lat, lng: couriers.lng }).from(couriers).where(eq(couriers.id, courierId)).limit(1),
+    getFinanceConfig(),
   ]);
   // Sin posición no se calcula el viaje: el reloj dice solo la hora.
   const here = me && me.lat !== null && me.lng !== null ? { lat: me.lat, lng: me.lng } : null;
@@ -454,7 +466,7 @@ export async function courierAppTrips(courierId: number, knownRoute?: CourierRou
   route.forEach((s, i) => {
     if (s.tipo !== "B" && !position.has(s.pedido)) position.set(s.pedido, i);
   });
-  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { detail: r.restaurantDetail, phone: r.restaurantPhone } }, route, here));
+  const views = rows.map((r) => tripView({ trip: r.trip, assignment: r.assignment, restaurant: { detail: r.restaurantDetail, phone: r.restaurantPhone } }, route, here, finance.datafonoSurcharge));
   // Lo que la ruta conoce, en su orden; lo demás (un encargo, un pedido que espera) al final, por asignación.
   return views
     .map((v, i) => ({ v, at: position.get(v.id) ?? Number.MAX_SAFE_INTEGER, i }))
@@ -603,7 +615,19 @@ export type AppHistoryItem = {
   /** Cuándo se cerró (ISO). */
   at: string;
   notes: string | null;
+  /** La nota que él mismo le puso. */
+  courierNote: string | null;
 };
+
+/** Guarda (o quita, con `null`) su nota en un pedido suyo, abierto o ya cerrado. `false` si no es suyo. */
+export async function saveCourierNote(courierId: number, tripId: number, note: string | null): Promise<boolean> {
+  const saved = await db
+    .update(assignments)
+    .set({ courierNote: note })
+    .where(and(eq(assignments.tripId, tripId), eq(assignments.courierId, courierId)))
+    .returning({ id: assignments.id });
+  return saved.length > 0;
+}
 
 /**
  * Los servicios de este domiciliario que se cerraron en la jornada de `now` (la misma de «Finanzas»,
@@ -648,6 +672,7 @@ export async function courierAppHistory(courierId: number, now = new Date()): Pr
       status,
       at: at.toISOString(),
       notes: seen ? trip.notes : null,
+      courierNote: assignment.courierNote,
     };
   });
   return items.sort((a, b) => b.at.localeCompare(a.at));

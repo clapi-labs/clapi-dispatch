@@ -16,7 +16,7 @@ import { Avatar, ConfirmSheet } from "./ui";
 
 /**
  * Cabecera oscura compacta (#0D0B14) alineada con Dispatch:
- * avatar + nombre + switch de turno en marca + pill de conexión de tamaño fijo
+ * avatar + nombre + switch de turno verde prendido, gris apagado + pill de conexión de tamaño fijo
  * («En línea» / «Sin señal») para que el header nunca salte.
  */
 export function CourierHeader() {
@@ -90,16 +90,16 @@ export function CourierHeader() {
           >
             <span
               className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                paused ? "bg-danger" : ending ? "bg-warn" : on ? "bg-clapi" : "bg-white/20"
+                paused ? "bg-danger" : ending ? "bg-warn" : on ? "bg-ok" : "bg-white/20"
               }`}
             >
               <span
                 className={`h-3 w-3 rounded-full shadow-xs transition-transform ${
-                  on ? "translate-x-3 bg-gold" : ending ? "translate-x-3 bg-white" : "bg-white/80"
+                  on || ending ? "translate-x-3 bg-white" : "bg-white/80"
                 }`}
               />
             </span>
-            <span className={paused ? "text-danger" : ending ? "text-gold" : on ? "text-white/95" : "text-white/55"}>
+            <span className={paused ? "text-danger" : ending ? "text-white/80" : on ? "text-white/95" : "text-white/55"}>
               {paused ? "En pausa" : ending ? "Terminando" : on ? "En turno" : "Fuera de turno"}
             </span>
           </button>

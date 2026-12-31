@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
-import { db, declareReturnDebt, courierRoute, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema } from "@dispatch/shared/db";
+import { db, declareReturnDebt, courierRoute, declineTrip, endShift, keepShift, getCourierOnboardingState, getReturnDebt, openTripCondition, owesDues, resolveReturnDebtGroup, returnGroupDebtIds, schema, setTripDatafono } from "@dispatch/shared/db";
 import { canDo, debtFree, outOfTurnMessage, routeLineText, tripInTurn, tripPhase, type AppActionId } from "@dispatch/shared";
 
 import { isMine, mark, markDelivered, markNoAnswer, markPicked, markReturned } from "@/bot/courier";
@@ -19,6 +19,8 @@ import { conversationForOutbound, updateConversation } from "@/db/queries/conver
 export type CourierAppInput =
   | { action: AppActionId; tripId: number }
   | { action: "debt_done"; debtId: number }
+  /** El botón «Datáfono»: marcarlo (`on`) o quitarlo, en cualquier momento mientras el servicio siga abierto. */
+  | { action: "datafono"; tripId: number; on: boolean }
   | { action: "shift_on" | "shift_off" };
 
 export type CourierAppResult = { ok: true } | { ok: false; reason: "stale" | "not_mine" | "blocked" | "out_of_turn" | "unknown"; message: string };
@@ -62,6 +64,11 @@ export async function performCourierAppAction(courierId: number, input: CourierA
     .limit(1);
   // Un segundo toque (o la central ya lo marcó): el servicio ya cambió, no hay nada que hacer.
   if (!row) return { ok: true };
+  // El datáfono se marca o se quita cuando quiera, sin esperar su turno en la ruta.
+  if (input.action === "datafono") {
+    if (row.trip.kind !== "delivery") return { ok: false, reason: "stale", message: STALE };
+    return (await setTripDatafono(tripId, input.on)) === null ? { ok: false, reason: "stale", message: STALE } : { ok: true };
+  }
   const phase = tripPhase({ ...row.assignment, status: row.trip.status });
   if (!canDo(phase, row.trip.kind, input.action)) return { ok: false, reason: "stale", message: STALE };
   // Cancelar no es un paso de la ruta: se puede en cualquier momento.

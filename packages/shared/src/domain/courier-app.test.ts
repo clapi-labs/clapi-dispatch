@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { agoShort, appActionsFor, appActionsOutOfTurn, canDo, debtFree, debtInTurn, deliveryPlace, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, type TurnStop } from "./courier-app";
+import { agoShort, appActionsFor, appActionsOutOfTurn, canDo, cleanCourierNote, COURIER_NOTE_MAX, debtFree, debtInTurn, deliveryPlace, isAppActionId, navigationLinks, needsCollection, outOfTurnMessage, pesos, revealsCustomer, telHref, tripInTurn, whatsappHref, type TurnStop } from "./courier-app";
 
 describe("pasos del domiciliario en la app", () => {
   it("un pedido nuevo muestra «Ya recogí» y «Cancelar pedido», nada más: «en camino» lo marca el GPS", () => {
@@ -146,6 +146,25 @@ describe("textos y enlaces", () => {
     assert.equal(telHref("3001234567"), "tel:+573001234567");
     assert.equal(telHref(null), null);
     assert.equal(telHref("123"), null);
+    assert.equal(telHref("+45 12345678"), "tel:+4512345678");
+  });
+
+  it("la nota del pedido se guarda sin sobras, vacía la quita y tiene un límite", () => {
+    assert.equal(cleanCourierNote("  Pagó en efectivo\r\n\n\nvuelto 5.000 "), "Pagó en efectivo\nvuelto 5.000");
+    assert.equal(cleanCourierNote("  \n "), null);
+    assert.equal(cleanCourierNote(null), null);
+    assert.equal(cleanCourierNote("a".repeat(COURIER_NOTE_MAX))?.length, COURIER_NOTE_MAX);
+    assert.equal(cleanCourierNote("a".repeat(COURIER_NOTE_MAX + 1)), undefined);
+    assert.equal(cleanCourierNote(5), undefined);
+  });
+
+  it("WhatsApp abre el chat con el indicativo: el 57 si no trae, el suyo si es de otro país", () => {
+    assert.equal(whatsappHref("300 123 4567"), "https://wa.me/573001234567");
+    assert.equal(whatsappHref("573001234567"), "https://wa.me/573001234567");
+    assert.equal(whatsappHref("+1 305 555 0100"), "https://wa.me/13055550100");
+    assert.equal(whatsappHref("+45 12345678"), "https://wa.me/4512345678");
+    assert.equal(whatsappHref(null), null);
+    assert.equal(whatsappHref("123"), null);
   });
 
   it("Waze y el mapa usan el punto si lo hay, y la dirección si no", () => {
