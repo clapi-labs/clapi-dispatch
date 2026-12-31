@@ -158,7 +158,6 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
   - Frases de portería con negación («no hay portería», «sin portería») no se probaron contra el lector de puertas.
 
 **Despacho**
-- Cuota justa: la equidad usa el promedio de entregas del grupo; debería usar la cuota 1/N del turno y la hora real desde la que cada moto está disponible (`cuota`, `disponible_desde_ts` en `apps/bot/src/dispatch/engine-request.ts`).
 - Tiempos de Google para las 3 finalistas: por decidir si vale la pena frente a OSRM (costo por pedido, modo moto en Colombia, términos de caché).
 - Registrar los reportes de GPS descartados (identificador desconocido, precisión de más de 100 m) y mostrarlos en el portal: hoy `/api/gps` no deja rastro.
 - Margen de unos 300 m en el borde de un rango de la tabla de tarifas.

@@ -229,7 +229,7 @@ describe("ciclo de vida del viaje (Postgres)", { skip: integrationSkip }, () => 
     for (const mode of ["shadow", "queue"]) {
       it(`una fila vieja con «${mode}» se lee como auto y conserva sus ajustes`, async () => {
         await save({ mode, radioKm: 6, multipedido: false });
-        assert.deepEqual(await config.getEngineConfig(), { mode: "auto", radioKm: 6, multipedido: false });
+        assert.deepEqual(await config.getEngineConfig(), { mode: "auto", radioKm: 6, multipedido: false, equidadAlConectarse: true });
       });
     }
 

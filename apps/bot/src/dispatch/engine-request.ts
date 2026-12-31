@@ -15,8 +15,8 @@ import {
  * Arma la petición a `POST /evaluar` (contrato en docs/ALGORITMO.md) con lo
  * que hay en la base. Pura: sin red ni base, para poder probarla sola.
  *
- * Lo que la base todavía no tiene se aproxima, y se dice dónde:
- * - Sin la cuota 1/N del turno, la cuota es el promedio de entregas del grupo.
+ * La cuota es el promedio de la cuenta del grupo; cada moto arranca en ese
+ * promedio al conectarse (dispatch/equity.ts).
  */
 
 type LatLng = { lat: number; lng: number };
@@ -49,6 +49,7 @@ export type SnapshotCourier = {
   locationMoving?: boolean | null;
   /** Con prioridad (administrador de la agencia o moto marcada con «Prioridad», #120): el engine le da `VENTAJA_ADMIN`. */
   priority?: boolean;
+  /** Su cuenta para la equidad: los viajes de hoy más con lo que arrancó al conectarse. */
   deliveriesThisShift: number;
   shiftStartedAt: Date | null;
   lastDeliveredAt: Date | null;
