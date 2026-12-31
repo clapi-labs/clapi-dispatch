@@ -93,7 +93,7 @@ const trips: Trip[] = [
   trip({ status: "en_route", originRestaurantName: "La Brasa Roja", deliveryAddress: "Av. 6N #28-10, Granada", paymentMethod: "transferencia", requiresCashReturn: false, createdAt: ago(40), assignedAt: ago(28), seenAt: ago(26), pickedUpAt: ago(14), valueToCollect: 64_500, deliveryFee: 8_000, ...courierOf(4) }),
   // Entregados hoy.
   trip({ status: "delivered", originRestaurantName: "Donde Lucho", deliveryAddress: "Cra 100 #11-60, Ciudad Jardín", createdAt: ago(130), assignedAt: ago(125), deliveredAt: ago(104), ...courierOf(1) }),
-  trip({ status: "delivered", originRestaurantName: "Pizzería Napoli", deliveryAddress: "Calle 9 #43-12, San Fernando", paymentMethod: "transferencia", requiresCashReturn: false, createdAt: ago(160), assignedAt: ago(155), deliveredAt: ago(131), deliveryPlace: "gate", valueToCollect: 39_000, ...courierOf(2) }),
+  trip({ status: "delivered", originRestaurantName: "Pizzería Napoli", deliveryAddress: "Calle 9 #43-12, San Fernando", paymentMethod: "transferencia", requiresCashReturn: false, createdAt: ago(160), assignedAt: ago(155), deliveredAt: ago(131), deliveryPlace: "gate", courierNote: "Lo recibió el portero de la noche", valueToCollect: 39_000, ...courierOf(2) }),
   trip({ status: "delivered", originRestaurantName: "Sushi Cali", deliveryAddress: "Cra 4 #12-41, Centro", createdAt: ago(200), assignedAt: ago(196), deliveredAt: ago(170), valueToCollect: 72_000, deliveryFee: 7_000, ...courierOf(3) }),
   trip({ status: "delivered", originRestaurantName: "La Brasa Roja", deliveryAddress: "Calle 70N #2A-30, Chipichape", createdAt: ago(250), assignedAt: ago(245), deliveredAt: ago(220), valueToCollect: 56_000, deliveryFee: 8_000, ...courierOf(4) }),
 ];

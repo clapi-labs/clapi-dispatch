@@ -73,6 +73,7 @@ async function bindCourier(tripId: number, courierId: number, from: ("available"
         undeliveredAt: null,
         deliveredAt: null,
         deliveryPlace: null,
+        courierNote: null,
         returnStartedAt: null,
         finishedAt: null,
       },
@@ -347,20 +348,16 @@ export async function keepShift(courierId: number): Promise<void> {
  * asigna el engine en el siguiente tick. Un pendiente de regreso (el datáfono,
  * la plata) no lo deja ocupado. `false` si el viaje ya no estaba en ruta (un
  * doble toque, o el portal y el motorizado marcándolo a la vez): no es un
- * error, ya se hizo. Si el cliente pagó con datáfono, queda el recargo de ese
- * momento (docs/INTERVENCION-MANUAL.md, «Ajustes en las cuentas»).
+ * error, ya se hizo. El recargo por datáfono no se toca aquí: lo deja el botón
+ * de la app (`setTripDatafono`) o la central al ajustar el valor.
  */
 export async function deliverTrip(tripId: number, { place }: { place: DeliveryPlace }): Promise<boolean> {
   const now = new Date();
-  // Con datáfono, el recargo de ese momento queda en el viaje (finance.ts).
-  const { datafonoSurcharge } = await getFinanceConfig();
-
   const [trip] = await db
     .update(trips)
     .set({
       status: "delivered",
       updatedAt: now,
-      datafonoSurcharge: sql`case when ${trips.paymentMethod} = 'datafono' then ${datafonoSurcharge}::int else 0 end`,
     })
     .where(and(eq(trips.id, tripId), eq(trips.status, "en_route")))
     .returning({ id: trips.id });
@@ -376,4 +373,24 @@ export async function deliverTrip(tripId: number, { place }: { place: DeliveryPl
   // Donde paró a entregar enseña el punto de la dirección. Si falla, la entrega igual quedó.
   await learnFromDelivery(tripId, now).catch((error) => console.error("[direcciones] no se pudo aprender de la entrega:", error));
   return true;
+}
+
+/**
+ * El botón «Datáfono» de la app (docs/APP-MOTORIZADOS.md): lo marca o lo
+ * desmarca el domiciliario, al recoger o al entregar, las veces que quiera
+ * mientras el servicio siga abierto. Marcado, el viaje lleva el recargo de ese
+ * momento (`settings.finance_config`) y Finanzas lo suma al domicilio; sin
+ * marcar, no hay recargo. Devuelve el recargo que quedó, o `null` si el viaje
+ * ya no está abierto (entregado, cancelado): después solo lo cambia la central
+ * con «Ajustar valor».
+ */
+export async function setTripDatafono(tripId: number, on: boolean): Promise<number | null> {
+  const { datafonoSurcharge } = await getFinanceConfig();
+  const surcharge = on ? datafonoSurcharge : 0;
+  const [trip] = await db
+    .update(trips)
+    .set({ datafonoSurcharge: surcharge, updatedAt: new Date() })
+    .where(and(eq(trips.id, tripId), openTripCondition()))
+    .returning({ id: trips.id });
+  return trip ? surcharge : null;
 }

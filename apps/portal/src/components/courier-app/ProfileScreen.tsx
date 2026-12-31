@@ -12,7 +12,7 @@ import { useCourierApp } from "./CourierProvider";
 import { PushCard } from "./PushCard";
 import { type PreferredNav, forgetLocalPhoto, removePhoto, uploadPhoto, useLocalAvatar, usePreferredNav } from "./prefs";
 import { clearBackup } from "./session-backup";
-import { Avatar, Card, ConfirmSheet, Pill } from "./ui";
+import { Avatar, BrandStripes, Card, ConfirmSheet, Pill } from "./ui";
 
 const STATUS_BADGE = {
   available: { tone: "ok" as const, label: "En turno · Libre" },
@@ -134,7 +134,10 @@ export function ProfileScreen() {
 
       <div className="flex flex-1 flex-col gap-3.5 p-4">
         {/* Tarjeta de identidad y avatar editable */}
-        <Card className="flex flex-col items-center py-6 text-center">
+        <Card className="relative flex flex-col items-center overflow-hidden pt-11 pb-6 text-center">
+          <div className="absolute inset-x-0 top-0 h-24">
+            <BrandStripes wide />
+          </div>
           <div className="relative">
             <Avatar name={courier?.name ?? "Domiciliario"} photo={photo} size={88} />
             <button
@@ -142,7 +145,7 @@ export function ProfileScreen() {
               onClick={() => fileRef.current?.click()}
               aria-label="Cambiar foto de perfil"
               disabled={savingPhoto}
-              className="ease-ui absolute right-0 bottom-0 flex h-9 w-9 items-center justify-center rounded-full bg-gold text-clapi-deep shadow-md ring-2 ring-surface active:scale-95"
+              className="ease-ui absolute right-0 bottom-0 flex h-9 w-9 items-center justify-center rounded-full bg-client text-white shadow-md ring-2 ring-surface active:scale-95"
             >
               <Camera size={17} strokeWidth={2.4} aria-hidden />
             </button>
@@ -150,14 +153,20 @@ export function ProfileScreen() {
           </div>
 
           <h2 className="mt-3.5 text-xl font-extrabold tracking-[-0.02em] text-ink">{courier?.name ?? "Cargando…"}</h2>
-          <p className="mt-0.5 text-xs font-semibold text-ink-3">Domiciliario · {BRAND.client.name}</p>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-ink-2">
+            {BRAND.client.logo && (
+              // eslint-disable-next-line @next/next/no-img-element -- el logo del cliente, servido desde public/
+              <img src={BRAND.client.logo} alt="" className="h-5 w-5 rounded-full object-contain" />
+            )}
+            Domiciliario de {BRAND.client.name}
+          </p>
 
           <div className="mt-3 flex items-center gap-2">
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={savingPhoto}
-              className="ease-ui rounded-full bg-clapi-soft px-3.5 py-1.5 text-xs font-bold text-clapi active:scale-95"
+              className="ease-ui rounded-full bg-clapi-deep px-3.5 py-1.5 text-xs font-bold text-white active:scale-95"
             >
               {savingPhoto ? "Guardando…" : photo ? "Cambiar foto" : "Subir foto"}
             </button>

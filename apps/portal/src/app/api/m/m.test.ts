@@ -28,6 +28,8 @@ let askLink: typeof import("./enlace/route");
 let backup: typeof import("./respaldo/route");
 let restore: typeof import("./restaurar/route");
 let foto: typeof import("./foto/route");
+let nota: typeof import("./nota/route");
+let tripsRoute: typeof import("../trips/route");
 
 before(async () => {
   if (integrationSkip) return;
@@ -44,6 +46,8 @@ before(async () => {
   backup = await import("./respaldo/route");
   restore = await import("./restaurar/route");
   foto = await import("./foto/route");
+  nota = await import("./nota/route");
+  tripsRoute = await import("../trips/route");
 });
 
 beforeEach(async () => {
@@ -172,6 +176,45 @@ describe("app del domiciliario (Postgres)", { skip: integrationSkip }, () => {
     await setAssignment(trip.id, { notifiedAt: new Date() });
     return trip;
   }
+
+  describe("nota del pedido", () => {
+    const post = (tripId: unknown, note: unknown) => nota.POST(request("POST", "/api/m/nota", { body: { tripId, note } }));
+
+    it("la pone antes de recoger, la cambia ya entregado, la ve la central y la puede quitar", async () => {
+      const courier = await withApp({ status: "busy" });
+      await signIn("3001112233");
+      const trip = await knownTrip(courier.id, { code: "A-31" });
+      assert.equal((await post(trip.id, "  Pagó en efectivo ")).status, 200);
+      assert.equal((await (await home.GET()).json()).trips[0].courierNote, "Pagó en efectivo");
+
+      const board = JSON.stringify(await (await tripsRoute.GET()).json());
+      assert.ok(board.includes('"courierNote":"Pagó en efectivo"'));
+
+      const now = new Date();
+      await setAssignment(trip.id, { pickedUpAt: now, deliveredAt: now, finishedAt: now });
+      await db.update(schema.trips).set({ status: "delivered" }).where(eq(schema.trips.id, trip.id));
+      assert.equal((await post(trip.id, "Al final, transferencia")).status, 200);
+      const [item] = await (await history.GET()).json();
+      assert.equal(item.courierNote, "Al final, transferencia");
+
+      assert.equal((await post(trip.id, "")).status, 200);
+      assert.equal((await (await history.GET()).json())[0].courierNote, null);
+    });
+
+    it("sin sesión: 401; en un pedido de otro: 404; muy larga o sin pedido: 400", async () => {
+      const courier = await withApp();
+      const other = await createCourier({ phone: "573004445566", status: "busy" });
+      const theirs = await knownTrip(other.id);
+      assert.equal((await post(theirs.id, "hola")).status, 401);
+      await signIn("3001112233");
+      assert.ok(courier);
+      assert.equal((await post(theirs.id, "hola")).status, 404);
+      assert.equal((await post(theirs.id, "a".repeat(201))).status, 400);
+      assert.equal((await post("1", "hola")).status, 400);
+      const [row] = await db.select({ note: schema.assignments.courierNote }).from(schema.assignments).where(eq(schema.assignments.tripId, theirs.id));
+      assert.equal(row.note, null);
+    });
+  });
 
   describe("teléfonos", () => {
     it("los dos teléfonos, el del restaurante y el del cliente, se ven mientras el pedido está abierto (22/12), antes y después de recoger", async () => {

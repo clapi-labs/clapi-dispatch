@@ -50,7 +50,7 @@ export function PushBanner() {
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-3 bg-gold-soft px-4 py-2.5 text-xs text-gold-ink">
+    <div className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2.5 text-xs text-ink">
       <BellRing size={18} className="shrink-0" aria-hidden />
       <p className="min-w-0 flex-1 font-semibold">{error ?? text}</p>
       {status === "off" && (

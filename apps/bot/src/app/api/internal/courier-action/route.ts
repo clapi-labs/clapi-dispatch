@@ -18,12 +18,13 @@ const positive = (value: unknown): value is number => typeof value === "number" 
 export async function POST(request: Request) {
   if (!isInternal(request)) return new Response("Unauthorized", { status: 401 });
 
-  const body = (await request.json().catch(() => null)) as { courierId?: unknown; action?: unknown; tripId?: unknown; debtId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { courierId?: unknown; action?: unknown; tripId?: unknown; debtId?: unknown; on?: unknown } | null;
   if (!body || !positive(body.courierId)) return Response.json({ ok: false, message: "Falta el domiciliario" }, { status: 400 });
 
   let input: CourierAppInput | null = null;
   if (body.action === "shift_on" || body.action === "shift_off") input = { action: body.action };
   else if (body.action === "debt_done" && positive(body.debtId)) input = { action: "debt_done", debtId: body.debtId };
+  else if (body.action === "datafono" && positive(body.tripId) && typeof body.on === "boolean") input = { action: "datafono", tripId: body.tripId, on: body.on };
   else if (isAppActionId(body.action) && positive(body.tripId)) input = { action: body.action, tripId: body.tripId };
   if (!input) return Response.json({ ok: false, message: "Acción inválida" }, { status: 400 });
 
