@@ -519,6 +519,14 @@ export const couriers = pgTable("couriers", {
    *  recibe un viaje (round-robin). Nulo = nunca ha recibido, va primero. */
   lastAssignedAt: timestamp("last_assigned_at", { withTimezone: true }),
   shiftStartedAt: timestamp("shift_started_at", { withTimezone: true }),
+  /** La equidad cuenta desde que se conecta (docs/ALGORITMO.md): la jornada de
+   *  la que hablan los otros dos campos; con otra fecha no valen. */
+  equityDay: date("equity_day", { mode: "string" }),
+  /** Lo que se suma a sus viajes de hoy, solo para la equidad: con lo que
+   *  arrancó en el promedio de las que ya estaban conectadas. */
+  equityCredit: real("equity_credit").notNull().default(0),
+  /** Desde cuándo está conectada, para la espera. Nulo: no está. */
+  equityJoinedAt: timestamp("equity_joined_at", { withTimezone: true }),
 
   active: boolean("active").notNull().default(true),
   /** Administrador de la agencia que también sale a domiciliar (#120): queda

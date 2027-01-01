@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, max } from "drizzle-orm";
 
 import {
   assignTripTo,
@@ -24,6 +24,7 @@ import { customerWaitEndsAt, modeForDemand, tripPhase, type DemandLevel, type De
 import { bogotaDate, dayStart } from "@dispatch/shared/domain/week";
 
 import { buildEvaluarRequest, buildReasignarRequest, type SnapshotCourier, type SnapshotTrip } from "@/dispatch/engine-request";
+import { refreshEquity, tripsSince } from "@/dispatch/equity";
 import { env } from "@/env";
 
 /**
@@ -125,7 +126,7 @@ async function save(tripId: number, values: Partial<typeof schema.engineEvaluati
  *  el cuadre semanal tampoco (docs/FLUJO-DOMICILIARIO.md, «Cuadre semanal»):
  *  termina lo que lleva y no recibe más, salvo que la central la haya
  *  conectado igual. */
-async function loadCouriers(): Promise<SnapshotCourier[]> {
+async function loadCouriers(config: EngineConfig): Promise<SnapshotCourier[]> {
   const [connected, onErrand] = await Promise.all([
     db
       .select()
@@ -147,8 +148,9 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
   // La equidad mide la jornada de hoy (hasta la 1:30 a. m. sigue la de ayer):
   // el contador de la moto no vuelve a 0 cada día y el que más días llevaba
   // perdía pedidos frente a los nuevos (13/12).
-  const today = dayStart(bogotaDate(Date.now()));
-  const [active, delivered, routes, botConfig, returns, todays] = await Promise.all([
+  const day = bogotaDate(Date.now());
+  const today = dayStart(day);
+  const [active, delivered, routes, botConfig, returns, tripsToday] = await Promise.all([
     db
       .select({ courierId: schema.assignments.courierId, trip: schema.trips, assignment: schema.assignments })
       .from(schema.assignments)
@@ -163,24 +165,14 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     db.select().from(schema.courierRoutes).where(inArray(schema.courierRoutes.courierId, ids)),
     getBotConfig(),
     openReturnStops(ids),
-    // Los viajes que le asignaron hoy, sin los cancelados antes de recogerlos: lo mismo que «Viajes hoy» en Flota.
-    db
-      .select({ courierId: schema.assignments.courierId, trips: sql<number>`count(*)::int` })
-      .from(schema.assignments)
-      .innerJoin(schema.trips, eq(schema.trips.id, schema.assignments.tripId))
-      .where(
-        and(
-          inArray(schema.assignments.courierId, ids),
-          gte(schema.assignments.assignedAt, today),
-          or(ne(schema.trips.status, "cancelled"), isNotNull(schema.assignments.pickedUpAt)),
-        ),
-      )
-      .groupBy(schema.assignments.courierId),
+    tripsSince(ids, today),
   ]);
-  const tripsToday = new Map(todays.map((r) => [r.courierId, r.trips]));
   const lastDelivered = new Map(delivered.map((d) => [d.courierId, d.last]));
   const route = new Map(routes.map((r) => [r.courierId, r.stops]));
   const edited = new Set(routes.filter((r) => r.editedAt).map((r) => r.courierId));
+
+  // La que se conectó con las otras ya trabajando arrancó en su promedio (equity.ts).
+  const equity = (c: (typeof couriers)[number]) => (config.equidadAlConectarse && c.equityDay === day ? c : null);
 
   return couriers.map((c) => ({
     id: c.id,
@@ -189,9 +181,9 @@ async function loadCouriers(): Promise<SnapshotCourier[]> {
     locationUpdatedAt: c.locationUpdatedAt,
     locationMoving: c.locationMoving,
     priority: c.isAdmin || c.isPriority,
-    deliveriesThisShift: tripsToday.get(c.id) ?? 0,
-    // El turno empieza con la jornada: sin entregas hoy, todas esperan desde el mismo momento.
-    shiftStartedAt: c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today,
+    deliveriesThisShift: (tripsToday.get(c.id) ?? 0) + (equity(c)?.equityCredit ?? 0),
+    // La espera cuenta desde que se conectó. Sin ese dato, desde que empezó la jornada.
+    shiftStartedAt: equity(c)?.equityJoinedAt ?? (c.shiftStartedAt && c.shiftStartedAt > today ? c.shiftStartedAt : today),
     lastDeliveredAt: lastDelivered.get(c.id) ?? null,
     route: route.get(c.id) ?? null,
     routeEdited: edited.has(c.id),
@@ -321,21 +313,31 @@ async function runAuto(config: EngineRunConfig): Promise<number[]> {
   if (!rows.length) return [];
 
   const assigned: number[] = [];
-  let couriers = await loadCouriers();
+  let couriers = await loadCouriers(config);
   for (const { trip, evaluation } of rows) {
     // Los que siguen esperando: los que tienen hora prometida no se pueden quedar sin moto (#161).
     const pending = rows.map((r) => r.trip).filter((t) => !assigned.includes(t.id));
     if (await assignIfDue(trip, evaluation?.evaluations ?? 0, couriers, config, pending)) {
       assigned.push(trip.id);
-      couriers = await loadCouriers();
+      couriers = await loadCouriers(config);
     }
   }
   return assigned;
 }
 
+/** Sin esto se asigna igual, con lo último que se anotó. */
+async function refreshEquitySafely() {
+  try {
+    await refreshEquity();
+  } catch (error) {
+    console.error("[engine] no se pudo anotar quién se conectó para la equidad:", error);
+  }
+}
+
 /** Lo corre el tick. Devuelve los viajes que acaban de recibir moto. */
 export async function runEngine(): Promise<number[]> {
   if (!env.engineUrl) return [];
+  await refreshEquitySafely();
   const config = await engineRunConfig();
   return config.mode === "auto" ? runAuto(config) : [];
 }
@@ -377,7 +379,7 @@ export async function runReassign(now = new Date()): Promise<Reassigned[]> {
   }
 
   const done: Reassigned[] = [];
-  let couriers = await loadCouriers();
+  let couriers = await loadCouriers(config);
   const pending = await loadPending();
   const carried = couriers.flatMap((c) => c.activeTrips.filter((t) => t.phase !== "undelivered" && !t.pickedUpAt && t.promisedPickupAt).map((t) => ({ tripId: t.id, from: c.id })));
   const open = new Set(carried.map((t) => t.tripId));
@@ -460,7 +462,7 @@ export async function runReassign(now = new Date()): Promise<Reassigned[]> {
     } catch (error) {
       console.error(`[reasignar] el viaje ${tripId} cambió de moto pero no se pudo anotar:`, error);
     }
-    couriers = await loadCouriers();
+    couriers = await loadCouriers(config);
   }
   return done;
 }
@@ -479,7 +481,8 @@ export async function dispatchTrip(tripId: number): Promise<boolean> {
   try {
     const config = await engineRunConfig();
     if (config.mode !== "auto") return false;
-    return await assignIfDue(trip, 0, await loadCouriers(), config, await loadPending());
+    await refreshEquitySafely();
+    return await assignIfDue(trip, 0, await loadCouriers(config), config, await loadPending());
   } catch (error) {
     console.error(`[engine] no se pudo despachar el viaje ${tripId}:`, error);
     return false;
@@ -502,7 +505,8 @@ export async function simulatePickup(
 ): Promise<SimulatedPickup | null> {
   if (!env.engineUrl) return null;
   try {
-    const [config, couriers, pending] = await Promise.all([engineRunConfig(), loadCouriers(), loadPending()]);
+    const config = await engineRunConfig();
+    const [couriers, pending] = await Promise.all([loadCouriers(config), loadPending()]);
     const trip = { id: 0, restaurantId: order.restaurantId, pickupLocation: order.pickup, deliveryLocation: order.delivery, readyAt: order.readyAt };
     // Con los pendientes prometidos: el tiempo que se le dice no cuenta con una moto que ya es de otro.
     const built = buildEvaluarRequest(trip, couriers, now, config, pending);

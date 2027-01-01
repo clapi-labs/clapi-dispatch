@@ -128,7 +128,7 @@ Acordado el 27 de octubre de 2026. Coordenadas siempre como `[lat, lon]` (en la 
 | `pedido.listo_ts` | El restaurante escribe «listo en X min»; el bot lo exige si falta y guarda la hora exacta al recibirlo |
 | `pedido.cliente` | Geocodificación de la dirección; obligatorio |
 | `motos[].lat`, `lon`, `sin_senal` | Traccar (`couriers.lat`, `lng`, `locationUpdatedAt`) |
-| `motos[].cuota` | La lleva el bot: en cada entrega completada, cada moto activa suma 1/N; las pausadas o desconectadas no suman; se reinicia por turno |
+| `motos[].cuota` | El promedio de la cuenta de las motos conectadas con señal. La cuenta de cada una son sus viajes de la jornada más con lo que arrancó al conectarse (ver «La equidad cuenta desde que se conecta») |
 | `motos[].paradas` | El `plan` guardado de la última asignación, quitando lo ya hecho. `R` desaparece con el botón «Recogí» y `C` al marcar la entrega |
 | `paradas[].listo_ts` | En `R`, cuándo está lista esa comida. En `W`, hasta cuándo se espera al cliente |
 | `demanda` | Alta o baja, medida en vivo por el tick (`getDemand` / `getDemandLevel` en `packages/shared/src/db/demand.ts`, ver «Demanda»). El bot manda los dos, `modo` y `demanda` |
@@ -345,7 +345,17 @@ Se cambia en el campo `config` de la petición, como las demás constantes.
 - **`faltan_min = 0`**: asigna a `ganador` directo, sin oferta ni rechazo, guarda el `plan` y arma el mensaje del motorizado con ese orden.
 - **`faltan_min > 0`**: no asigna, gane una moto libre u ocupada: la espera es del pedido. Recalcula en cada tick (cada 5 s) con las posiciones actuales del GPS, porque una moto libre se mueve; cuando el engine diría «ya», asigna en ese tick.
 - Al restaurante solo se le informa el precio y el tiempo, así que la espera no cambia nada para él.
-- **Pendiente:** la `cuota` por moto todavía es el promedio de entregas del grupo, no la cuota 1/N del turno ([PLAN](PLAN.md), «Mejoras sin fecha»).
+
+### La equidad cuenta desde que se conecta
+
+Conectarse antes no quita pedidos después, ni conectarse tarde los regala. Comparar los viajes de toda la jornada hacía que quien entraba a las 5 p. m. llegara con 0 viajes y con la espera al máximo, y recibiera los pedidos por encima de quien llevaba desde temprano.
+
+- **Al conectarse**, la moto arranca en el promedio de las que ya están: si van en 5, entra en 5 y desde ahí se reparte parejo. Lo que le falta para llegar queda en `couriers.equity_credit` y se suma a sus viajes solo para la equidad; «Viajes hoy» y Finanzas no cambian. La primera del día arranca en su propia cuenta (0).
+- **Si sale y vuelve el mismo día** (se desconecta, se pausa o pasa 30 minutos sin reportar GPS), queda con el mayor entre su cuenta y el promedio: salir y entrar no da prioridad. Un corte corto de GPS no cuenta como salir.
+- **La espera** cuenta desde que se conectó o desde su última entrega, lo más reciente.
+- **Cada jornada** (1:30 a. m.) empieza de cero.
+- **Quién entra y quién sale** lo detecta `refreshEquity` (`apps/bot/src/dispatch/equity.ts`) antes de asignar, mirando el estado de la moto: sirve igual si se conectó por WhatsApp, por la app o desde Flota.
+- **Para volver a la regla anterior** sin desplegar: `equidadAlConectarse: false` en `settings.engine_config`.
 
 ## Cómo corre
 
@@ -353,7 +363,7 @@ Implementado en `apps/bot/src/dispatch/engine.ts` y corriendo en cada tick del w
 
 - **Qué evalúa:** los viajes `pending`, el más viejo primero. Mientras faltan minutos para despacharlos, se reevalúan en cada tick con Haversine; cuando el engine diría «ya», asigna y congela la decisión. Al entregar un pedido no hay disparo inmediato: la moto liberada la toma el siguiente tick (cada 5 s).
 - **Dónde queda:** tabla `engine_evaluations`, una fila por viaje: `waiting` (aún no es hora, faltan datos o no hay motos, con el motivo en `reason`), `decided` (moto en `courier_id`, hora en `decided_at`) o `expired` (el viaje se cerró o pasaron 3 horas sin decidir). Guarda la última petición y respuesta de `/evaluar`, para explicar la decisión y repetirla con otra versión del engine, y con qué modo se evaluó (`mode`) y la demanda de ese momento (`demand`: nivel y números).
-- **Cómo se activa:** `ENGINE_URL` en el bot (en los compose apunta a `http://engine:3003`) y `settings.engine_config` con `mode = "auto"`, que es el valor por defecto. Con `mode = "manual"` no corre. Ahí mismo van `radioKm` (4) y `multipedido` (true). Una moto sin reporte de GPS en los últimos 30 segundos va con `sin_senal` y no participa; ese límite es fijo (`NO_SIGNAL_MS` en `packages/shared/src/domain/gps.ts`), el mismo con el que el portal la muestra «sin señal».
+- **Cómo se activa:** `ENGINE_URL` en el bot (en los compose apunta a `http://engine:3003`) y `settings.engine_config` con `mode = "auto"`, que es el valor por defecto. Con `mode = "manual"` no corre. Ahí mismo van `radioKm` (4), `multipedido` (true) y `equidadAlConectarse` (true). Una moto sin reporte de GPS en los últimos 30 segundos va con `sin_senal` y no participa; ese límite es fijo (`NO_SIGNAL_MS` en `packages/shared/src/domain/gps.ts`), el mismo con el que el portal la muestra «sin señal».
 - **Si el engine falla**, se registra en `reason`, el pedido sigue `pending`, se reintenta en el siguiente tick y la central puede asignarlo a mano.
 
 Qué decidió el engine y qué quedó asignado de verdad (si la central lo cambió a mano, no coinciden):
@@ -373,7 +383,6 @@ Lo que todavía se aproxima:
 
 | Falta | Mientras tanto |
 |---|---|
-| Cuota 1/N del turno | Promedio de entregas del grupo |
 | Decisiones encadenadas | Cada viaje se evalúa contra las asignaciones reales: lo que el engine «habría asignado» antes no ocupa a esa moto para el siguiente |
 
 ## Modo `auto`

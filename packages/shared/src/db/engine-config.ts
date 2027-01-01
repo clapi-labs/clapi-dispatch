@@ -24,6 +24,9 @@ export type EngineConfig = {
    *  `apagada`: no se revisa. `sombra`: se revisa y se anota en el registro, sin cambiar nada. `auto`:
    *  se cambia solo. */
   reasignacion: "apagada" | "sombra" | "auto";
+  /** La equidad cuenta desde que la moto se conecta (docs/ALGORITMO.md). Con
+   *  `false` vuelve a comparar los viajes de toda la jornada. */
+  equidadAlConectarse: boolean;
 };
 
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
@@ -31,6 +34,7 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   radioKm: 4,
   multipedido: true,
   reasignacion: "apagada",
+  equidadAlConectarse: true,
 };
 
 /** La configuración guardada tal como está en la base, con los valores por
@@ -43,6 +47,7 @@ export function normalizeEngineConfig(value: unknown): EngineConfig {
     radioKm: positive(saved.radioKm, DEFAULT_ENGINE_CONFIG.radioKm),
     multipedido: typeof saved.multipedido === "boolean" ? saved.multipedido : DEFAULT_ENGINE_CONFIG.multipedido,
     reasignacion: saved.reasignacion === "auto" || saved.reasignacion === "sombra" ? saved.reasignacion : "apagada",
+    equidadAlConectarse: typeof saved.equidadAlConectarse === "boolean" ? saved.equidadAlConectarse : DEFAULT_ENGINE_CONFIG.equidadAlConectarse,
   };
 }
 
