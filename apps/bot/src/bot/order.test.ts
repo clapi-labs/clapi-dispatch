@@ -1771,6 +1771,17 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await assertEscalated(c, /Calle 70 # 12C-34/, "kept");
     });
 
+    for (const address of ["dg 14h2 # 30-11", "Carrera 40B1 # 12A 34"]) {
+      it(`también pregunta el barrio en una vía que la clave de calles no entiende: ${address}`, async () => {
+        await registered();
+        geocodes.set(address, { kind: "not_found" });
+        const c = chat();
+        await c.say("pedido", understood([complete({ direccionEntrega: address })]));
+        assert.match(c.reply, /¿De qué barrio es\?/);
+        await assertNotEscalated(c);
+      });
+    }
+
     it("con el barrio que le da el restaurante se busca otra vez", async () => {
       await registered();
       geocodes.set("Calle 70 # 12C-34", { kind: "not_found" });

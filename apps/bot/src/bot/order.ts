@@ -309,8 +309,13 @@ function hasNeighborhood(d: DeliveryDraft): boolean {
   const address = d.direccionEntrega ?? "";
   if (d.barrio?.trim()) return true;
   if (address.split(",").filter((part) => part.trim()).length > 1) return true;
-  return canonicalAddress(address)?.kind !== "street";
+  // Una vía con su placa («Calle 70 # 12C-34», «dg 14h2 # 30-11», «Cra 40B1 # 12A-34»): la clave de calles
+  // no entiende todas (diagonales, «40B1»), así que también se mira por cómo se escribe.
+  if (canonicalAddress(address)?.kind === "street") return false;
+  return !(STREET_WORD.test(address) && /#|\d\s*[-–]\s*\d/.test(address));
 }
+
+const STREET_WORD = /^\s*(?:calle|cll?|carrera|cra|cr|kr|kra|diagonal|diag|dg|transversal|trans|tv|trv|avenida|av|autopista|v[ií]a)\b/iu;
 
 async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
   await updateConversation(ctx.conversation.id, {
