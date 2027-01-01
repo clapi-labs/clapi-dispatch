@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 
 import { db, getBotConfig, schema } from "@dispatch/shared/db";
-import { FRANK_GAP_MIN, GPS_LOST_NOTICE_MS, MAX_PICKUP_MIN, ceilToFiveMin, estimateEtaMinutes, haversineKm, isBeforePickup, mentionsCancelNotAsOrder, minutesPastPromise, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
+import { FRANK_GAP_MIN, GPS_LOST_NOTICE_MS, ceilToFiveMin, estimateEtaMinutes, haversineKm, isBeforePickup, mentionsCancelNotAsOrder, minutesPastPromise, tripPhase, unassignedAlertAt, type PickupPromise, type TripPhase } from "@dispatch/shared";
 
 import { say } from "@/bot/messaging";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";

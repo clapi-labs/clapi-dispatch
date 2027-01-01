@@ -38,13 +38,11 @@ import {
   type ReturnStopView,
 } from "@dispatch/shared/db";
 import {
-  aboardBefore,
   appPingText,
   isBusyDemand,
   returnsDemand,
   courierCancelledText,
   courierRemovedText,
-  customerWaitEndsAt,
   debtClaimCourierText,
   debtClaimRestaurantText,
   debtCloseText,
@@ -57,7 +55,6 @@ import {
   errandElsewhere,
   errandDeliveredText,
   errands,
-  goingReminderAt,
   groupDebts,
   haversineKm,
   idlePayText,
@@ -69,14 +66,12 @@ import {
   matchRestaurant,
   minutesLeft,
   normalizeName,
-  pickupLateAt,
   restaurantCancelledText,
   ROUTE_FACTOR,
   routeChanged,
   routeKey,
   routeMessage,
   sameRestaurant,
-  sameTripReturnText,
   traccarConfigMessage,
   tripPhase,
   type ClaimGroupCandidate,
@@ -87,7 +82,7 @@ import {
   isForeignPhone,
 } from "@dispatch/shared";
 
-import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
+import { debtButton, deliveryButtons, errandButtons, pickupButtons, returnedButton } from "@/bot/courier-buttons";
 import { say } from "@/bot/messaging";
 import { ARRIVING_MIN, confirmedText, courierAssignedText, estimatePickup, expectedPickupAt } from "@/bot/status";
 import { conversationForOutbound, recordMessage } from "@/db/queries/conversation";

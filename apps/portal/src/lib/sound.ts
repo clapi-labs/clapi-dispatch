@@ -19,10 +19,6 @@ export function unlockAudio() {
   }
 }
 
-export function isAudioReady() {
-  return ctx !== null && ctx.state === "running";
-}
-
 export function playChime() {
   if (!ctx || ctx.state !== "running") return;
   const audio = ctx;

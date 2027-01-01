@@ -5,7 +5,6 @@ import { isTripOpen, phaseAlertAt, tripBlockage, type DeliveryPlace } from "@dis
 import { bogotaDate, dayStart } from "@/lib/week";
 
 export type TripRow = typeof schema.trips.$inferSelect;
-export type AssignmentRow = typeof schema.assignments.$inferSelect;
 
 export type TripWithAssignment = TripRow & {
   courierName: string | null;

@@ -1,6 +1,6 @@
 "use client";
 
-import type { AppDebt, AppStep, AppTrip } from "@dispatch/shared/db";
+import type { AppDebt, AppTrip } from "@dispatch/shared/db";
 import { type AppAction, clock, navigationLinks, pesos, telHref, whatsappHref } from "@dispatch/shared/domain/courier-app";
 import { timingView, type TimingTone } from "@dispatch/shared/domain/courier-timing";
 import { debtCloseButtonTitle } from "@dispatch/shared/domain/return-debts";

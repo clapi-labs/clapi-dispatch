@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 
 import { EnterWithLink } from "@/components/courier-app/EnterWithLink";
-import { LoginForm } from "@/components/courier-app/LoginForm";
 
 export const dynamic = "force-dynamic";
 

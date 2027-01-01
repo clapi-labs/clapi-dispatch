@@ -58,8 +58,6 @@ export type ServiceSchedule = ServiceHours & { byDay: DaySchedule[]; special: Sp
 /** Lo mismo con los grupos opcionales: lo que reciben las funciones que solo leen el horario. */
 export type ScheduleInput = ServiceHours & { byDay?: DaySchedule[]; special?: SpecialDate[] };
 
-export const DEFAULT_SERVICE_SCHEDULE: ServiceSchedule = { ...DEFAULT_SERVICE_HOURS, byDay: [], special: [] };
-
 const SPECIAL_LABEL_MAX = 60;
 
 const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"] as const;
