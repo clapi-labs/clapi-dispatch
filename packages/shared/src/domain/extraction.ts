@@ -551,10 +551,14 @@ export function notADeliveryAddress(address: string | null | undefined): { not: 
 }
 
 /** Palabras que el modelo toma por un nombre y no lo son: «Esta en 10 minutos» → «Esta»
- *  (Bambú Burguer, 18/12), «Ayuda» (Corner). Si el nombre es solo de estas, no hay nombre. */
+ *  (Bambú Burguer, 18/12), «Ayuda» (Corner), «Puedes pasar en 25min» → «Puedes pasar»
+ *  (29/12: pisó el nombre que ya tenía el pedido). Si el nombre es solo de estas, no hay nombre. */
 const NOT_A_NAME = new Set([
   "esta", "listo", "lista", "ya", "ayuda", "ayudame", "ayudenme", "hola", "ok", "okey", "gracias", "buenas", "porfa", "favor", "urgente",
   "efectivo", "transferencia", "nequi", "daviplata", "datafono", "pago", "pagado", "pagada", "cliente", "pedido", "domicilio", "domi",
+  // Cuándo pueden recoger: «puedes pasar en 25min», «recojan en 20 minutos».
+  "puedes", "puede", "pueden", "pasar", "pasa", "pasan", "pasen", "pase", "recoger", "recoge", "recogen", "recojan", "vengan", "vienen", "venir",
+  "en", "min", "mins", "minuto", "minutos", "hora", "horas", "ahora", "ahorita",
 ]);
 
 /** El nombre del cliente, o `null` si lo que se leyó es una palabra suelta que no es un nombre. */
@@ -567,7 +571,8 @@ export function cleanCustomerName(name: string | null | undefined): string | nul
     .replace(/\p{M}/gu, "")
     .split(/[^a-z0-9ñ]+/)
     .filter(Boolean);
-  return words.length && words.every((w) => NOT_A_NAME.has(w)) ? null : trimmed;
+  // Un número («25», «25min») tampoco es parte de un nombre.
+  return words.length && words.every((w) => NOT_A_NAME.has(w) || /^\d+(?:mins?|m)?$/.test(w)) ? null : trimmed;
 }
 
 const squashText = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
