@@ -65,6 +65,8 @@ export type Trip = {
   /** Cuándo el bot le recordó que ya estaba listo. */
   pickupReminderAt?: string | null;
   deliveryPlace?: "customer" | "gate" | null;
+  /** La nota que el domiciliario le puso en su app. */
+  courierNote?: string | null;
   /** Entregó y está volviendo a recogida. */
   returnStartedAt?: string | null;
   finishedAt?: string | null;

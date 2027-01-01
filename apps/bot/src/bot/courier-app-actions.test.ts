@@ -121,6 +121,51 @@ describe("courier-app-actions.ts: pasos de la app (Postgres)", { skip: integrati
     });
   });
 
+  describe("el botón «Datáfono»", () => {
+    it("se marca y se quita al recoger y al entregar; entregar no cambia lo marcado y la app lo muestra", async () => {
+      const w = await appWorld();
+      const { trip } = await knownTrip(w);
+      const mark = (on: boolean) => actions.performCourierAppAction(w.courier.id, { action: "datafono", tripId: trip.id, on });
+      const shown = async () => (await courierAppHome(w.courier.id))!.trips[0].money;
+
+      assert.deepEqual(await shown(), { ...(await shown()), datafono: false, datafonoFee: 1_000 });
+      // Antes de recoger.
+      assert.deepEqual(await mark(true), { ok: true });
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 1_000);
+      assert.equal((await shown()).datafono, true);
+      assert.deepEqual(await mark(false), { ok: true });
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 0);
+      assert.equal((await shown()).datafono, false);
+      // Al entregar, sin esperar su turno en la ruta.
+      await actions.performCourierAppAction(w.courier.id, { action: "picked", tripId: trip.id });
+      assert.deepEqual(await mark(true), { ok: true });
+      assert.deepEqual(await mark(true), { ok: true }, "un doble toque deja lo mismo");
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 1_000);
+      await actions.performCourierAppAction(w.courier.id, { action: "delivered", tripId: trip.id });
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 1_000, "entregar no lo recalcula");
+    });
+
+    it("sin marcarlo no hay recargo, aunque el restaurante haya dicho datáfono", async () => {
+      const w = await appWorld();
+      const { trip } = await knownTrip(w, { paymentMethod: "datafono" });
+      await actions.performCourierAppAction(w.courier.id, { action: "picked", tripId: trip.id });
+      await actions.performCourierAppAction(w.courier.id, { action: "delivered", tripId: trip.id });
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 0);
+    });
+
+    it("no se puede en un servicio ya entregado ni en uno de otro", async () => {
+      const w = await appWorld();
+      const { trip } = await knownTrip(w);
+      await actions.performCourierAppAction(w.courier.id, { action: "picked", tripId: trip.id });
+      await actions.performCourierAppAction(w.courier.id, { action: "delivered", tripId: trip.id });
+      const late = await actions.performCourierAppAction(w.courier.id, { action: "datafono", tripId: trip.id, on: true });
+      assert.deepEqual(late, { ok: true }, "ya cerrado: como cualquier toque tardío, no hay nada que hacer");
+      assert.equal((await getTrip(trip.id)).datafonoSurcharge, 0);
+      const other = await createCourier({ name: "Otro", phone: "573009998877" });
+      assert.equal((await actions.performCourierAppAction(other.id, { action: "datafono", tripId: trip.id, on: true })).ok, false);
+    });
+  });
+
   describe("lo que no aplica", () => {
     it("un paso que no es de la fase de ahora se rechaza sin tocar nada", async () => {
       const w = await appWorld();

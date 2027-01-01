@@ -35,6 +35,8 @@ export type TripWithAssignment = TripRow & {
   /** Cuándo se le recordó que ya estaba listo. */
   pickupReminderAt: Date | null;
   deliveryPlace: DeliveryPlace | null;
+  /** La nota que el domiciliario le puso en su app. */
+  courierNote: string | null;
   /** Entregó y está volviendo a recogida. */
   returnStartedAt: Date | null;
   finishedAt: Date | null;
@@ -128,6 +130,7 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
       undeliveredAt: schema.assignments.undeliveredAt,
       pickupReminderAt: schema.assignments.pickupReminderAt,
       deliveryPlace: schema.assignments.deliveryPlace,
+      courierNote: schema.assignments.courierNote,
       returnStartedAt: schema.assignments.returnStartedAt,
       finishedAt: schema.assignments.finishedAt,
       engineReason: schema.engineEvaluations.reason,
@@ -183,6 +186,7 @@ async function loadTrips(): Promise<{ trips: TripWithAssignment[]; routes: Map<n
     undeliveredAt: r.undeliveredAt,
     pickupReminderAt: r.pickupReminderAt,
     deliveryPlace: r.deliveryPlace,
+    courierNote: r.courierNote,
     returnStartedAt: r.returnStartedAt,
     finishedAt: r.finishedAt,
     alertAt: watched(r) ? phaseAlertAt({ ...r, status: r.trip.status, readyAt: r.trip.readyAt }, config, { notNext: next.get(r.courierId ?? 0) !== r.trip.id }) : null,

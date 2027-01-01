@@ -60,7 +60,7 @@ export type StepTiming = {
   waitingSince: string | null;
 };
 
-/** De menos a más: bien, en espera, hora de salir, tarde y muy tarde (el único fuerte). */
+/** De menos a más: bien, en espera, hora de salir, un poco tarde y tarde (el único rojo). */
 export type TimingTone = "ok" | "tight" | "go" | "late" | "urgent";
 
 export type TimingView = {
@@ -122,7 +122,7 @@ export function timingView(t: StepTiming | null, phase: TripPhase, now: Date, mo
   // Esperando al cliente: el contador es la espera.
   if (phase === "waiting_customer" && t.waitingSince) {
     const waited = (now.getTime() - new Date(t.waitingSince).getTime()) / MIN;
-    const tone: TimingTone = waited >= TIMING.customerWaitMin ? "late" : waited >= TIMING.customerWaitWarnMin ? "tight" : "ok";
+    const tone: TimingTone = waited >= TIMING.customerWaitMin ? "urgent" : waited >= TIMING.customerWaitWarnMin ? "tight" : "ok";
     return { tone, title: "Esperando al cliente", detail: "Llámalo. Si no sale, la central te dice qué hacer.", note: null, elapsed: elapsedFrom(t.waitingSince), elapsedLabel: "esperando", blink: false };
   }
 

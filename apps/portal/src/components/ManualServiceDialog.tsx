@@ -37,9 +37,9 @@ const money = (n: number) => n.toLocaleString("es-CO");
 const digitsOf = (text: string) => text.replace(/\D/g, "");
 const asMoney = (text: string) => (digitsOf(text) ? money(Number(digitsOf(text))) : "");
 
-/** El teléfono tal cual lo escribió el restaurante, sin 57 ni espacios. */
-const tenDigits = (text: string) => digitsOf(text).replace(/^57(?=\d{10}$)/, "");
-const showPhone = (digits: string) => (digits.length === 10 ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}` : digits);
+/** El teléfono tal cual lo escribió el restaurante, sin 57 ni espacios; uno de otro país puede llevar el «+». */
+const tenDigits = (text: string) => customerPhoneDigits(text) ?? digitsOf(text);
+const showPhone = (digits: string) => (/^\d{10}$/.test(digits) ? `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}` : digits);
 
 /** Lo que devuelve el bot al leer los mensajes señalados (texto e imágenes). */
 type BotRead = {
@@ -225,7 +225,7 @@ export function ManualServiceDialog({
       }
       if (data.detail && free("detail")) setDetail(data.detail);
       const botPhone = data.phone ? tenDigits(data.phone) : "";
-      if (botPhone.length === 10 && free("phone")) setPhone(botPhone);
+      if (customerPhoneDigits(botPhone) && free("phone")) setPhone(botPhone);
       if (data.name && free("name")) setName(data.name);
       if (data.notes && free("notes")) setNotes(data.notes);
       if (data.payment && free("payment")) setPayment(data.payment);
@@ -363,7 +363,7 @@ export function ManualServiceDialog({
               aria-invalid={phone !== "" && !phoneOk}
               className={`${FIELD} ${phone !== "" && !phoneOk ? "ring-2 ring-danger/50" : ""}`}
             />
-            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos, o completo con el indicativo si es de otro país.</p>}
+            {phone !== "" && !phoneOk && <p className="mt-1 text-xs text-danger">Tiene que ser de 10 dígitos, o completo con el + y el indicativo si es de otro país.</p>}
           </Line>
 
           {open("name") && (

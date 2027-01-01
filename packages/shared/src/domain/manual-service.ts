@@ -8,7 +8,7 @@
  * sugiere el de la tabla, que ella puede cambiar).
  */
 
-import { isForeignPhone, isFullPhone, type PaymentMethod } from "./extraction";
+import { isForeignPhone, isFullPhone, plusForeignPhone, type PaymentMethod } from "./extraction";
 
 export type ManualServiceInput = {
   /** La dirección sin torre ni apartamento. */
@@ -33,8 +33,10 @@ export type ManualServiceInput = {
 
 const PAYMENTS: readonly PaymentMethod[] = ["efectivo", "transferencia", "datafono"];
 
-/** Los 10 dígitos de un teléfono de Colombia, o el número completo con indicativo si es de otro país; nada si no es ninguno. */
+/** Los 10 dígitos de un teléfono de Colombia, o el número completo con indicativo si es de otro país (con el «+», de cualquiera); nada si no es ninguno. */
 export function customerPhoneDigits(text: string): string | null {
+  const foreign = plusForeignPhone(text);
+  if (foreign) return foreign;
   const digits = text.replace(/\D/g, "").replace(/^57(?=\d{10}$)/, "");
   return isFullPhone(digits) || isForeignPhone(digits) ? digits : null;
 }
@@ -66,7 +68,7 @@ export function parseManualService(body: unknown): { ok: true; value: ManualServ
   if (!address) return { ok: false, error: "Falta la dirección de entrega" };
 
   const phone = typeof b.phone === "string" ? customerPhoneDigits(b.phone) : null;
-  if (!phone) return { ok: false, error: "El teléfono del cliente tiene que ser de 10 dígitos (o completo, con indicativo, si es de otro país)" };
+  if (!phone) return { ok: false, error: "El teléfono del cliente tiene que ser de 10 dígitos (o, si es de otro país, completo con el + y el indicativo)" };
 
   const price = whole(b.price);
   if (price === null || price <= 0) return { ok: false, error: "Falta el valor del domicilio" };

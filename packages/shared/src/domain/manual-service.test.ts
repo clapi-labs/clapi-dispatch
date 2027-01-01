@@ -93,6 +93,8 @@ describe("customerPhoneDigits", () => {
 
   it("un número de otro país con su indicativo se guarda completo", () => {
     assert.equal(customerPhoneDigits("+49 1512 3456789"), "4915123456789");
+    assert.equal(customerPhoneDigits("+357 96 123456"), "+35796123456");
+    assert.equal(customerPhoneDigits("+35796123456"), "+35796123456");
   });
 });
 

@@ -35,8 +35,8 @@ export const errandTripCondition = () => eq(trips.kind, "errand");
 
 /** Reclama la moto, si sigue en uno de esos estados y entre las que `allowed`
  *  admite, y deja la asignación. */
-async function bindCourier(tripId: number, courierId: number, from: ("available" | "busy")[], now: Date, allowed = dispatchableCourier()) {
-  const [courier] = await db
+async function bindCourier(tripId: number, courierId: number, from: ("available" | "busy")[], now: Date, allowed = dispatchableCourier(), on: Pick<typeof db, "update" | "insert"> = db) {
+  const [courier] = await on
     .update(couriers)
     .set({
       status: "busy",
@@ -47,7 +47,7 @@ async function bindCourier(tripId: number, courierId: number, from: ("available"
     .returning({ id: couriers.id, name: couriers.name });
   if (!courier) return null;
 
-  await db
+  await on
     .insert(assignments)
     .values({ tripId, courierId: courier.id, courierName: courier.name, assignedAt: now, dispatchedAt: now })
     .onConflictDoUpdate({
@@ -73,6 +73,7 @@ async function bindCourier(tripId: number, courierId: number, from: ("available"
         undeliveredAt: null,
         deliveredAt: null,
         deliveryPlace: null,
+        courierNote: null,
         returnStartedAt: null,
         finishedAt: null,
       },
@@ -123,7 +124,7 @@ export async function saveCourierRoute(courierId: number, stops: RouteStop[]) {
  * Borra la evaluación del engine de un viaje y la deja en el historial
  * (`engine_evaluation_history`), para poder revisar después qué había decidido.
  */
-async function archiveEvaluation(tripId: number, because: "devuelto" | "cancelado") {
+async function archiveEvaluation(tripId: number, because: "devuelto" | "cancelado" | "reasignado") {
   await db.execute(sql`
     with gone as (delete from ${engineEvaluations} where ${engineEvaluations.tripId} = ${tripId} returning *)
     insert into engine_evaluation_history
@@ -159,6 +160,39 @@ export async function returnTripToDispatch(tripId: number, { force = false }: { 
     await releaseCourier(removed.courierId);
   }
   return { courierId: removed.courierId, pickedUp: removed.pickedUpAt !== null };
+}
+
+/**
+ * Pasa el pedido de una moto a otra de una sola vez (docs/ALGORITMO.md, «Reasignación»): nunca queda
+ * sin moto en el medio. Solo si lo sigue teniendo `from` y no lo ha recogido; si no, o si la nueva ya
+ * no está disponible, no cambia nada y devuelve `false`.
+ */
+export async function reassignTrip(tripId: number, from: number, to: number): Promise<boolean> {
+  const now = new Date();
+  class NotAvailable extends Error {}
+  try {
+    await db.transaction(async (tx) => {
+      const [open] = await tx.update(trips).set({ updatedAt: now }).where(and(eq(trips.id, tripId), openTripCondition())).returning({ id: trips.id });
+      if (!open) throw new NotAvailable();
+      const [removed] = await tx
+        .delete(assignments)
+        .where(and(eq(assignments.tripId, tripId), eq(assignments.courierId, from), isNull(assignments.pickedUpAt), isNull(assignments.deliveredAt)))
+        .returning({ tripId: assignments.tripId });
+      if (!removed) throw new NotAvailable();
+      // Quien pidió desconectarse termina lo que lleva y no recibe más.
+      if (!(await bindCourier(tripId, to, ["available", "busy"], now, and(dispatchableCourier(), isNull(couriers.shiftEndingAt)), tx))) throw new NotAvailable();
+      await tx
+        .update(couriers)
+        .set({ deliveriesThisShift: sql`greatest(${couriers.deliveriesThisShift} - 1, 0)` })
+        .where(eq(couriers.id, from));
+    });
+  } catch (error) {
+    if (error instanceof NotAvailable) return false;
+    throw error;
+  }
+  await archiveEvaluation(tripId, "reasignado");
+  await releaseCourier(from);
+  return true;
 }
 
 /** La moto se desconecta: lo que no ha recogido se asigna de nuevo y termina lo
@@ -347,20 +381,16 @@ export async function keepShift(courierId: number): Promise<void> {
  * asigna el engine en el siguiente tick. Un pendiente de regreso (el datáfono,
  * la plata) no lo deja ocupado. `false` si el viaje ya no estaba en ruta (un
  * doble toque, o el portal y el motorizado marcándolo a la vez): no es un
- * error, ya se hizo. Si el cliente pagó con datáfono, queda el recargo de ese
- * momento (docs/INTERVENCION-MANUAL.md, «Ajustes en las cuentas»).
+ * error, ya se hizo. El recargo por datáfono no se toca aquí: lo deja el botón
+ * de la app (`setTripDatafono`) o la central al ajustar el valor.
  */
 export async function deliverTrip(tripId: number, { place }: { place: DeliveryPlace }): Promise<boolean> {
   const now = new Date();
-  // Con datáfono, el recargo de ese momento queda en el viaje (finance.ts).
-  const { datafonoSurcharge } = await getFinanceConfig();
-
   const [trip] = await db
     .update(trips)
     .set({
       status: "delivered",
       updatedAt: now,
-      datafonoSurcharge: sql`case when ${trips.paymentMethod} = 'datafono' then ${datafonoSurcharge}::int else 0 end`,
     })
     .where(and(eq(trips.id, tripId), eq(trips.status, "en_route")))
     .returning({ id: trips.id });
@@ -376,4 +406,24 @@ export async function deliverTrip(tripId: number, { place }: { place: DeliveryPl
   // Donde paró a entregar enseña el punto de la dirección. Si falla, la entrega igual quedó.
   await learnFromDelivery(tripId, now).catch((error) => console.error("[direcciones] no se pudo aprender de la entrega:", error));
   return true;
+}
+
+/**
+ * El botón «Datáfono» de la app (docs/APP-MOTORIZADOS.md): lo marca o lo
+ * desmarca el domiciliario, al recoger o al entregar, las veces que quiera
+ * mientras el servicio siga abierto. Marcado, el viaje lleva el recargo de ese
+ * momento (`settings.finance_config`) y Finanzas lo suma al domicilio; sin
+ * marcar, no hay recargo. Devuelve el recargo que quedó, o `null` si el viaje
+ * ya no está abierto (entregado, cancelado): después solo lo cambia la central
+ * con «Ajustar valor».
+ */
+export async function setTripDatafono(tripId: number, on: boolean): Promise<number | null> {
+  const { datafonoSurcharge } = await getFinanceConfig();
+  const surcharge = on ? datafonoSurcharge : 0;
+  const [trip] = await db
+    .update(trips)
+    .set({ datafonoSurcharge: surcharge, updatedAt: new Date() })
+    .where(and(eq(trips.id, tripId), openTripCondition()))
+    .returning({ id: trips.id });
+  return trip ? surcharge : null;
 }

@@ -831,6 +831,8 @@ export const assignments = pgTable(
      *  ni la central): sirve para comparar los tiempos de una y otra (página Tiempos). */
     viaApp: boolean("via_app").notNull().default(false),
     deliveryPlace: text("delivery_place").$type<DeliveryPlace>(),
+    /** La nota que el domiciliario le puso al pedido en su app («pagó en efectivo»): la ve él y la central. */
+    courierNote: text("courier_note"),
     /** Sin uso desde los pendientes de regreso (`return_debts`): el servicio
      *  termina al entregar. Se conserva para los viajes de antes. */
     returnStartedAt: timestamp("return_started_at", { withTimezone: true }),
@@ -951,7 +953,7 @@ export const engineEvaluationHistory = pgTable(
     decidedAt: timestamp("decided_at", { withTimezone: true }),
     /** Cuándo y por qué dejó de valer: «devuelto» a despacho o «cancelado». */
     archivedAt: timestamp("archived_at", { withTimezone: true }).notNull().defaultNow(),
-    archivedBecause: text("archived_because").notNull().$type<"devuelto" | "cancelado">(),
+    archivedBecause: text("archived_because").notNull().$type<"devuelto" | "cancelado" | "reasignado">(),
   },
   (t) => [index("engine_evaluation_history_trip_idx").on(t.tripId), index("engine_evaluation_history_updated_idx").on(t.updatedAt)],
 );

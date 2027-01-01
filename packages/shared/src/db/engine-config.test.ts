@@ -16,7 +16,10 @@ describe("normalizeEngineConfig", () => {
   });
 
   it("conserva manual y los demás ajustes de una fila vieja", () => {
-    assert.deepEqual(normalizeEngineConfig({ mode: "shadow", radioKm: 6, multipedido: false }), { mode: "auto", radioKm: 6, multipedido: false, equidadAlConectarse: true });
+    assert.deepEqual(normalizeEngineConfig({ mode: "shadow", radioKm: 6, multipedido: false }), { mode: "auto", radioKm: 6, multipedido: false, reasignacion: "apagada", equidadAlConectarse: true });
+    // Solo se prende con un valor conocido.
+    assert.equal(normalizeEngineConfig({ reasignacion: "sí" }).reasignacion, "apagada");
+    assert.equal(normalizeEngineConfig({ reasignacion: "sombra" }).reasignacion, "sombra");
     assert.equal(normalizeEngineConfig({ equidadAlConectarse: false }).equidadAlConectarse, false);
     assert.equal(normalizeEngineConfig({ mode: "manual" }).mode, "manual");
   });

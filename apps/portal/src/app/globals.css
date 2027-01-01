@@ -75,7 +75,7 @@
   --gold-ink: #8a5a00;
   --gold-soft: #fff6d6;
 
-  --client: #e11d48;
+  --client: #e81717;
 
   --courier: #0369a1;
   --courier-ink: #075985;
@@ -398,6 +398,41 @@
 @utility animate-toast-in {
   animation: toast-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+/* La nota de un pedido: el papel cae y se asienta, y enseguida el pin baja y la clava. */
+@keyframes note-stick {
+  from {
+    opacity: 0;
+    transform: translateY(-22px) rotate(-5deg) scale(1.06);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(2px) rotate(1.4deg) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-note-stick {
+  animation: note-stick 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes pin-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-34px) rotate(16deg) scale(1.5);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(3px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@utility animate-pin-drop {
+  animation: pin-drop 320ms cubic-bezier(0.3, 0.9, 0.4, 1) 260ms both;
+}
 /* El reloj del domiciliario: solo el borde pulsa, despacio, para no estresar. */
 @keyframes border-pulse {
   0%,
@@ -405,7 +440,7 @@
     box-shadow: 0 0 0 0 transparent;
   }
   50% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 35%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--pulse, currentColor) 40%, transparent);
   }
 }
 @utility animate-border-pulse {

@@ -22,7 +22,7 @@ import { saveBackup } from "./session-backup";
 
 const POLL_MS = 4000;
 
-export type CourierStep = { action: string; tripId?: number; debtId?: number };
+export type CourierStep = { action: string; tripId?: number; debtId?: number; on?: boolean };
 
 /** El pedido que acaba de llegar y está sonando. */
 export type Incoming = { id: number; code: string; restaurant: string; errand: boolean; count: number };

@@ -1,5 +1,5 @@
 {
-  "id": "40c3e22d-bdcf-4956-84c6-6dac877b9791",
+  "id": "91a17781-08bb-40b5-9005-dd70f807a77a",
   "prevId": "e4ecd1de-6c47-451e-8a26-88d6ef50d238",
   "version": "7",
   "dialect": "postgresql",
@@ -629,6 +629,12 @@
         },
         "delivery_place": {
           "name": "delivery_place",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "courier_note": {
+          "name": "courier_note",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1670,25 +1676,6 @@
         },
         "shift_started_at": {
           "name": "shift_started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "equity_day": {
-          "name": "equity_day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "equity_credit": {
-          "name": "equity_credit",
-          "type": "real",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "equity_joined_at": {
-          "name": "equity_joined_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

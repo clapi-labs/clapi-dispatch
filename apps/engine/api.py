@@ -1,4 +1,4 @@
-"""Servidor HTTP del engine: POST /evaluar y GET /health. Solo librería estándar.
+"""Servidor HTTP del engine: POST /evaluar, POST /reasignar y GET /health. Solo librería estándar.
 
 No tiene puerto público: solo el bot lo alcanza por la red interna de Docker.
     PORT=3003 python3 api.py
@@ -9,6 +9,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import algoritmo
+import reasignacion
 
 MAX_CUERPO = 1_000_000  # bytes; una petición real con decenas de motos pesa unos pocos KB
 
@@ -32,7 +33,8 @@ class Handler(BaseHTTPRequestHandler):
             self.responder(404, {"error": "No encontrado"})
 
     def do_POST(self):
-        if self.path != "/evaluar":
+        atender = {"/evaluar": algoritmo.evaluar_peticion, "/reasignar": reasignacion.reasignar_peticion}.get(self.path)
+        if atender is None:
             self.responder(404, {"error": "No encontrado"})
             return
         try:
@@ -46,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
             peticion = json.loads(self.rfile.read(largo))
             if not isinstance(peticion, dict):
                 raise ValueError("La petición debe ser un objeto JSON")
-            self.responder(200, algoritmo.evaluar_peticion(peticion))
+            self.responder(200, atender(peticion))
         except KeyError as e:
             self.responder(400, {"error": f"Falta el campo {e}"})
         except (ValueError, TypeError) as e:  # JSON inválido o valores con tipo equivocado

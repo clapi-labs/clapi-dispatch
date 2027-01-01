@@ -11,7 +11,7 @@
  */
 import { and, eq, like } from "drizzle-orm";
 
-import { ERRAND_REASON_PREFIX, errandRequest } from "../domain/errand";
+import { ERRAND_REASON_PREFIX, errandNotes, errandRequest, type ManualErrandInput } from "../domain/errand";
 import { db } from "./client";
 import { settleErrand } from "./metering";
 import { findRestaurantByPhone } from "./restaurants";
@@ -56,6 +56,32 @@ export async function createErrandTrip(conversationId: number, price: number): P
   const chat = await claimErrandChat(conversationId);
   if (!chat) return { ok: false, reason: "not_errand" };
 
+  return { ok: true, value: await insertErrand(conversationId, chat, { notes: errandRequest(before.reason) ?? "Ver el chat del restaurante", price }) };
+}
+
+/**
+ * El encargo que la central crea a mano desde cualquier chat que tiene tomado,
+ * lo haya detectado el bot o no. El chat vuelve al bot. `not_paused` si ya no
+ * estaba tomado (otro lo devolvió, o ya se creó).
+ */
+export async function createManualErrand(conversationId: number, input: ManualErrandInput): Promise<{ ok: true; value: Trip } | { ok: false; reason: "not_paused" }> {
+  // El reclamo del chat: con dos toques seguidos (o dos personas), solo uno pasa.
+  const [chat] = await db
+    .update(conversations)
+    .set(RESUMED)
+    .where(and(eq(conversations.id, conversationId), eq(conversations.botPaused, true)))
+    .returning({ phone: conversations.phone, displayName: conversations.displayName });
+  if (!chat) return { ok: false, reason: "not_paused" };
+
+  return { ok: true, value: await insertErrand(conversationId, chat, { notes: errandNotes(input), price: input.price, deliverTo: input.deliverTo }) };
+}
+
+/** El viaje de un encargo: pendiente, con código de la serie, para que lo asigne la central. */
+async function insertErrand(
+  conversationId: number,
+  chat: { phone: string; displayName: string | null },
+  { notes, price, deliverTo }: { notes: string; price: number; deliverTo?: string | null },
+): Promise<Trip> {
   const restaurant = await findRestaurantByPhone(chat.phone);
   const name = restaurant?.name ?? chat.displayName?.trim() ?? chat.phone;
   const address = restaurant?.knownPickupAddress ? [restaurant.knownPickupAddress, restaurant.pickupDetail].filter(Boolean).join(", ") : null;
@@ -71,16 +97,18 @@ export async function createErrandTrip(conversationId: number, price: number): P
       // La tienda no se sabe (la acuerda la central): no hay recogida.
       pickupAddress: null,
       pickupLocation: null,
-      // Se entrega en el mismo restaurante. Sin dirección registrada, su nombre:
-      // la central completa lo que haga falta por el chat del domiciliario.
-      deliveryAddress: address ?? name,
-      deliveryLocation: restaurant?.knownPickupLocation ?? null,
-      notes: errandRequest(before.reason) ?? "Ver el chat del restaurante",
+      // Se entrega en el mismo restaurante, salvo que la central diga otra parte.
+      // Sin dirección registrada, su nombre: la central completa lo que haga falta
+      // por el chat del domiciliario.
+      deliveryAddress: deliverTo || (address ?? name),
+      // Otra dirección no se ubica: el domiciliario va con el texto tal cual.
+      deliveryLocation: deliverTo ? null : (restaurant?.knownPickupLocation ?? null),
+      notes,
       deliveryFee: Math.max(0, Math.round(price)),
     })
     .returning();
   await settleErrand(conversationId, trip.id);
-  return { ok: true, value: trip };
+  return trip;
 }
 
 /** «No crear»: el chat vuelve al bot y no se crea nada. La central ya le dijo

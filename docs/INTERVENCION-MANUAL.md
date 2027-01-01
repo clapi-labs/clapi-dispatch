@@ -62,11 +62,11 @@ Código: `cancelTrip` en `packages/shared/src/db/trip-lifecycle.ts`, la regla y 
 
 Finanzas suma lo generado por cada moto y saca el 10 % de la agencia. La central tiene tres formas de ajustarlo; todas quedan con el motivo y con quién lo hizo.
 
-- **Recargo por datáfono.** Cuando el cliente paga con datáfono, el restaurante le paga a la moto un valor de más (por defecto $1.000). Se configura en Tarifas, «Recargo por datáfono» (`settings.finance_config`; 0 lo apaga), aparte de la tabla por km. Se fija en el viaje al entregarlo, con el valor de ese momento (`trips.datafono_surcharge`), y suma a lo generado de la moto, así que la agencia saca su 10 % también de ahí. No se le dice al restaurante en el chat: se maneja por dentro. Finanzas muestra cuánto del total es recargo, y el detalle del viaje lo muestra aparte del domicilio.
+- **Recargo por datáfono.** Cuando el cliente paga con datáfono, el restaurante le paga a la moto un valor de más (por defecto $1.000). Se configura en Tarifas, «Recargo por datáfono» (`settings.finance_config`; 0 lo apaga), aparte de la tabla por km. **Lo marca el domiciliario** con el botón «Datáfono» de la app, al recoger o al entregar y las veces que quiera mientras el servicio siga abierto (`setTripDatafono`): marcado, el viaje lleva el valor de ese momento (`trips.datafono_surcharge`); sin marcar, no es datáfono, aunque el restaurante haya dicho que paga con tarjeta. Entregar no lo recalcula. Quien sigue por WhatsApp no tiene el botón: el recargo de sus viajes lo pone la central con «Ajustar valor». Suma a lo generado de la moto, así que la agencia saca su 10 % también de ahí. No se le dice al restaurante en el chat: se maneja por dentro. Finanzas muestra cuánto del total es recargo, y el detalle del viaje lo muestra aparte del domicilio.
 - **Ajustar valor de un viaje.** En Viajes, un pedido entregado o cancelado tiene **«Ajustar valor»** en su detalle: el domicilio y el recargo de uno entregado, o lo cobrado al cancelar, con un motivo obligatorio. Finanzas toma el valor nuevo y el detalle del viaje muestra el rastro («Domicilio: $6.000 → $8.000 · el cliente pagó 8.000 (Laura)», en `trip_charge_adjustments`). Viajes solo muestra los de hoy: para corregir algo de otro día, un ajuste en Finanzas.
 - **Ajustes por moto y semana.** En Finanzas, vista de la semana, cada moto tiene **«+ Ajuste»**: «Debe menos» o «Debe más», el valor y el motivo (un descuento, un bono, algo que quedó debiendo). Suma o resta directo a lo que le debe a la agencia esa semana, que es lo que se cuadra el martes; se ve junto a la moto, cambia «Para la agencia» y sale en el PDF. Una moto con un ajuste y sin viajes esa semana aparece igual. Se quita con la ✕ (`courier_adjustments`). Lo puede hacer cualquier usuario del portal, también en una semana ya marcada «Pagó»: la central decide.
 
-Código: `packages/shared/src/db/finance.ts`, el recargo en `deliverTrip` (`packages/shared/src/db/trip-lifecycle.ts`), `PATCH /api/trips/:id/charge`, `/api/settlement/config`, `/api/settlement/adjustments` y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/finance-adjustments.test.ts`.
+Código: `packages/shared/src/db/finance.ts`, el recargo en `setTripDatafono` (`packages/shared/src/db/trip-lifecycle.ts`), `PATCH /api/trips/:id/charge`, `/api/settlement/config`, `/api/settlement/adjustments` y Finanzas en `apps/portal/src/db/queries/settlement.ts`. Pruebas: `apps/portal/src/app/api/finance-adjustments.test.ts`.
 
 **Registro.** Todavía no se guarda quién hizo cada acción manual ([PLAN](PLAN.md), «Mejoras sin fecha»).
 
@@ -96,16 +96,26 @@ A veces el restaurante no pide llevar su comida a un cliente, sino que le compre
    - **«No crear»**: no crea nada y devuelve el chat al bot, que no le escribe: la central ya le dijo lo que fuera.
 
    Los dos devuelven el chat al bot, así que si el restaurante pide luego un domicilio normal el bot lo atiende. Si otra persona ya lo decidió, el panel desaparece sin hacer nada (no se crean dos encargos).
-3. **El encargo es un viaje** de tipo encargo (`trips.kind = errand`), con código de la misma serie que los demás. Guarda lo que pidió el restaurante tal cual (en `notes`, hasta 600 caracteres), el precio de la central (`deliveryFee`) y se entrega en el mismo restaurante (su dirección y ubicación registradas); no tiene recogida, porque la tienda la acuerda la central. Aparece en **Viajes, en Pendiente**, marcado **🛍️ Encargo** y con «Lo asignas tú».
+3. **El encargo es un viaje** (lo haya creado el panel o la central a mano, ver abajo) de tipo encargo (`trips.kind = errand`), con código de la misma serie que los demás. Guarda lo que pidió el restaurante tal cual (en `notes`, hasta 600 caracteres), el precio de la central (`deliveryFee`) y se entrega en el mismo restaurante (su dirección y ubicación registradas); no tiene recogida, porque la tienda la acuerda la central. Aparece en **Viajes, en Pendiente**, marcado **🛍️ Encargo** y con «Lo asignas tú».
 4. **Solo la central lo asigna**, con el «Asignar» de siempre. El algoritmo nunca asigna un encargo, no lo cuenta para medir la demanda, y no le asigna otros pedidos a la moto mientras lo tenga.
 5. **Al domiciliario le llega un solo mensaje con un solo botón, «✅ Entregado»**, y al restaurante «🛵 Va Carlos con tu encargo A-15.» (detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Encargos»). Los detalles («es en la de la 25, pide factura») y la foto que haya mandado el restaurante se los manda la central por el chat del domiciliario, y ahí revisa que todo llegó bien.
 6. **Al tocar «Entregado»** el viaje queda entregado, la moto libre, y el encargo cuenta en Finanzas con su precio, como cualquier viaje. Si el domiciliario no pudo marcarlo, la central lo marca desde la tarjeta.
+
+### Crear un encargo a mano
+
+El bot no siempre lo reconoce, y a veces el mandado se acuerda a mitad de otra conversación. En cualquier chat de restaurante que la central tenga tomado, al lado de «Crear servicio» está **«Crear encargo»** (en un chat angosto, «Encargo»).
+
+1. Se tocan los mensajes donde lo pidieron, o **«Escribirlo»** sin señalar ninguno.
+2. En «Nuevo encargo» son obligatorios **qué hay que hacer** (hasta 350 caracteres) y **el valor del encargo**. Son opcionales dónde se compra o se recoge, la plata para la compra y **otra dirección** de entrega.
+3. **«Crear y confirmar»** deja el viaje en Pendiente, devuelve el chat al bot y el bot le confirma al restaurante, igual que desde el panel. Si otra persona ya devolvió el chat, no crea nada.
+
+Los datos opcionales van en la misma nota que lee el domiciliario («Dónde: …», «Plata para la compra: …», «Entregar en: …»). Con otra dirección de entrega no se ubica nada en el mapa: el domiciliario va con el texto tal cual, y su mensaje dice «Llévalo a» solo esa dirección.
 
 **Si la central decide no hacerlo**, se cancela como cualquier viaje: «Cancelar encargo» en el detalle de la tarjeta (ver «Cancelar y la contaduría»).
 
 Un encargo no tiene recordatorios, GPS, botones de datáfono o plata, ruta, ni alertas de pedido bloqueado: lo sigue la central por el chat.
 
-Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
+Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. El de a mano: `apps/portal/src/components/ManualErrandDialog.tsx` (acción `manual_errand`). Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
 
 ## Crear un servicio a mano
 

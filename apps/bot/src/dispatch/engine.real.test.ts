@@ -255,4 +255,105 @@ describe("engine real (proceso Python) con el bot y Postgres", { skip }, () => {
       assert.ok(w);
     });
   });
+
+  describe("runReassign() contra el engine real", () => {
+    // Cada prueba con su hora, para que no la frene la pausa entre repasos.
+    let clock = Date.now();
+    const setMode = (reasignacion: string) =>
+      db.insert(schema.settings).values({ key: "engine_config", value: { mode: "auto", reasignacion } }).onConflictDoUpdate({ target: schema.settings.key, set: { value: { mode: "auto", reasignacion } } });
+    /** Pasan esos segundos y todas las motos vuelven a reportar. */
+    const after = async (seconds: number) => {
+      clock += seconds * 1000;
+      const now = new Date(clock);
+      await db.update(schema.couriers).set({ locationUpdatedAt: now });
+      return dispatch.runReassign(now);
+    };
+    /** Una moto a 4 km con un pedido prometido hace 10 min, y otra libre a 200 m del restaurante. */
+    async function lateTrip() {
+      clock += 3_600_000;
+      const w = await world({ courier: liveCourier({ name: "Lejos", ...at(4_000) }) });
+      const near = await createCourier(liveCourier({ name: "Cerca", ...at(200) }));
+      const { trip } = await assignedTrip(w, { readyAt: new Date(clock - 15 * 60_000), promisedPickupAt: new Date(clock - 10 * 60_000) });
+      await db.insert(schema.engineEvaluations).values({ tripId: trip.id, status: "decided", courierId: w.courier.id });
+      return { w, near, trip };
+    }
+
+    it("apagada (por defecto) no cambia nada", async () => {
+      const { w, trip } = await lateTrip();
+      await after(0);
+      await after(80);
+      assert.deepEqual(await after(80), []);
+      assert.equal((await getAssignment(trip.id)).courierId, w.courier.id);
+    });
+
+    it("en sombra lo revisa pero no cambia nada", async () => {
+      const { w, trip } = await lateTrip();
+      await setMode("sombra");
+      await after(0);
+      await after(80);
+      assert.deepEqual(await after(80), []);
+      assert.equal((await getAssignment(trip.id)).courierId, w.courier.id);
+    });
+
+    it("en auto espera a que se mantenga, lo pasa a la libre cercana y no lo vuelve a mover", async () => {
+      const { w, near, trip } = await lateTrip();
+      await setMode("auto");
+      assert.deepEqual(await after(0), [], "la primera vez solo lo anota");
+      assert.deepEqual(await after(60), [], "todavía no pasan 2 min");
+      const [change] = await after(70);
+      assert.deepEqual([change?.tripId, change?.from, change?.to], [trip.id, w.courier.id, near.id]);
+      assert.equal((await getAssignment(trip.id)).courierId, near.id);
+      assert.equal((await getTrip(trip.id)).status, "en_route");
+      const [old] = await db.select().from(schema.couriers).where(eq(schema.couriers.id, w.courier.id));
+      assert.equal(old.status, "available", "la anterior queda libre");
+      const [kept] = await db.select().from(schema.engineEvaluationHistory).where(eq(schema.engineEvaluationHistory.tripId, trip.id));
+      assert.equal(kept.archivedBecause, "reasignado");
+
+      // Ahora la nueva es la que está lejos: igual no cambia otra vez.
+      await db.update(schema.couriers).set(at(4_000)).where(eq(schema.couriers.id, near.id));
+      await db.update(schema.couriers).set(at(200)).where(eq(schema.couriers.id, w.courier.id));
+      await after(30);
+      await after(80);
+      assert.deepEqual(await after(80), []);
+      assert.equal((await getAssignment(trip.id)).courierId, near.id);
+    });
+
+    it("si dejó de revisarse un rato, vuelve a contar desde cero", async () => {
+      const { w, trip } = await lateTrip();
+      await setMode("auto");
+      await after(0);
+      assert.deepEqual(await after(300), []);
+      assert.equal((await getAssignment(trip.id)).courierId, w.courier.id);
+    });
+
+    it("lo que asignó la central a mano, o lo ya recogido, no se toca", async () => {
+      const { w, trip } = await lateTrip();
+      await setMode("auto");
+      await db.delete(schema.engineEvaluations).where(eq(schema.engineEvaluations.tripId, trip.id));
+      await after(0);
+      await after(80);
+      assert.deepEqual(await after(80), []);
+
+      await db.insert(schema.engineEvaluations).values({ tripId: trip.id, status: "decided", courierId: w.courier.id });
+      await db.update(schema.assignments).set({ pickedUpAt: new Date(clock) }).where(eq(schema.assignments.tripId, trip.id));
+      await after(30);
+      await after(80);
+      assert.deepEqual(await after(80), []);
+      assert.equal((await getAssignment(trip.id)).courierId, w.courier.id);
+    });
+
+    it("avisa a las dos motos y al restaurante", async () => {
+      const { w, near, trip } = await lateTrip();
+      const { reassignTrip } = await import("@dispatch/shared/db");
+      const { notifyAssigned, notifyReassigned } = await import("@/bot/notify");
+      await notifyAssigned(trip.id);
+      assert.equal(await reassignTrip(trip.id, w.courier.id, near.id), true);
+      assert.equal(await reassignTrip(trip.id, w.courier.id, near.id), false, "ya no lo tiene la primera");
+      outbox.length = 0;
+      await notifyReassigned({ tripId: trip.id, from: w.courier.id, pickupAt: new Date() });
+      assert.ok(sentTo(near.phone).length > 0, "a la nueva");
+      assert.match(JSON.stringify(sentTo(w.courier.phone)), /ya no está a tu nombre/);
+      assert.match(JSON.stringify(sentTo(w.restaurantConversation.phone)), /ahora lo recoge Cerca/);
+    });
+  });
 });

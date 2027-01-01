@@ -1,8 +1,9 @@
 "use client";
 
+import { errandElsewhere } from "@dispatch/shared/domain/errand";
 import { isTripOpen, PHASE_LABEL, phaseSince, tripPhase, type TripPhase } from "@dispatch/shared/domain/phase";
 import { CANCEL_REASONS, chargesOnCancel, NOT_RECEIVED_REASON } from "@dispatch/shared/domain/trip-cancel";
-import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Clock, Hand, Pencil, Radar, ShoppingBag, TriangleAlert, X } from "lucide-react";
+import { ArrowRightLeft, Bike, Check, CheckCircle2, ChevronDown, Clock, Hand, Pencil, Pin, Radar, ShoppingBag, TriangleAlert, X } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useState, type MouseEvent } from "react";
 
@@ -347,6 +348,7 @@ export const TripCard = memo(function TripCard({
   onAssign: (id: number, courierId: number | null) => Promise<boolean>;
 }) {
   const errand = trip.kind === "errand";
+  const elsewhere = errand && errandElsewhere(trip);
   // Si el engine lo está aguantando a propósito, cuenta desde la hora de despachar.
   // Un encargo lo asigna la central cuando lo tenga acordado: no titila.
   const urgent = useAfter(trip.status === "pending" && !errand ? Math.max(Date.parse(trip.createdAt), trip.dispatchAt ? Date.parse(trip.dispatchAt) : 0) + 120_000 : null);
@@ -399,7 +401,7 @@ export const TripCard = memo(function TripCard({
           <span className="absolute bottom-0 left-[7px] top-5 w-0.5 rounded-full bg-linear-to-b from-clapi/30 to-clapi" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">{errand ? "Compra o trae" : "Recoge"}</p>
           {errand ? (
-            <p className={`text-sm leading-snug text-ink ${open ? "" : "line-clamp-3"}`}>{trip.notes ?? "Ver el chat del restaurante"}</p>
+            <p className={`whitespace-pre-line text-sm leading-snug text-ink ${open ? "" : "line-clamp-3"}`}>{trip.notes ?? "Ver el chat del restaurante"}</p>
           ) : (
             <p className="text-sm font-semibold leading-snug">{trip.originRestaurantName}</p>
           )}
@@ -407,7 +409,7 @@ export const TripCard = memo(function TripCard({
         <div className="relative pl-7">
           <span className="absolute left-0 top-0.5 h-4 w-4 rounded-full bg-clapi" />
           <p className="text-[11px] font-medium uppercase tracking-wide text-ink-3">Entrega</p>
-          {errand ? (
+          {errand && !elsewhere ? (
             <p className="text-sm leading-snug text-ink">
               <span className="font-semibold">{trip.originRestaurantName}</span>
               {trip.deliveryAddress !== trip.originRestaurantName ? ` · ${trip.deliveryAddress}` : ""}
@@ -464,7 +466,16 @@ export const TripCard = memo(function TripCard({
             <ChargeHistory trip={trip} />
             {/* Las indicaciones que el bot sacó del pedido: referencias del lugar, con cuánto paga, etc. */}
             {trip.notes && !errand && <p className="text-xs leading-snug text-ink">{trip.notes}</p>}
-            {!trip.notes && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="tag tag-mute font-normal">Sin información adicional</span>}
+            {trip.courierNote && (
+              <p className="flex w-full items-start gap-1.5 rounded-xl bg-gold-soft px-3 py-2 text-xs leading-snug text-ink">
+                <Pin size={13} strokeWidth={2.4} className="mt-px shrink-0 text-danger" aria-hidden />
+                <span className="min-w-0 break-words whitespace-pre-line">
+                  <span className="font-semibold">Nota del domiciliario: </span>
+                  {trip.courierNote}
+                </span>
+              </p>
+            )}
+            {!trip.notes && !trip.courierNote && !trip.customerPhone && trip.deliveryFee <= 0 && <span className="tag tag-mute font-normal">Sin información adicional</span>}
             {/* El teléfono y las acciones en una fila, todos del mismo alto. El cliente
                 final no tiene chat con el bot: su número solo llama. */}
             <div className="flex w-full flex-wrap items-center gap-2">

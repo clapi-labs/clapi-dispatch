@@ -216,6 +216,7 @@ Un encargo es comprarle o traerle algo al restaurante («me compran un queso taj
   ```
 
   Su único botón es **«✅ Entregado»** (el mismo id que el de un domicilio, `done:customer:finish:<id>`). No hay «Voy en camino», «Recogí», portería, «Cliente no contesta» ni segundo mensaje. Al restaurante le llega «🛵 Va Carlos con tu encargo A-15.».
+- **En otra dirección.** Si la central creó el encargo a mano para entregar en otra parte, «Llévalo a» trae solo esa dirección y el mensaje termina en «Cuando lo entregues, toca «Entregado».» (ver [INTERVENCION-MANUAL.md](INTERVENCION-MANUAL.md), «Crear un encargo a mano»).
 - **Los detalles** («es en la de la 25, pide factura») se los da la central por su chat en Conversaciones, y ahí mismo revisa que todo llegó bien. La foto que haya mandado el restaurante (el envase, por ejemplo) también se la reenvía la central por ahí: el bot todavía no la adjunta.
 - **Ocupado mientras lo tiene.** Queda `busy` como con cualquier pedido, y el engine lo deja fuera de la foto de la flota hasta que toque «Entregado»: no le asigna nada más. La central sí puede asignarle algo a mano.
 - **No le aplican** los recordatorios de «¿ya vas en camino?» o «ya está listo», la recogida o la llegada que marca el GPS, los botones o textos de datáfono y plata (un encargo no deja pendientes de regreso), la ruta numerada (el encargo no tiene paradas) ni las alertas de pedido bloqueado. «Ok» no cuenta como «Voy en camino» y «ya recogí» no aplica; escribir «entregado» sí lo cierra.

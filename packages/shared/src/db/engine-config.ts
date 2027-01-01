@@ -20,6 +20,10 @@ export type EngineConfig = {
   radioKm: number;
   /** Si una moto ocupada puede recibir otro pedido. */
   multipedido: boolean;
+  /** Pasar un pedido a otra moto que lo recoge claramente antes (docs/ALGORITMO.md, «Reasignación»).
+   *  `apagada`: no se revisa. `sombra`: se revisa y se anota en el registro, sin cambiar nada. `auto`:
+   *  se cambia solo. */
+  reasignacion: "apagada" | "sombra" | "auto";
   /** La equidad cuenta desde que la moto se conecta (docs/ALGORITMO.md). Con
    *  `false` vuelve a comparar los viajes de toda la jornada. */
   equidadAlConectarse: boolean;
@@ -29,6 +33,7 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   mode: "auto",
   radioKm: 4,
   multipedido: true,
+  reasignacion: "apagada",
   equidadAlConectarse: true,
 };
 
@@ -41,6 +46,7 @@ export function normalizeEngineConfig(value: unknown): EngineConfig {
     mode: saved.mode === "manual" ? "manual" : DEFAULT_ENGINE_CONFIG.mode,
     radioKm: positive(saved.radioKm, DEFAULT_ENGINE_CONFIG.radioKm),
     multipedido: typeof saved.multipedido === "boolean" ? saved.multipedido : DEFAULT_ENGINE_CONFIG.multipedido,
+    reasignacion: saved.reasignacion === "auto" || saved.reasignacion === "sombra" ? saved.reasignacion : "apagada",
     equidadAlConectarse: typeof saved.equidadAlConectarse === "boolean" ? saved.equidadAlConectarse : DEFAULT_ENGINE_CONFIG.equidadAlConectarse,
   };
 }

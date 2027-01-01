@@ -151,7 +151,7 @@ describe("en la parada y entregando", () => {
     const wait = (m: number) => timingView(delivery({ waitingSince: inMin(-m) }), "waiting_customer", NOW)!;
     assert.equal(wait(2).tone, "ok");
     assert.equal(wait(TIMING.customerWaitWarnMin).tone, "tight");
-    assert.equal(wait(TIMING.customerWaitMin).tone, "late");
+    assert.equal(wait(TIMING.customerWaitMin).tone, "urgent");
     assert.equal(wait(4).elapsed, "04:00");
   });
 

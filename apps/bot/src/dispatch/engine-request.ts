@@ -132,6 +132,28 @@ export type EvaluarRequest = {
   reservas: Reserva[];
 };
 
+/** La petición a `POST /reasignar`: la misma foto, más la moto que lo tiene con su ruta completa. */
+export type ReasignarRequest = EvaluarRequest & { actual: { id: string; paradas: Parada[] } };
+
+/**
+ * ¿Hay otra moto que lo recoja claramente antes? (docs/ALGORITMO.md, «Reasignación»). `null` si falta
+ * con qué medirlo: la hora prometida, un punto en el mapa o la moto que lo lleva en la foto.
+ */
+export function buildReasignarRequest(
+  trip: SnapshotTrip,
+  courierId: number,
+  couriers: SnapshotCourier[],
+  now: Date,
+  settings: EngineSettings,
+  pending: SnapshotTrip[] = [],
+): ReasignarRequest | null {
+  const current = couriers.find((c) => c.id === courierId);
+  if (!current || !trip.promisedPickupAt || !trip.deliveryLocation) return null;
+  const built = buildEvaluarRequest(trip, couriers, now, settings, pending);
+  if (!built.ok) return null;
+  return { ...built.request, actual: { id: String(courierId), paradas: paradasDe(current, current.activeTrips, settings.demanda) } };
+}
+
 type Reserva = {
   pedido: number;
   restaurante: [number, number];

@@ -54,6 +54,7 @@ import {
   DUES_DISCONNECTED_TEXT,
   errandAssignedText,
   errandCreatedText,
+  errandElsewhere,
   errandDeliveredText,
   errands,
   goingReminderAt,
@@ -83,6 +84,7 @@ import {
   type PhaseInput,
   type TripPhase,
   type PickupPromise,
+  isForeignPhone,
 } from "@dispatch/shared";
 
 import { collectsOnDelivery, debtButton, deliveryButtons, errandButtons, goingButton, pickedButton, pickupButtons, returnedButton } from "@/bot/courier-buttons";
@@ -268,6 +270,7 @@ async function restaurantConversation(conversationId: number | null) {
 }
 
 function formatPhone(phone: string) {
+  if (isForeignPhone(phone)) return `+${phone.replace(/\D/g, "")}`; // completo: sin el indicativo no se puede llamar
   const d = phone.replace(/\D/g, "").slice(-10);
   return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : phone;
 }
@@ -438,7 +441,10 @@ export function errandTicket(trip: Trip, courierName?: string | null) {
   const first = firstName(courierName);
   const request = trip.notes?.trim() || "Pregúntale a la central por este chat.";
   const said = request.length > ERRAND_REQUEST_IN_TICKET ? `${request.slice(0, ERRAND_REQUEST_IN_TICKET - 1)}…` : request;
-  const place = trip.deliveryAddress !== trip.originRestaurantName ? `${trip.originRestaurantName} · ${trip.deliveryAddress}` : trip.originRestaurantName;
+  const elsewhere = errandElsewhere(trip);
+  // En otra dirección no va el nombre de quien lo pidió: no es allá.
+  const atRequester = trip.deliveryAddress === trip.originRestaurantName ? trip.originRestaurantName : `${trip.originRestaurantName} · ${trip.deliveryAddress}`;
+  const place = elsewhere ? trip.deliveryAddress : atRequester;
   return paragraphs([
     `🛍️ *${first ? `${first}, tienes` : "Tienes"} un encargo ${trip.code}*`,
     `*Para:* ${trip.originRestaurantName}`,
@@ -446,7 +452,7 @@ export function errandTicket(trip: Trip, courierName?: string | null) {
     `*Llévalo a:* ${place}`,
     feeLine(trip),
     `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, trip.deliveryAddress)}`,
-    "Cuando lo entregues en el restaurante, toca «Entregado».",
+    elsewhere ? "Cuando lo entregues, toca «Entregado»." : "Cuando lo entregues en el restaurante, toca «Entregado».",
   ]);
 }
 
@@ -938,6 +944,28 @@ export async function notifyUnassigned(tripId: number, courierId: number, { pick
     replyTo: await lastBotMessageAbout(tripId, courier.phone),
     tripId,
   });
+}
+
+/**
+ * El engine le pasó el pedido a otra moto que lo recoge antes (`runReassign`): a la nueva le llega
+ * primero, a la anterior se le dice que no vaya y al restaurante quién va ahora y a qué hora.
+ */
+export async function notifyReassigned({ tripId, from, pickupAt }: { tripId: number; from: number; pickupAt: Date }) {
+  // Que falle un aviso no puede dejar a los otros sin el suyo.
+  const failed = (who: string) => (error: unknown) => console.error(`[reasignar] no se pudo avisar ${who} del viaje ${tripId}:`, error);
+  await notifyAssigned(tripId).catch(failed("a la moto nueva"));
+  await notifyUnassigned(tripId, from).catch(failed("a la moto anterior"));
+  // Con «avisar quién va» prendido, `notifyAssigned` ya se lo dijo al restaurante.
+  if ((await getBotConfig()).notifyRestaurantOnAssign) return;
+  const row = await loadTrip(tripId);
+  const restaurant = row ? await restaurantConversation(row.trip.conversationId) : null;
+  // Con la central al frente del chat no se mete.
+  if (!row?.courier || !restaurant || restaurant.botPaused) return;
+  await say(restaurant.id, restaurant.phone, reassignedText(row.trip.code, row.courier.name, pickupAt), { replyTo: row.trip.sourceWaMessageId, tripId });
+}
+
+export function reassignedText(code: string, courierName: string, pickupAt: Date): string {
+  return `🛵 Pedido ${code}: ahora lo recoge ${courierName}, que llega antes: a las ${caliClock(ceilToFiveMin(pickupAt))} aproximadamente.`;
 }
 
 /** Lo que el restaurante necesita para avisarle a su cliente: para quién y a
