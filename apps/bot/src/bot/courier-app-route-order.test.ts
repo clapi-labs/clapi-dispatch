@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, it } from "node:test";
 import { eq } from "drizzle-orm";
 
 import { courierAppHome, db, declareReturnDebt, openReturnDebts, reorderCourierRoute, restoreSuggestedRoute, saveCourierRoute, schema, setCourierAppAccess } from "@dispatch/shared/db";
-import { closeTestDatabase, createCourier, createTrip, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
+import { closeTestDatabase, createCourier, integrationSkip, resetDatabase } from "@dispatch/shared/db/test-db";
 
 import { assignedTrip, getAssignment, getCourier, getTrip, installMocks, outbox, plain, resetMocks, restoreMocks, sentTo, setAssignment, world, type World } from "@/test-support/bot-env";
 

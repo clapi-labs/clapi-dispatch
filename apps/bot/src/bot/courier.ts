@@ -22,7 +22,7 @@ import { isAppLinkRequest, isConnectWord, sendAppLinkIfNew, sendCourierAppLink }
 import { handleOnboardingButton, handleOnboardingMessage, isGpsConnectedForOnboarding, skipOnboardingAsTestNumber } from "@/bot/courier-onboarding";
 import { isAck, isDisconnect, parseCourierText } from "@/bot/courier-text";
 import { say } from "@/bot/messaging";
-import { courierSay, deliveryButtons, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
+import { courierSay, notifyCustomerNoAnswer, notifyDelivered, notifyFinished, notifyGoing, notifyPicked, parseCourierButton, sendCourierTicket } from "@/bot/notify";
 import { updateConversation, type Conversation } from "@/db/queries/conversation";
 import { classifyCourierMessage } from "@/services/openai/courier";
 import type { IncomingMessage } from "@/services/whatsapp/types";

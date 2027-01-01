@@ -30,9 +30,6 @@ export const openTripCondition = () => inArray(trips.status, ["assigned", "en_ro
  *  la demanda, y no tienen recordatorios, GPS ni ruta. */
 export const deliveryTripCondition = () => eq(trips.kind, "delivery");
 
-/** Para una consulta con `trips`: un encargo. */
-export const errandTripCondition = () => eq(trips.kind, "errand");
-
 /** Reclama la moto, si sigue en uno de esos estados y entre las que `allowed`
  *  admite, y deja la asignación. */
 async function bindCourier(tripId: number, courierId: number, from: ("available" | "busy")[], now: Date, allowed = dispatchableCourier(), on: Pick<typeof db, "update" | "insert"> = db) {

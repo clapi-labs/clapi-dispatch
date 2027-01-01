@@ -11,7 +11,7 @@ import path from "node:path";
  *   cualquier navegador, también en el iPhone, donde un OGG no.
  * - **Para enviar** por WhatsApp lo que graba la central: el mismo M4A, como
  *   audio. Lo que graba el navegador (WebM en Chrome) WhatsApp no lo acepta, y
- *   como nota de voz (`toWhatsAppVoice`) Meta no la entregaba (131053).
+ *   como nota de voz (OGG con Opus) Meta no la entregaba (131053).
  *
  * Sin ffmpeg (en local, por ejemplo) devuelve `null` y quien llama decide.
  */
@@ -68,12 +68,4 @@ async function convert(input: Buffer, ext: string, mime: string, codecArgs: stri
 /** Para guardarlo y oírlo en el portal: M4A (AAC, 48 kbps, mono). */
 export function toPortalAudio(input: Buffer): Promise<ConvertedAudio | null> {
   return convert(input, "m4a", "audio/mp4", ["-c:a", "aac", "-b:a", "48k", "-movflags", "+faststart"]);
-}
-
-/** Para mandarlo como nota de voz de WhatsApp: OGG con Opus (32 kbps, mono,
- *  48 kHz), sin las etiquetas del archivo original. Se sube a Meta como
- *  `audio/ogg; codecs=opus`: con `audio/ogg` a secas Meta la acepta al subirla
- *  pero no la entrega (131053, «Media file scrutiny … failed»). */
-export function toWhatsAppVoice(input: Buffer): Promise<ConvertedAudio | null> {
-  return convert(input, "ogg", "audio/ogg; codecs=opus", ["-ar", "48000", "-map_metadata", "-1", "-c:a", "libopus", "-b:a", "32k", "-application", "voip"]);
 }

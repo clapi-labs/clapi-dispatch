@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Check, ChevronLeft, ChevronRight, Download, Send, TrendingUp, X } from "lucide-react";
+import { Building2, Check, ChevronLeft, ChevronRight, Download, TrendingUp, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { parsePesos } from "@/components/ChargeAdjustDialog";

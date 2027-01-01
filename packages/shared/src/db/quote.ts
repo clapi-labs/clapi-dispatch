@@ -29,8 +29,6 @@ export type RoutingConfig = {
   porCalle: boolean;
 };
 
-export const DEFAULT_ROUTING_CONFIG: RoutingConfig = { porCalle: false };
-
 export async function getRoutingConfig(): Promise<RoutingConfig> {
   const [row] = await db.select().from(settings).where(eq(settings.key, ROUTING_CONFIG_KEY));
   const saved = (row?.value ?? {}) as Partial<RoutingConfig>;

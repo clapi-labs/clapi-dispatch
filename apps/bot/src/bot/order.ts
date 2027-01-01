@@ -1,6 +1,5 @@
 import {
   CANCEL_REASONS,
-  CANT_DO_MESSAGE,
   OTHER_DAY_APART_NOTE,
   OTHER_DAY_MESSAGE,
   OTHER_DAY_QUOTE_NOTE,
@@ -476,12 +475,6 @@ const DROPS_EVERYTHING = /\b(los|las|todo|todos|todas|nada|ninguno|ninguna|pedid
 /** Dice que la dirección de un pedido ya creado cambia: «cambia la dirección», «mejor a…», «me equivoqué». */
 const ADDRESS_CHANGE = /\b(cambi\w*|corrig\w*|correg\w*|modific\w*|actualiz\w*|mejor|en vez|en lugar|equivoc\w*|error|otra direcci[oó]n|nueva direcci[oó]n|no es (?:la|el|a))\b/i;
 const saysAddressChange = (text: string) => ADDRESS_CHANGE.test(text);
-
-/** Lo que el bot no puede hacer solo: lo dice y pasa el chat a la central. */
-async function cantDo(ctx: Context, reason: string) {
-  await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
-  await say(ctx.conversation.id, ctx.message.phone, CANT_DO_MESSAGE);
-}
 
 async function escalate(ctx: Context, reason: string) {
   await updateConversation(ctx.conversation.id, { botPaused: true, escalationReason: reason, draft: null, failedAttempts: 0 });
