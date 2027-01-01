@@ -13,6 +13,7 @@ import {
   openReturnStops,
   openTripCondition,
   owedWeeks,
+  reassignTrip,
   returnGroupDebtIds,
   routeReturnDebts,
   saveCourierRoute,
@@ -22,7 +23,7 @@ import {
 import { customerWaitEndsAt, modeForDemand, tripPhase, type DemandLevel, type DemandMetrics, type RouteStop } from "@dispatch/shared";
 import { bogotaDate, dayStart } from "@dispatch/shared/domain/week";
 
-import { buildEvaluarRequest, type SnapshotCourier, type SnapshotTrip } from "@/dispatch/engine-request";
+import { buildEvaluarRequest, buildReasignarRequest, type SnapshotCourier, type SnapshotTrip } from "@/dispatch/engine-request";
 import { env } from "@/env";
 
 /**
@@ -78,8 +79,8 @@ type EngineResponse = {
   llegada_sin_cupo_min?: number | null;
 };
 
-async function callEngine(request: unknown): Promise<EngineResponse> {
-  const response = await fetch(`${env.engineUrl}/evaluar`, {
+async function callEngine<T = EngineResponse>(request: unknown, path = "/evaluar"): Promise<T> {
+  const response = await fetch(`${env.engineUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
@@ -87,7 +88,7 @@ async function callEngine(request: unknown): Promise<EngineResponse> {
   });
   const body = await response.json();
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${body?.error ?? ""}`);
-  return body as EngineResponse;
+  return body as T;
 }
 
 const EXCLUSION: Record<string, string> = {
@@ -337,6 +338,131 @@ export async function runEngine(): Promise<number[]> {
   if (!env.engineUrl) return [];
   const config = await engineRunConfig();
   return config.mode === "auto" ? runAuto(config) : [];
+}
+
+/** Lo que contesta `POST /reasignar` (apps/engine/reasignacion.py). `evaluacion`: la de `/evaluar` con la moto nueva. */
+type ReasignarResponse = {
+  cambiar: boolean;
+  motivo: string;
+  actual: { id: string; t_a_min: number; atraso_min: number } | null;
+  candidatas: { id: string; por: "libre" | "mismo_restaurante"; motivo: string | null; t_a_min?: number; mejora_min?: number }[];
+  evaluacion: (EngineResponse & { explicacion: string }) | null;
+};
+
+/** Cada cuánto se revisa si a un pedido le conviene otra moto. */
+const REASSIGN_EVERY_MS = 20_000;
+/** Cuánto tiene que mantenerse la misma respuesta antes de cambiarlo: un brinco del GPS no mueve un
+ *  pedido. La que ya va a ese restaurante se decide antes, mientras tiene cupo. */
+export const REASSIGN_HOLD_MS = { libre: 120_000, mismo_restaurante: 60_000 } as const;
+/** Sin una revisión en este tiempo (el engine caído, por ejemplo) no se sabe si se mantuvo: se cuenta de nuevo. */
+const REASSIGN_GAP_MS = 90_000;
+let lastReassign = 0;
+/** Desde cuándo conviene pasar cada pedido, y a quién. En memoria: si el bot se reinicia, se vuelve a contar. */
+const better = new Map<number, { to: number; since: number; seen: number; noted: boolean }>();
+
+export type Reassigned = { tripId: number; from: number; to: number; pickupAt: Date };
+
+/**
+ * Los pedidos sin recoger cuya moto va a llegar muy tarde y que otra recoge claramente antes
+ * (docs/ALGORITMO.md, «Reasignación»). Lo corre el tick. Solo los que asignó el engine: lo que
+ * decidió la central a mano no se toca. Cada pedido cambia una sola vez. En `sombra` solo lo anota.
+ */
+export async function runReassign(now = new Date()): Promise<Reassigned[]> {
+  if (!env.engineUrl || now.getTime() - lastReassign < REASSIGN_EVERY_MS) return [];
+  lastReassign = now.getTime();
+  const config = await engineRunConfig();
+  if (config.mode !== "auto" || config.reasignacion === "apagada") {
+    better.clear();
+    return [];
+  }
+
+  const done: Reassigned[] = [];
+  let couriers = await loadCouriers();
+  const pending = await loadPending();
+  const carried = couriers.flatMap((c) => c.activeTrips.filter((t) => t.phase !== "undelivered" && !t.pickedUpAt && t.promisedPickupAt).map((t) => ({ tripId: t.id, from: c.id })));
+  const open = new Set(carried.map((t) => t.tripId));
+  for (const id of better.keys()) if (!open.has(id)) better.delete(id);
+  if (!carried.length) return done;
+
+  const ids = [...open];
+  const [decisions, moved] = await Promise.all([
+    db
+      .select({ tripId: schema.engineEvaluations.tripId, courierId: schema.engineEvaluations.courierId, evaluations: schema.engineEvaluations.evaluations })
+      .from(schema.engineEvaluations)
+      .where(and(inArray(schema.engineEvaluations.tripId, ids), eq(schema.engineEvaluations.status, "decided"))),
+    db
+      .select({ tripId: schema.engineEvaluationHistory.tripId })
+      .from(schema.engineEvaluationHistory)
+      .where(and(inArray(schema.engineEvaluationHistory.tripId, ids), eq(schema.engineEvaluationHistory.archivedBecause, "reasignado"))),
+  ]);
+  const decided = new Map(decisions.map((d) => [d.tripId, d]));
+  const already = new Set(moved.map((m) => m.tripId));
+
+  for (const { tripId, from } of carried) {
+    if (already.has(tripId) || decided.get(tripId)?.courierId !== from) continue;
+    const trip = couriers.find((c) => c.id === from)?.activeTrips.find((t) => t.id === tripId);
+    if (!trip) continue;
+    const declined = await couriersWhoDeclined(tripId);
+    const request = buildReasignarRequest(trip, from, declined.size ? couriers.filter((c) => !declined.has(c.id)) : couriers, now, config, pending);
+    if (!request) continue;
+    let response: ReasignarResponse;
+    try {
+      response = await callEngine<ReasignarResponse>(request, "/reasignar");
+    } catch (error) {
+      // Con el engine caído no se cambia nada: la moto que lo tiene sigue. El próximo repaso lo intenta otra vez.
+      console.error(`[reasignar] falló con el viaje ${tripId}:`, error instanceof Error ? error.message : error);
+      return done;
+    }
+    const plan = response.evaluacion?.plan;
+    const to = Number(response.evaluacion?.ganador);
+    const chosen = response.candidatas.find((c) => Number(c.id) === to);
+    if (!response.cambiar || !response.evaluacion || !plan || !chosen) {
+      better.delete(tripId);
+      continue;
+    }
+    const since = better.get(tripId);
+    if (since?.to !== to || now.getTime() - since.seen > REASSIGN_GAP_MS) {
+      better.set(tripId, { to, since: now.getTime(), seen: now.getTime(), noted: false });
+      continue;
+    }
+    since.seen = now.getTime();
+    if (now.getTime() - since.since < REASSIGN_HOLD_MS[chosen.por]) continue;
+
+    if (config.reasignacion === "sombra") {
+      if (!since.noted) console.log(`[reasignar] sombra: viaje ${tripId}, ${response.evaluacion.explicacion}`);
+      since.noted = true;
+      continue;
+    }
+    if (!(await reassignTrip(tripId, from, to))) {
+      better.delete(tripId);
+      continue;
+    }
+    better.delete(tripId);
+    console.log(`[reasignar] viaje ${tripId}: ${response.evaluacion.explicacion}`);
+    done.push({ tripId, from, to, pickupAt: new Date(Math.max(now.getTime() + (chosen.t_a_min ?? 0) * 60_000, trip.readyAt?.getTime() ?? 0)) });
+    // Ya cambió de moto: si esto falla, igual se devuelve para que se avise.
+    try {
+      await saveCourierRoute(to, plan.map((s) => ({ tipo: s.tipo, pedido: s.pedido ?? tripId })));
+      await save(tripId, {
+        mode: config.modo,
+        demand: config.demand,
+        status: "decided",
+        reason: null,
+        courierId: to,
+        faltanMin: 0,
+        dispatchAt: now,
+        engineVersion: response.evaluacion.engine_version,
+        request,
+        response: response.evaluacion,
+        evaluations: (decided.get(tripId)?.evaluations ?? 0) + 1,
+        decidedAt: now,
+      });
+    } catch (error) {
+      console.error(`[reasignar] el viaje ${tripId} cambió de moto pero no se pudo anotar:`, error);
+    }
+    couriers = await loadCouriers();
+  }
+  return done;
 }
 
 /** Un pedido recién confirmado: el engine lo despacha en el acto si ya es hora;

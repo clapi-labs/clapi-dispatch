@@ -256,7 +256,7 @@ export async function installMocks() {
   process.env.OPENAI_API_KEY = "sk-prueba-sin-red";
   mock.method(globalThis, "fetch", async (url: unknown, init?: { body?: unknown }) => {
     const target = String(url instanceof Request ? url.url : url);
-    if (target.includes("/evaluar")) return realFetch && target.startsWith("http://127.0.0.1") ? realFetch(url as string, init as RequestInit) : engineFetch(init);
+    if (target.includes("/evaluar") || target.includes("/reasignar")) return realFetch && target.startsWith("http://127.0.0.1") ? realFetch(url as string, init as RequestInit) : engineFetch(init);
     const body = JSON.parse(String(init?.body ?? "{}")) as { messages?: { role: string; content: string }[] };
     classified.push(body.messages?.find((m) => m.role === "user")?.content ?? "");
     const answer = classifierQueue.shift();
