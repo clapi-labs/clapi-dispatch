@@ -6,6 +6,9 @@ import {
   DOUBTFUL_FIELDS,
   fixPaymentMethod,
   isForeignPhone,
+  isUsablePhone,
+  plusForeignPhone,
+  withForeignPlus,
   looksLikeCancelRequest,
   looksLikeErrand,
   MAX_CLOCK_MIN,
@@ -97,6 +100,8 @@ function knownForModel(known: OrderDraft) {
  * viejo): se guarda igual, pero el restaurante lo confirma.
  */
 export function customerPhone(raw: unknown): { phone: string | null; doubtful: boolean } {
+  const foreign = typeof raw === "string" ? plusForeignPhone(raw) : null;
+  if (foreign) return { phone: foreign, doubtful: false };
   let digits = typeof raw === "string" || typeof raw === "number" ? String(raw).replace(/\D/g, "") : "";
   if (digits.length === 12 && digits.startsWith("57")) digits = digits.slice(2);
   if (digits.length < 7) return { phone: null, doubtful: false };
@@ -244,6 +249,16 @@ export async function interpretMessage(
       Array.isArray(raw.entregas) ? raw.entregas.filter((e: unknown): e is Record<string, unknown> => !!e && typeof e === "object").map((e: Record<string, unknown>) => parseDelivery(today(e))) : [],
       messageText,
     );
+
+    // El modelo quita el «+»: si el restaurante lo escribió, el número es de otro país y no se duda de él.
+    const knownPhones = known.entregas.map((d) => d.telefonoCliente);
+    for (const e of entregas) {
+      if (!e.telefonoCliente) continue;
+      const phone = withForeignPlus(e.telefonoCliente, messageText, knownPhones);
+      if (phone === e.telefonoCliente || !isUsablePhone(phone)) continue;
+      e.telefonoCliente = phone;
+      e.dudas = e.dudas?.filter((k) => k !== "telefonoCliente") ?? null;
+    }
 
     // Preguntar el precio a un conjunto por su nombre no es confuso: es una cotización.
     const rescue = rescuePriceQuestion(messageText, entregas, raw.confuso === true);

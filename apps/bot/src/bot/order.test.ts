@@ -2078,6 +2078,18 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.deepEqual(c.replyButtons, []);
     });
 
+    it("un número de otro país: sin el «+» dice cómo escribirlo, aunque lo repitan, y con el «+» deja confirmar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([complete({ telefonoCliente: "35796123456" })]));
+      assert.match(c.reply, /tiene 11 dígitos 🤔 ¿Me lo pasas completo\? Si es de otro país, escríbelo con el \+ y el indicativo\.$/);
+      await c.say("ese es el teléfono que tiene", understood([complete({ telefonoCliente: "35796123456" })]));
+      assert.match(c.reply, /escríbelo con el \+ y el indicativo/);
+      await c.say("+35796123456", understood([complete({ telefonoCliente: "+35796123456" })]));
+      assert.match(c.reply, /📞 \+35796123456/);
+      assert.ok(c.replyButtons.length > 0);
+    });
+
     it("dos tiempos distintos en la misma ráfaga: el tiempo va con ❓", async () => {
       await registered();
       const c = chat();
