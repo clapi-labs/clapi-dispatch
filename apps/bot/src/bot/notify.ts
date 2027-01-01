@@ -54,6 +54,7 @@ import {
   DUES_DISCONNECTED_TEXT,
   errandAssignedText,
   errandCreatedText,
+  errandElsewhere,
   errandDeliveredText,
   errands,
   goingReminderAt,
@@ -438,7 +439,10 @@ export function errandTicket(trip: Trip, courierName?: string | null) {
   const first = firstName(courierName);
   const request = trip.notes?.trim() || "Pregúntale a la central por este chat.";
   const said = request.length > ERRAND_REQUEST_IN_TICKET ? `${request.slice(0, ERRAND_REQUEST_IN_TICKET - 1)}…` : request;
-  const place = trip.deliveryAddress !== trip.originRestaurantName ? `${trip.originRestaurantName} · ${trip.deliveryAddress}` : trip.originRestaurantName;
+  const elsewhere = errandElsewhere(trip);
+  // En otra dirección no va el nombre de quien lo pidió: no es allá.
+  const atRequester = trip.deliveryAddress === trip.originRestaurantName ? trip.originRestaurantName : `${trip.originRestaurantName} · ${trip.deliveryAddress}`;
+  const place = elsewhere ? trip.deliveryAddress : atRequester;
   return paragraphs([
     `🛍️ *${first ? `${first}, tienes` : "Tienes"} un encargo ${trip.code}*`,
     `*Para:* ${trip.originRestaurantName}`,
@@ -446,7 +450,7 @@ export function errandTicket(trip: Trip, courierName?: string | null) {
     `*Llévalo a:* ${place}`,
     feeLine(trip),
     `*Ruta en Waze:* ${wazeLink(trip.deliveryLocation ?? null, trip.deliveryAddress)}`,
-    "Cuando lo entregues en el restaurante, toca «Entregado».",
+    elsewhere ? "Cuando lo entregues, toca «Entregado»." : "Cuando lo entregues en el restaurante, toca «Entregado».",
   ]);
 }
 
