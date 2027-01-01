@@ -9,6 +9,7 @@ describe("teléfonos del portal", () => {
   it("phoneDigits deja solo dígitos y le pone el 57 a un celular de diez", () => {
     assert.equal(phoneDigits("300 123 4567"), "573001234567");
     assert.equal(phoneDigits("+57 300 123 4567"), "573001234567");
+    assert.equal(phoneDigits("+45 12345678"), "4512345678");
   });
 
   it("samePhone compara los últimos diez dígitos, con o sin el 57", () => {

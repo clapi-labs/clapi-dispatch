@@ -1771,6 +1771,17 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await assertEscalated(c, /Calle 70 # 12C-34/, "kept");
     });
 
+    for (const address of ["dg 14h2 # 30-11", "Carrera 40B1 # 12A 34"]) {
+      it(`también pregunta el barrio en una vía que la clave de calles no entiende: ${address}`, async () => {
+        await registered();
+        geocodes.set(address, { kind: "not_found" });
+        const c = chat();
+        await c.say("pedido", understood([complete({ direccionEntrega: address })]));
+        assert.match(c.reply, /¿De qué barrio es\?/);
+        await assertNotEscalated(c);
+      });
+    }
+
     it("con el barrio que le da el restaurante se busca otra vez", async () => {
       await registered();
       geocodes.set("Calle 70 # 12C-34", { kind: "not_found" });
@@ -1886,6 +1897,25 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       assert.equal(draft.entregas.length, 1);
       assert.deepEqual(draft.entregas[0].ubicacionEntrega, { lat: NEAR.lat + 0.002, lng: NEAR.lng });
       assert.doesNotMatch(c.reply, /2 domicilios/);
+    });
+
+    it("el mismo pin tres veces seguidas es una sola entrega, no tres", async () => {
+      await registered();
+      const c = chat();
+      // Llegan juntos (el bot estaba esperando a la central): un solo turno con tres pines.
+      const pins = [0, 1, 2].map(() => ({ lat: NEAR.lat, lng: NEAR.lng, label: null, beforeText: true }));
+      await c.raw((head) => ({ ...head, kind: "text", text: "", pins }));
+      assert.equal((await c.draft())!.entregas.length, 1);
+      assert.doesNotMatch(c.reply, /3 domicilios|2 domicilios/);
+    });
+
+    it("el mismo pin repetido después de dar los datos del cliente sigue siendo otro domicilio", async () => {
+      await registered();
+      const c = chat();
+      await c.pin(NEAR.lat, NEAR.lng);
+      await c.say("Marta 3001234567 en 10", understood([delivery({ direccionEntrega: "Ubicación enviada por WhatsApp", nombreCliente: "Marta", telefonoCliente: "3001234567", listoEnMinutos: 10 })]));
+      await c.pin(NEAR.lat, NEAR.lng);
+      assert.equal((await c.draft())!.entregas.length, 2);
     });
 
     it("«Ya ese no» con dos entregas: quita la última, aunque el modelo no lo marque", async () => {
@@ -2046,6 +2076,18 @@ describe("order.ts: máquina de estados del restaurante (Postgres)", { skip: int
       await c.say("pedido", understood([complete({ telefonoCliente: "300555011" })]));
       assert.match(c.reply, /El teléfono 300555011 tiene 9 dígitos 🤔 ¿Me lo pasas completo\?$/);
       assert.deepEqual(c.replyButtons, []);
+    });
+
+    it("un número de otro país: sin el «+» dice cómo escribirlo, aunque lo repitan, y con el «+» deja confirmar", async () => {
+      await registered();
+      const c = chat();
+      await c.say("pedido", understood([complete({ telefonoCliente: "35796123456" })]));
+      assert.match(c.reply, /tiene 11 dígitos 🤔 ¿Me lo pasas completo\? Si es de otro país, escríbelo con el \+ y el indicativo\.$/);
+      await c.say("ese es el teléfono que tiene", understood([complete({ telefonoCliente: "35796123456" })]));
+      assert.match(c.reply, /escríbelo con el \+ y el indicativo/);
+      await c.say("+35796123456", understood([complete({ telefonoCliente: "+35796123456" })]));
+      assert.match(c.reply, /📞 \+35796123456/);
+      assert.ok(c.replyButtons.length > 0);
     });
 
     it("dos tiempos distintos en la misma ráfaga: el tiempo va con ❓", async () => {

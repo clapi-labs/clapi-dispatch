@@ -115,6 +115,61 @@ describe("engine.ts: asignación automática (Postgres)", { skip: integrationSki
       assert.deepEqual([request.modo, request.demanda, request.tiempos], ["pico", "alta", "osrm"]);
     });
 
+    describe("la equidad cuenta desde que se conecta", () => {
+      type Sent = { motos: { id: string; entregas: number; cuota: number; disponible_desde_ts: number }[] };
+      const last = () => engineCalls.at(-1) as unknown as Sent;
+      const sent = (id: number) => last().motos.find((m) => m.id === String(id))!;
+      const later = { readyAt: new Date(Date.now() + 25 * 60_000) };
+      const set = (id: number, values: Partial<typeof schema.couriers.$inferInsert>) => db.update(schema.couriers).set(values).where(eq(schema.couriers.id, id));
+
+      /** Una con 3 viajes que ya estaba, y otra que se conecta ahora. */
+      async function earlyAndLate() {
+        const w = await world({ courier: liveCourier({ name: "Temprano" }) });
+        await dispatch.runEngine();
+        for (let i = 0; i < 3; i++) await assignedTrip(w);
+        const late = await createCourier(liveCourier({ name: "Tarde" }));
+        await pendingTrip(w, later);
+        return { w, early: w.courier, late };
+      }
+
+      it("la que entra arranca en el promedio de las que ya estaban, y su espera cuenta desde ahí", async () => {
+        const { early, late } = await earlyAndLate();
+        const start = Math.floor(Date.now() / 1000);
+        await dispatch.runEngine();
+        assert.deepEqual([sent(early.id).entregas, sent(late.id).entregas, sent(late.id).cuota], [3, 3, 3]);
+        assert.ok(sent(late.id).disponible_desde_ts >= start, "no llega con la espera al máximo");
+      });
+
+      it("salir y volver no baja su cuenta, y dos ticks a la vez no la suman doble", async () => {
+        const { late } = await earlyAndLate();
+        await Promise.all([dispatch.runEngine(), dispatch.runEngine()]);
+        assert.equal(sent(late.id).entregas, 3);
+        await set(late.id, { status: "offline" });
+        await dispatch.runEngine();
+        await set(late.id, { status: "available" });
+        await Promise.all([dispatch.runEngine(), dispatch.runEngine()]);
+        assert.equal(sent(late.id).entregas, 3);
+      });
+
+      it("un pedido cancelado antes de recogerlo se le descuenta a la que lo tenía", async () => {
+        const { w, early, late } = await earlyAndLate();
+        await dispatch.runEngine();
+        const { trip } = await assignedTrip(w, {}, { courier: late });
+        await dispatch.runEngine();
+        assert.equal(sent(late.id).entregas, 4);
+        await db.update(schema.trips).set({ status: "cancelled" }).where(eq(schema.trips.id, trip.id));
+        await dispatch.runEngine();
+        assert.deepEqual([sent(early.id).entregas, sent(late.id).entregas], [3, 3]);
+      });
+
+      it("con equidadAlConectarse en false vuelve a comparar solo los viajes de la jornada", async () => {
+        const { early, late } = await earlyAndLate();
+        await setting("engine_config", { equidadAlConectarse: false });
+        await dispatch.runEngine();
+        assert.deepEqual([sent(early.id).entregas, sent(late.id).entregas], [3, 0]);
+      });
+    });
+
     it("sin ENGINE_URL no corre: los pedidos esperan y no sale ninguna petición", async () => {
       const w = await world({ courier: liveCourier() });
       const trip = await pendingTrip(w);

@@ -30,6 +30,7 @@ import {
   parseClientName,
   dropLastOf,
   PIN_ADDRESS,
+  haversineKm,
   DRAFT_DROPPED_TEXT,
   deliveryLabel,
   foldPieces,
@@ -71,6 +72,8 @@ import {
   type OrderFieldKey,
   type FareSplit,
   type RoadSource,
+  isForeignPhone,
+  isUsablePhone,
 } from "@dispatch/shared";
 import {
   cancelTrip,
@@ -309,8 +312,13 @@ function hasNeighborhood(d: DeliveryDraft): boolean {
   const address = d.direccionEntrega ?? "";
   if (d.barrio?.trim()) return true;
   if (address.split(",").filter((part) => part.trim()).length > 1) return true;
-  return canonicalAddress(address)?.kind !== "street";
+  // Una vía con su placa («Calle 70 # 12C-34», «dg 14h2 # 30-11», «Cra 40B1 # 12A-34»): la clave de calles
+  // no entiende todas (diagonales, «40B1»), así que también se mira por cómo se escribe.
+  if (canonicalAddress(address)?.kind === "street") return false;
+  return !(STREET_WORD.test(address) && /#|\d\s*[-–]\s*\d/.test(address));
 }
+
+const STREET_WORD = /^\s*(?:calle|cll?|carrera|cra|cr|kr|kra|diagonal|diag|dg|transversal|trans|tv|trv|avenida|av|autopista|v[ií]a)\b/iu;
 
 async function escalateLocationDown(ctx: Context, draft: OrderDraft) {
   await updateConversation(ctx.conversation.id, {
@@ -497,6 +505,7 @@ async function countAttempt(ctx: Context, draft: OrderDraft, progressed: boolean
 }
 
 function formatPhone(phone: string) {
+  if (isForeignPhone(phone)) return `+${phone.replace(/\D/g, "")}`; // completo: sin el indicativo no se puede llamar
   const d = phone.replace(/\D/g, "").slice(-10);
   return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : phone;
 }
@@ -586,13 +595,15 @@ function dataRequest(quoted: DeliveryDraft[], config: BotConfig, restaurant: Res
   if (missing.length <= 1) {
     const keys = missing[0]?.keys ?? [];
     const what = listEs([origin, keys.length ? missingPhrase(keys) : null].filter((x): x is string => !!x));
-    if (again) return `No encuentro ${what} en lo que me enviaste. ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
-    if (!origin && keys.length === 1 && keys[0] === "listoEnMinutos") return "¿En cuánto tiempo está listo el pedido?";
     const phone = missing[0]?.d.telefonoCliente;
+    // Va antes del «No encuentro…»: el teléfono sí llegó, y repetirlo no le dice cómo arreglarlo.
     if (!origin && keys.length === 1 && keys[0] === "telefonoCliente" && phone) {
       const digits = phone.replace(/\D/g, "").length;
-      return `El teléfono ${phone} tiene ${digits} dígitos 🤔 ¿Me lo pasas completo?`;
+      const abroad = digits > 10 ? " Si es de otro país, escríbelo con el + y el indicativo." : "";
+      return `El teléfono ${phone} tiene ${digits} dígitos 🤔 ¿Me lo pasas completo?${abroad}`;
     }
+    if (again) return `No encuentro ${what} en lo que me enviaste. ¿Me ${keys.length + (origin ? 1 : 0) > 1 ? "los" : "lo"} dices?`;
+    if (!origin && keys.length === 1 && keys[0] === "listoEnMinutos") return "¿En cuánto tiempo está listo el pedido?";
     return `Para pedir la moto, ¿me pasas ${what}?`;
   }
   const lines = missing.map((m) => `• ${deliveryLabel(m.d)}: ${missingPhrase(m.keys)}`);
@@ -895,6 +906,21 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
   await say(ctx.conversation.id, ctx.message.phone, text, { replyTo: originQuote(ctx, draft) });
 }
 
+/** Dos pines a menos de esto son el mismo sitio (el celular no manda dos veces exactamente igual). */
+const SAME_PIN_KM = 0.005;
+
+/**
+ * ¿El pin ya es una entrega del borrador? El restaurante lo manda repetido
+ * (29/12: tres veces seguidas, y salieron tres entregas «la ubicación que
+ * enviaste»). Solo cuenta si esa entrega no tiene aún datos del cliente: con
+ * nombre o teléfono ya es un pedido, y otro pin al mismo sitio puede ser otro.
+ */
+function alreadyPinned(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng">) {
+  return draft.entregas.some(
+    (d) => d.ubicadaConPin && !!d.ubicacionEntrega && !d.nombreCliente && !d.telefonoCliente && d.listoEnMinutos == null && haversineKm(d.ubicacionEntrega, pin) < SAME_PIN_KM,
+  );
+}
+
 /**
  * El pin de WhatsApp: coordenadas exactas, sin pagar geocodificación. Va a la
  * última entrega si todavía no está ubicada; si no, es una nueva. Después de
@@ -907,6 +933,7 @@ async function askCoverage(ctx: Context, draft: OrderDraft, near: NearEdge[], no
  */
 function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">, { retry = false } = {}): OrderDraft {
   const next: OrderDraft = draft.soloPrecio ? { ...draft, etapa: "recibiendo", entregas: [], mensajeOrigen: null, soloPrecio: false, claveMedicion: newOrderKey() } : draft;
+  if (alreadyPinned(next, pin)) return next;
   const last = next.entregas[next.entregas.length - 1];
   const barePin = !!last?.ubicacionEntrega && last.direccionEntrega === PIN_ADDRESS && !last.nombreCliente && !last.telefonoCliente && last.listoEnMinutos == null;
   const target = last && (!last.ubicacionEntrega || (retry && barePin)) ? last : emptyDelivery();
@@ -923,6 +950,7 @@ function applyPin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">
  * ubicar, con la dirección que ya tenía escrita.
  */
 function placePin(draft: OrderDraft, pin: Pick<TurnPin, "lat" | "lng" | "label">) {
+  if (alreadyPinned(draft, pin)) return;
   const address = normalizeName(pinAddress(pin));
   const unplaced = draft.entregas.filter((d) => !d.ubicacionEntrega);
   const target =
@@ -1847,7 +1875,9 @@ async function respond(ctx: Context) {
   }
 
   const located = (d: OrderDraft) => d.entregas.filter((e) => e.ubicacionEntrega).length;
-  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known) || doorAnswered;
+  // Completar un teléfono que no servía (ponerle el «+» a uno de otro país) es avanzar, aunque los dígitos sean los mismos.
+  const usablePhones = (d: OrderDraft) => d.entregas.filter((e) => e.telefonoCliente && isUsablePhone(e.telefonoCliente)).length;
+  const progressed = countFields(draft) > countFields(known) || located(draft) > located(known) || doorAnswered || usablePhones(draft) > usablePhones(known);
 
   // 2. Sin dirección no hay cotización: es lo primero que se pide. Una entrega
   // sin dirección (solo un teléfono suelto, por ejemplo) espera a tenerla.

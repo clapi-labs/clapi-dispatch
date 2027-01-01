@@ -13,9 +13,10 @@ import {
   Pin,
   RotateCcw,
   SendHorizontal,
+  ShoppingBag,
   TriangleAlert,
 } from "lucide-react";
-import { isErrandReason } from "@dispatch/shared/domain/errand";
+import { errandRequest, isErrandReason } from "@dispatch/shared/domain/errand";
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -27,6 +28,7 @@ import { ErrandPanel } from "@/components/ErrandPanel";
 import { ForwardDialog } from "@/components/ForwardDialog";
 import { ImageViewer } from "@/components/ImageViewer";
 import { KINDS, KindChip } from "@/components/KindChip";
+import { ManualErrandDialog } from "@/components/ManualErrandDialog";
 import { ManualServiceDialog } from "@/components/ManualServiceDialog";
 import { MessageMenu } from "@/components/MessageMenu";
 import { conversationName as name, needsHelp, phoneFromHash, sendErrorText, TAKEOVER_REASON } from "@/lib/chat";
@@ -383,16 +385,16 @@ function textsOf(ids: number[], thread: ChatMessage[]): string[] {
 }
 
 /**
- * Crear un servicio a mano, primer paso: la central toca en el chat los mensajes
- * donde el restaurante dio los datos y de ahí sale el resumen. Ocupa el lugar de
- * la caja de texto.
+ * Crear un servicio o un encargo a mano, primer paso: la central toca en el chat
+ * los mensajes donde están los datos y de ahí sale el resumen. Ocupa el lugar de
+ * la caja de texto. Un encargo puede seguir sin señalar ninguno: se escribe.
  */
-function PickBar({ count, onCancel, onCopy, onNext }: { count: number; onCancel: () => void; onCopy: () => void; onNext: () => void }) {
+function PickBar({ errand, count, onCancel, onCopy, onNext }: { errand: boolean; count: number; onCancel: () => void; onCopy: () => void; onNext: () => void }) {
   return (
     <div className="border-t border-line bg-surface px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2.5 lg:px-5">
       <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-ink-2" aria-live="polite">
-        <PackagePlus size={14} className="shrink-0 text-clapi" />
-        {count === 0 ? "Toca los mensajes donde el restaurante dio los datos." : `${count} ${count === 1 ? "mensaje señalado" : "mensajes señalados"}.`}
+        {errand ? <ShoppingBag size={14} className="shrink-0 text-clapi" /> : <PackagePlus size={14} className="shrink-0 text-clapi" />}
+        {count === 0 ? (errand ? "Toca los mensajes donde pidieron el encargo, o escríbelo tú." : "Toca los mensajes donde el restaurante dio los datos.") : `${count} ${count === 1 ? "mensaje señalado" : "mensajes señalados"}.`}
       </p>
       <div className="flex gap-2">
         <button type="button" onClick={onCancel} className="ease-ui h-11 shrink-0 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2">
@@ -401,8 +403,8 @@ function PickBar({ count, onCancel, onCopy, onNext }: { count: number; onCancel:
         <button type="button" onClick={onCopy} disabled={count === 0} className="ease-ui h-11 shrink-0 rounded-xl bg-sunken px-4 text-sm font-semibold text-ink-2 disabled:opacity-40">
           Copiar
         </button>
-        <button type="button" onClick={onNext} disabled={count === 0} className="ease-ui h-11 min-w-0 flex-1 rounded-xl bg-clapi px-4 text-sm font-semibold text-white disabled:opacity-40">
-          Armar resumen
+        <button type="button" onClick={onNext} disabled={!errand && count === 0} className="ease-ui h-11 min-w-0 flex-1 rounded-xl bg-clapi px-4 text-sm font-semibold text-white disabled:opacity-40">
+          {errand && count === 0 ? "Escribirlo" : "Armar resumen"}
         </button>
       </div>
     </div>
@@ -421,6 +423,7 @@ function Composer({
   onSent,
   onResume,
   onService,
+  onErrand,
 }: {
   conversationId: number;
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -429,6 +432,8 @@ function Composer({
   onResume: (() => void) | null;
   /** Con "Crear servicio" al lado: solo en el chat de un restaurante que la central tiene tomado. */
   onService: (() => void) | null;
+  /** Con "Crear encargo" al lado, en los mismos chats. */
+  onErrand: (() => void) | null;
 }) {
   const [draftText, setDraftText] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
@@ -493,18 +498,33 @@ function Composer({
   }
 
   return (
-    <form onSubmit={send} className="relative border-t border-line bg-surface px-3 pb-3 pt-2 lg:px-5">
+    <form onSubmit={send} className="@container relative border-t border-line bg-surface px-3 pb-3 pt-2 lg:px-5">
       {sendError && <p className="mb-2 rounded-lg bg-danger-soft px-3 py-2 text-xs text-danger">{sendError}</p>}
       {/* Flota sobre el hilo, a la altura del botón de enviar; el hilo le deja espacio abajo. */}
       {onResume && (
-        <div className="absolute bottom-full right-3 z-10 mb-2 flex gap-2 lg:right-5">
+        <div className="absolute bottom-full right-3 z-10 mb-2 flex gap-1.5 sm:gap-2 lg:right-5">
+          {/* Se acortan según el ancho del chat, no de la pantalla: en celular y en un
+              portátil angosto no caben los tres con el texto completo. */}
           {onService && (
             <button type="button" onClick={onService} className={`flex ${INTERVENE}`}>
-              <PackagePlus size={13} /> Crear servicio
+              <PackagePlus size={13} />
+              <span className="@md:hidden">Servicio</span>
+              <span className="hidden @md:inline">Crear servicio</span>
+            </button>
+          )}
+          {onErrand && (
+            <button type="button" onClick={onErrand} className={`flex ${INTERVENE}`}>
+              <ShoppingBag size={13} />
+              <span className="@md:hidden">Encargo</span>
+              <span className="hidden @md:inline">Crear encargo</span>
             </button>
           )}
           <button type="button" onClick={onResume} className={`flex ${INTERVENE}`}>
-            <RotateCcw size={13} /> Devolver al bot
+            <RotateCcw size={13} />
+            {/* Entero salvo que compartan la fila tres botones en un chat muy angosto. */}
+            <span>
+              Devolver<span className={onService ? "hidden @min-[22.5rem]:inline" : ""}> al bot</span>
+            </span>
           </button>
         </div>
       )}
@@ -771,9 +791,9 @@ export default function ConversacionesPage() {
 
   const [menu, setMenu] = useState<{ message: ChatMessage; anchor: DOMRect | null } | null>(null);
   const [forwarding, setForwarding] = useState<ChatMessage | null>(null);
-  // El servicio manual: se señalan en el chat los mensajes con los datos (`summary` falso) y de
+  // El servicio o el encargo manual: se señalan en el chat los mensajes con los datos (`summary` falso) y de
   // ahí sale el resumen (`summary` verdadero). Lo señalado se conserva al volver a elegir.
-  const [serviceState, setService] = useState<{ chatId: number; picked: number[]; summary: boolean } | null>(null);
+  const [serviceState, setService] = useState<{ chatId: number; kind: "service" | "errand"; picked: number[]; summary: boolean } | null>(null);
   // Cambiar de chat deja el servicio a medias: lo señalado era de otro.
   const service = serviceState?.chatId === selectedId ? serviceState : null;
   const pickedIds = service?.picked;
@@ -1047,6 +1067,7 @@ export default function ConversacionesPage() {
 
               {service && !service.summary ? (
                 <PickBar
+                  errand={service.kind === "errand"}
                   count={service.picked.length}
                   onCancel={() => setService(null)}
                   onCopy={() => void copy(textsOf(service.picked, thread).join("\n\n"), "Mensajes copiados")}
@@ -1062,7 +1083,8 @@ export default function ConversacionesPage() {
                     inputRef={inputRef}
                     onSent={afterSend}
                     onResume={selected.botPaused && !businessPaused ? () => void act("resume") : null}
-                    onService={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setService({ chatId: selected.id, picked: [], summary: false }) : null}
+                    onService={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setService({ chatId: selected.id, kind: "service", picked: [], summary: false }) : null}
+                    onErrand={selected.botPaused && !businessPaused && selected.kind === "restaurant" ? () => setService({ chatId: selected.id, kind: "errand", picked: [], summary: false }) : null}
                   />
                 </div>
               ) : (
@@ -1097,7 +1119,28 @@ export default function ConversacionesPage() {
 
       {viewing && <ImageViewer {...viewing} onClose={() => setViewing(null)} />}
 
-      {service?.summary && selected && selected.botPaused && (
+      {service?.summary && service.kind === "errand" && selected && selected.botPaused && (
+        <ManualErrandDialog
+          key={`encargo-manual-${selected.id}`}
+          conversationId={selected.id}
+          contactName={selected.restaurantName ?? name(selected)}
+          // Sin mensajes señalados, lo que el bot ya había anotado del encargo.
+          texts={service.picked.length ? textsOf(service.picked, thread) : [errandRequest(selected.escalationReason) ?? ""]}
+          onBack={() => setService({ ...service, summary: false })}
+          onClose={() => setService(null)}
+          onDone={(created) => {
+            setService(null);
+            setNotice(created.code ? `Encargo ${created.code} creado` : "Encargo creado");
+            // Optimista: el chat ya volvió al bot.
+            intervenedIds.current.delete(selected.id);
+            setList((prev) => prev.map((c) => (c.id === selected.id ? { ...c, botPaused: false, escalationReason: null } : c)));
+            loadList();
+            loadThread(selected.id);
+          }}
+        />
+      )}
+
+      {service?.summary && service.kind === "service" && selected && selected.botPaused && (
         <ManualServiceDialog
           key={`servicio-${selected.id}`}
           conversationId={selected.id}

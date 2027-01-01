@@ -141,6 +141,16 @@ describe("interpretMessage: el modelo marca confuso o no devuelve la dirección"
     assert.equal(out.fields.entregas[0].direccionEntrega, "Unidad Reserva Campestre");
   });
 
+  it("el modelo quita el «+» de un número de otro país: vuelve el del mensaje y no se duda de él", async () => {
+    modelSays({ entregas: [{ telefonoCliente: "35796123456", dudas: ["telefonoCliente"] }] });
+    const [read] = (await interpretMessage("+357 96123456", emptyDraft())).fields.entregas;
+    assert.equal(read.telefonoCliente, "+35796123456");
+    assert.equal(read.dudas, null);
+    const [bare] = (await interpretMessage("35796123456", emptyDraft())).fields.entregas;
+    assert.equal(bare.telefonoCliente, "35796123456");
+    assert.deepEqual(bare.dudas, ["telefonoCliente"]);
+  });
+
   it("lo que de verdad es confuso sigue escalando", async () => {
     modelSays({ entregas: [], intencion: null, confuso: true });
     const out = await interpretMessage("quiero hablar con una persona", emptyDraft());

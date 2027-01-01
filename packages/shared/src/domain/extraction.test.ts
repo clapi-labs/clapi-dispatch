@@ -14,6 +14,7 @@ import {
   foldPieces,
   missingFields,
   isUsablePhone,
+  withForeignPlus,
   DEFAULT_REQUIRED_FIELDS,
   emptyDraft,
   fixPaymentMethod,
@@ -363,6 +364,22 @@ describe("isUsablePhone", () => {
     for (const phone of ["300123456", "30012345671", "123", "57300123"]) assert.equal(isUsablePhone(phone), false, phone);
   });
 
+  it("con el «+» vale el de cualquier país, aunque sin él parezca un celular con un dígito de más", () => {
+    for (const phone of ["+357 96 123456", "+31612345678", "+4512345678", "+306912345678"]) assert.equal(isUsablePhone(phone), true, phone);
+    for (const phone of ["35796123456", "31612345678", "+57300123", "+30012345671", "+123"]) assert.equal(isUsablePhone(phone), false, phone);
+  });
+
+  it("withForeignPlus: recupera el «+» del mensaje, de lo ya anotado o porque dicen que es extranjero", () => {
+    assert.equal(withForeignPlus("35796123456", "+357 96-123456"), "+35796123456");
+    assert.equal(withForeignPlus("35796123456", "Ana\n+35796123456\n3001234567"), "+35796123456");
+    assert.equal(withForeignPlus("35796123456", "20 minutos", ["+35796123456"]), "+35796123456");
+    assert.equal(withForeignPlus("35796123456", "sí, es extranjero"), "+35796123456");
+    assert.equal(withForeignPlus("35796123456", "no es extranjero"), "35796123456");
+    assert.equal(withForeignPlus("35796123456", "35796123456"), "35796123456");
+    assert.equal(withForeignPlus("3001234567", "+573001234567, el cliente es extranjero"), "3001234567");
+    assert.equal(withForeignPlus("4915123456789", "+49 1512 3456789"), "4915123456789");
+  });
+
   it("un pedido con teléfono extranjero ya no pide el teléfono completo", () => {
     const d = { ...emptyDelivery(), direccionEntrega: "Calle 13b # 85c-9", telefonoCliente: "4915123456789", listoEnMinutos: 20 };
     assert.deepEqual(missingFields(d, ["direccionEntrega", "telefonoCliente", "listoEnMinutos"]), []);
@@ -371,12 +388,12 @@ describe("isUsablePhone", () => {
 
 describe("cleanCustomerName: una palabra suelta no es un nombre", () => {
   it("«Esta» (de «Esta en 10 minutos») y «Ayuda» no son nombres", () => {
-    for (const name of ["Esta", "esta", "Está", "Ayuda", "listo", "Ya", "Efectivo", "Nequi", "Datáfono", "Pagado", "Ya pagado", "Hola"]) {
+    for (const name of ["Esta", "esta", "Está", "Ayuda", "listo", "Ya", "Efectivo", "Nequi", "Datáfono", "Pagado", "Ya pagado", "Hola", "Puedes pasar", "Pasar", "puedes pasar en 25min", "Recojan en 20 minutos"]) {
       assert.equal(cleanCustomerName(name), null, name);
     }
   });
   it("un nombre de verdad se queda", () => {
-    for (const name of ["Marta Ríos", "Estafany", "Ayala", "Lorena", "Juan José Rueda", "Yaneth"]) {
+    for (const name of ["Marta Ríos", "Estafany", "Ayala", "Lorena", "Juan José Rueda", "Yaneth", "Pasarela Ruiz", "Paz"]) {
       assert.equal(cleanCustomerName(name), name, name);
     }
   });

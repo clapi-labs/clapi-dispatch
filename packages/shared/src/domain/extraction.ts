@@ -441,6 +441,40 @@ export function isFullPhone(phone: string): boolean {
   return digits.length === 10;
 }
 
+/**
+ * Un teléfono de otro país escrito con el «+» («+357 96 306751»): vale el de
+ * cualquier país, de 8 a 15 dígitos. Se guarda solo en dígitos si el indicativo
+ * es de los conocidos y con el «+» si no, para no confundirlo después con uno de
+ * Colombia. Nada si es de Colombia (con el 57, o un celular al que le pusieron
+ * el «+») o si parece un 300 con un dígito de más (Grecia, +30, son 12).
+ */
+export function plusForeignPhone(text: string): string | null {
+  if (!text.trim().startsWith("+")) return null;
+  const digits = text.replace(/\D/g, "");
+  if (digits.length < 8 || digits.length > 15 || /^(?:0|57)/.test(digits) || /^3\d{9}$/.test(digits)) return null;
+  if (digits.startsWith("30") && digits.length !== 12) return null;
+  return isForeignPhone(digits) ? digits : `+${digits}`;
+}
+
+const PLUS_NUMBER = /\+[ ]?\d[\d ().-]{6,22}/g;
+const SAYS_FOREIGN = /\b(?:extranjer[oa]s?|internacional|(?:de )?otro pa[ií]s)\b/iu;
+const SAYS_NOT_FOREIGN = /\bno\s+(?:es|son)\b[^.\n]{0,25}\b(?:extranjer[oa]s?|internacional|otro pa[ií]s)\b/iu;
+
+/**
+ * El teléfono leído, completado con lo que escribió el restaurante: el modelo
+ * devuelve solo dígitos, y sin el «+» uno de Chipre (357…) parece un celular con
+ * un dígito de más. Es de otro país si el mensaje lo trae con «+», si dice que
+ * es extranjero o si ya se había anotado así (`known`).
+ */
+export function withForeignPlus(phone: string, message: string, known: readonly (string | null | undefined)[] = []): string {
+  const digits = phone.replace(/\D/g, "");
+  const before = known.find((k) => k?.startsWith("+") && k.replace(/\D/g, "") === digits);
+  if (before) return before;
+  const written = (message.match(PLUS_NUMBER) ?? []).some((n) => n.replace(/\D/g, "") === digits);
+  const said = !isUsablePhone(phone) && SAYS_FOREIGN.test(message) && !SAYS_NOT_FOREIGN.test(message);
+  return written || said ? (plusForeignPhone(`+${digits}`) ?? phone) : phone;
+}
+
 /** Indicativos de otros países con los que llegan clientes (turistas, extranjeros en hoteles). */
 const FOREIGN_CODES = ["1", "33", "34", "39", "44", "49", "51", "52", "54", "55", "56", "58", "351", "506", "507", "593"];
 
@@ -449,9 +483,11 @@ const FOREIGN_CODES = ["1", "33", "34", "39", "44", "49", "51", "52", "54", "55"
  * de 11 a 15 dígitos que empiezan por un indicativo conocido. Sin el «+» (el
  * modelo solo devuelve dígitos) un celular colombiano al que le sobra un dígito
  * no entra: los colombianos empiezan por 3 y ninguno de estos indicativos de
- * dos cifras que empieza por 3 es de un celular colombiano.
+ * dos cifras que empieza por 3 es de un celular colombiano. Con el «+» vale el
+ * de cualquier país (`plusForeignPhone`).
  */
 export function isForeignPhone(phone: string): boolean {
+  if (plusForeignPhone(phone)) return true;
   const digits = phone.replace(/\D/g, "");
   if (digits.length < 11 || digits.length > 15 || digits.startsWith("57")) return false;
   return FOREIGN_CODES.some((code) => digits.startsWith(code));
@@ -551,10 +587,14 @@ export function notADeliveryAddress(address: string | null | undefined): { not: 
 }
 
 /** Palabras que el modelo toma por un nombre y no lo son: «Esta en 10 minutos» → «Esta»
- *  (Bambú Burguer, 18/12), «Ayuda» (Corner). Si el nombre es solo de estas, no hay nombre. */
+ *  (Bambú Burguer, 18/12), «Ayuda» (Corner), «Puedes pasar en 25min» → «Puedes pasar»
+ *  (29/12: pisó el nombre que ya tenía el pedido). Si el nombre es solo de estas, no hay nombre. */
 const NOT_A_NAME = new Set([
   "esta", "listo", "lista", "ya", "ayuda", "ayudame", "ayudenme", "hola", "ok", "okey", "gracias", "buenas", "porfa", "favor", "urgente",
   "efectivo", "transferencia", "nequi", "daviplata", "datafono", "pago", "pagado", "pagada", "cliente", "pedido", "domicilio", "domi",
+  // Cuándo pueden recoger: «puedes pasar en 25min», «recojan en 20 minutos».
+  "puedes", "puede", "pueden", "pasar", "pasa", "pasan", "pasen", "pase", "recoger", "recoge", "recogen", "recojan", "vengan", "vienen", "venir",
+  "en", "min", "mins", "minuto", "minutos", "hora", "horas", "ahora", "ahorita",
 ]);
 
 /** El nombre del cliente, o `null` si lo que se leyó es una palabra suelta que no es un nombre. */
@@ -567,7 +607,8 @@ export function cleanCustomerName(name: string | null | undefined): string | nul
     .replace(/\p{M}/gu, "")
     .split(/[^a-z0-9ñ]+/)
     .filter(Boolean);
-  return words.length && words.every((w) => NOT_A_NAME.has(w)) ? null : trimmed;
+  // Un número («25», «25min») tampoco es parte de un nombre.
+  return words.length && words.every((w) => NOT_A_NAME.has(w) || /^\d+(?:mins?|m)?$/.test(w)) ? null : trimmed;
 }
 
 const squashText = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");

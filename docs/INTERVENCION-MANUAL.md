@@ -96,16 +96,26 @@ A veces el restaurante no pide llevar su comida a un cliente, sino que le compre
    - **«No crear»**: no crea nada y devuelve el chat al bot, que no le escribe: la central ya le dijo lo que fuera.
 
    Los dos devuelven el chat al bot, así que si el restaurante pide luego un domicilio normal el bot lo atiende. Si otra persona ya lo decidió, el panel desaparece sin hacer nada (no se crean dos encargos).
-3. **El encargo es un viaje** de tipo encargo (`trips.kind = errand`), con código de la misma serie que los demás. Guarda lo que pidió el restaurante tal cual (en `notes`, hasta 600 caracteres), el precio de la central (`deliveryFee`) y se entrega en el mismo restaurante (su dirección y ubicación registradas); no tiene recogida, porque la tienda la acuerda la central. Aparece en **Viajes, en Pendiente**, marcado **🛍️ Encargo** y con «Lo asignas tú».
+3. **El encargo es un viaje** (lo haya creado el panel o la central a mano, ver abajo) de tipo encargo (`trips.kind = errand`), con código de la misma serie que los demás. Guarda lo que pidió el restaurante tal cual (en `notes`, hasta 600 caracteres), el precio de la central (`deliveryFee`) y se entrega en el mismo restaurante (su dirección y ubicación registradas); no tiene recogida, porque la tienda la acuerda la central. Aparece en **Viajes, en Pendiente**, marcado **🛍️ Encargo** y con «Lo asignas tú».
 4. **Solo la central lo asigna**, con el «Asignar» de siempre. El algoritmo nunca asigna un encargo, no lo cuenta para medir la demanda, y no le asigna otros pedidos a la moto mientras lo tenga.
 5. **Al domiciliario le llega un solo mensaje con un solo botón, «✅ Entregado»**, y al restaurante «🛵 Va Carlos con tu encargo A-15.» (detalle en [FLUJO-DOMICILIARIO.md](FLUJO-DOMICILIARIO.md), «Encargos»). Los detalles («es en la de la 25, pide factura») y la foto que haya mandado el restaurante se los manda la central por el chat del domiciliario, y ahí revisa que todo llegó bien.
 6. **Al tocar «Entregado»** el viaje queda entregado, la moto libre, y el encargo cuenta en Finanzas con su precio, como cualquier viaje. Si el domiciliario no pudo marcarlo, la central lo marca desde la tarjeta.
+
+### Crear un encargo a mano
+
+El bot no siempre lo reconoce, y a veces el mandado se acuerda a mitad de otra conversación. En cualquier chat de restaurante que la central tenga tomado, al lado de «Crear servicio» está **«Crear encargo»** (en un chat angosto, «Encargo»).
+
+1. Se tocan los mensajes donde lo pidieron, o **«Escribirlo»** sin señalar ninguno.
+2. En «Nuevo encargo» son obligatorios **qué hay que hacer** (hasta 350 caracteres) y **el valor del encargo**. Son opcionales dónde se compra o se recoge, la plata para la compra y **otra dirección** de entrega.
+3. **«Crear y confirmar»** deja el viaje en Pendiente, devuelve el chat al bot y el bot le confirma al restaurante, igual que desde el panel. Si otra persona ya devolvió el chat, no crea nada.
+
+Los datos opcionales van en la misma nota que lee el domiciliario («Dónde: …», «Plata para la compra: …», «Entregar en: …»). Con otra dirección de entrega no se ubica nada en el mapa: el domiciliario va con el texto tal cual, y su mensaje dice «Llévalo a» solo esa dirección.
 
 **Si la central decide no hacerlo**, se cancela como cualquier viaje: «Cancelar encargo» en el detalle de la tarjeta (ver «Cancelar y la contaduría»).
 
 Un encargo no tiene recordatorios, GPS, botones de datáfono o plata, ruta, ni alertas de pedido bloqueado: lo sigue la central por el chat.
 
-Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
+Código: el panel en `apps/portal/src/components/ErrandPanel.tsx` (acción `errand` de `POST /api/conversations/:id`), crear y no crear en `packages/shared/src/db/errands.ts`, y los mensajes en `apps/bot/src/bot/notify.ts`. El de a mano: `apps/portal/src/components/ManualErrandDialog.tsx` (acción `manual_errand`). Pruebas: `apps/portal/src/app/api/errands.test.ts` y `apps/bot/src/bot/errand.test.ts`.
 
 ## Crear un servicio a mano
 

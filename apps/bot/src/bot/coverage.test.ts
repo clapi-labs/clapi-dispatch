@@ -50,6 +50,8 @@ describe("los textos", () => {
     assert.equal(noServiceText([]), null);
     assert.equal(noServiceText(["Navarro"]), "Qué pena, pero hasta Navarro no manejamos domicilio");
     assert.equal(noServiceText(["Navarro", "La Buitrera", "Montebello"]), "Qué pena, pero hasta Navarro, La Buitrera y Montebello no manejamos domicilio");
+    // Dos pines sin dirección se llaman igual: se dice una vez.
+    assert.equal(noServiceText(["la ubicación que enviaste", "la ubicación que enviaste", "Navarro"]), "Qué pena, pero hasta la ubicación que enviaste y Navarro no manejamos domicilio");
   });
 
   it("al restaurante, mientras decide la central", () => {

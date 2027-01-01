@@ -2,11 +2,11 @@ import { expireGooglePoints, purgeOldAddressLookups, purgeOldMedia, purgeOldPosi
 
 import { handleClosing } from "@/bot/closing";
 import { runCourierDayReports } from "@/bot/courier-day-report";
-import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets, sendMissedOrderPointers } from "@/bot/notify";
+import { disconnectOwingCouriers, noticeLateRestaurants, noticeLostGps, notifyAssigned, notifyReassigned, nudgeIdlePayments, remindClosingDebts, remindCouriers, sendDeferredTickets, sendMissedOrderPointers } from "@/bot/notify";
 import { offerFreedCapacity, remindUnconfirmed } from "@/bot/order";
 import { recordWorkerTick } from "@/db/queries/worker-heartbeat";
 import { closeSimulatedDebts } from "@/simulator/plan";
-import { runEngine } from "@/dispatch/engine";
+import { runEngine, runReassign } from "@/dispatch/engine";
 
 import { isInternal } from "../auth";
 
@@ -83,6 +83,19 @@ export async function POST(request: Request) {
     } catch (error) {
       console.error(`[tick] no se pudo avisar del viaje ${id}:`, error);
     }
+  }
+
+  // Los que van a llegar muy tarde a recoger y otra moto recoge claramente antes (settings.engine_config.reasignacion).
+  try {
+    for (const change of await runReassign()) {
+      try {
+        await notifyReassigned(change);
+      } catch (error) {
+        console.error(`[tick] no se pudo avisar el cambio de moto del viaje ${change.tripId}:`, error);
+      }
+    }
+  } catch (error) {
+    console.error("[tick] no se pudo revisar la reasignación:", error);
   }
 
   // Los pedidos que no se recibieron por falta de motos: si ya alcanza una, se le ofrece al restaurante.

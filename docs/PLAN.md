@@ -53,7 +53,7 @@ Qué pasó el 16/12, qué se decidió y cómo leer los datos: [TIEMPOS-Y-RUTA](T
 - Guardar con la app el orden de paradas que se le dio a cada moto y la hora real de cada parada, para medir si siguió la ruta (hoy no se puede saber).
 - Prometer con hora, desde que la comida está lista, y decir la espera real antes de confirmar cuando la demanda es alta o muy alta: «llega a las 12:25, 15 min después de que esté lista; no confirmes si no estás de acuerdo».
 - Margen para el domiciliario dentro de la promesa, calibrado con datos; tiempo por parada por tipo (recoger / entregar) con lo que mida la app.
-- Si el domiciliario se demora, recalcular las paradas que siguen, avisar al restaurante que espera y reasignar si no llega a tiempo.
+- Prender la reasignación (`engine_config.reasignacion`, [ALGORITMO](ALGORITMO.md), «Reasignación»): unos días en `sombra`, revisar qué habría cambiado y pasarla a `auto`.
 - Que el bot no contradiga la promesa después de confirmar: «¿cómo va?» parte de la hora prometida (hoy calcula otra en línea recta), y el aviso de quién va confirma la hora o dice la nueva.
 - Decidir si se le dice al restaurante cuándo llega donde el cliente (hoy solo se promete la recogida).
 - En demanda normal y alta, que mande llegar a tiempo y no la equidad (hoy pesa 0,35 en normal y 0,10 en alta).
@@ -158,7 +158,6 @@ Ninguna bloquea la salida. Antes de construir una, se vuelve issue con su criter
   - Frases de portería con negación («no hay portería», «sin portería») no se probaron contra el lector de puertas.
 
 **Despacho**
-- Cuota justa: la equidad usa el promedio de entregas del grupo; debería usar la cuota 1/N del turno y la hora real desde la que cada moto está disponible (`cuota`, `disponible_desde_ts` en `apps/bot/src/dispatch/engine-request.ts`).
 - Tiempos de Google para las 3 finalistas: por decidir si vale la pena frente a OSRM (costo por pedido, modo moto en Colombia, términos de caché).
 - Registrar los reportes de GPS descartados (identificador desconocido, precisión de más de 100 m) y mostrarlos en el portal: hoy `/api/gps` no deja rastro.
 - Margen de unos 300 m en el borde de un rango de la tabla de tarifas.

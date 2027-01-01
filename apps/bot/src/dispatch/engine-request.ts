@@ -15,8 +15,8 @@ import {
  * Arma la petición a `POST /evaluar` (contrato en docs/ALGORITMO.md) con lo
  * que hay en la base. Pura: sin red ni base, para poder probarla sola.
  *
- * Lo que la base todavía no tiene se aproxima, y se dice dónde:
- * - Sin la cuota 1/N del turno, la cuota es el promedio de entregas del grupo.
+ * La cuota es el promedio de la cuenta del grupo; cada moto arranca en ese
+ * promedio al conectarse (dispatch/equity.ts).
  */
 
 type LatLng = { lat: number; lng: number };
@@ -49,6 +49,7 @@ export type SnapshotCourier = {
   locationMoving?: boolean | null;
   /** Con prioridad (administrador de la agencia o moto marcada con «Prioridad», #120): el engine le da `VENTAJA_ADMIN`. */
   priority?: boolean;
+  /** Su cuenta para la equidad: los viajes de hoy más con lo que arrancó al conectarse. */
   deliveriesThisShift: number;
   shiftStartedAt: Date | null;
   lastDeliveredAt: Date | null;
@@ -130,6 +131,28 @@ export type EvaluarRequest = {
   /** Pedidos confirmados con hora prometida que todavía esperan moto (#161). */
   reservas: Reserva[];
 };
+
+/** La petición a `POST /reasignar`: la misma foto, más la moto que lo tiene con su ruta completa. */
+export type ReasignarRequest = EvaluarRequest & { actual: { id: string; paradas: Parada[] } };
+
+/**
+ * ¿Hay otra moto que lo recoja claramente antes? (docs/ALGORITMO.md, «Reasignación»). `null` si falta
+ * con qué medirlo: la hora prometida, un punto en el mapa o la moto que lo lleva en la foto.
+ */
+export function buildReasignarRequest(
+  trip: SnapshotTrip,
+  courierId: number,
+  couriers: SnapshotCourier[],
+  now: Date,
+  settings: EngineSettings,
+  pending: SnapshotTrip[] = [],
+): ReasignarRequest | null {
+  const current = couriers.find((c) => c.id === courierId);
+  if (!current || !trip.promisedPickupAt || !trip.deliveryLocation) return null;
+  const built = buildEvaluarRequest(trip, couriers, now, settings, pending);
+  if (!built.ok) return null;
+  return { ...built.request, actual: { id: String(courierId), paradas: paradasDe(current, current.activeTrips, settings.demanda) } };
+}
 
 type Reserva = {
   pedido: number;
